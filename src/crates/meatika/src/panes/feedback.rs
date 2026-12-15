@@ -155,11 +155,6 @@ impl FeedbackPane {
             error: self.error.clone().into(),
         }
     }
-
-    /// Whether the sheet is up.
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
 }
 
 #[cfg(test)]

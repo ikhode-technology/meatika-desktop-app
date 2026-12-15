@@ -8,11 +8,17 @@ impl Studio {
     // ── fonts ──
 
     /// The families a title can be set in, in the order the picker shows
-    /// them: the bundled face; then the user's own - the project's fonts
+    /// them: the bundled face and the Khmer faces; then the user's own - the project's fonts
     /// and the app's installed ones, once each, in alphabetical order; then
     /// the system's, likewise, less any already listed.
     pub fn font_families(&self) -> Vec<String> {
         let mut out = vec![meatika_text::BUNDLED_FAMILY.to_owned()];
+        // The Khmer faces next, as the website lists them first.
+        out.extend(
+            meatika_text::KHMER_FONTS
+                .iter()
+                .map(|(family, _)| (*family).to_owned()),
+        );
         let mut own: Vec<String> = self
             .installed_fonts
             .iter()

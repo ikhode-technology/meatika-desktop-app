@@ -1123,6 +1123,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_media_sort_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Media(MediaMsg::SortChanged(index)));
     }));
+    editor.on_library_speech_shown(on_window!(|state| {
+        state.handle(Msg::Speech(SpeechMsg::Prepare));
+    }));
+    editor.on_media_searched(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Media(MediaMsg::Searched(text.to_string())));
+    }));
     editor.on_media_select(on_window!(|state, row: i32, toggle: bool, range: bool| {
         state.handle(Msg::Media(MediaMsg::Select { row, toggle, range }));
     }));
@@ -2330,6 +2336,21 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_account_site(on_window!(|state, page: SharedString| {
         state.handle(Msg::Account(AccountMsg::Site(page.to_string())));
     }));
+    app.on_welcome_next(on_window!(|state| {
+        state.handle(Msg::Start(StartMsg::WelcomeNext));
+    }));
+    app.on_welcome_back(on_window!(|state| {
+        state.handle(Msg::Start(StartMsg::WelcomeBack));
+    }));
+    app.on_welcome_choose(on_window!(|state| {
+        state.handle(Msg::Start(StartMsg::WelcomeChoose));
+    }));
+    app.on_rename_dismissed(on_window!(|state| {
+        state.renaming = None;
+    }));
+    app.on_rename_done(on_window!(|state, name: SharedString| {
+        state.rename_media(&name);
+    }));
     app.on_feedback_dismissed(on_window!(|state| {
         state.handle(Msg::Feedback(crate::panes::feedback::FeedbackMsg::Dismiss));
     }));
@@ -2867,6 +2888,21 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         }
                         "account-top-up" => {
                             state.handle(Msg::Account(AccountMsg::Site("projects".to_owned())))
+                        }
+                        "account-credits" => {
+                            state.handle(Msg::Account(AccountMsg::Site("projects".to_owned())))
+                        }
+                        "account-shortcuts" => {
+                            use crate::panes::settings::SHORTCUTS_PAGE;
+                            state.handle(Msg::Settings(SettingsMsg::Open));
+                            state.handle(Msg::Settings(SettingsMsg::PageChanged(SHORTCUTS_PAGE)));
+                        }
+                        "account-theme" => {
+                            let dark = !state.prefs.dark.unwrap_or(true);
+                            log::info!("account: theme {}", if dark { "Dark" } else { "Light" });
+                            app.global::<Theme>().set_dark(dark);
+                            state.prefs.dark = Some(dark);
+                            state.prefs.save(&state.host.dirs);
                         }
                         "close-project" => {
                             // Back to the launch screen, not out of the

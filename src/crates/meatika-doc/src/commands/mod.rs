@@ -344,6 +344,14 @@ pub enum Command {
         /// Its new path.
         path: String,
     },
+    /// `renameMedia`: what the bin calls a file, trimmed; a blank name is
+    /// ignored. The file on disk keeps its own.
+    RenameMedia {
+        /// The file.
+        media: MediaId,
+        /// The name.
+        name: String,
+    },
     /// `setMediaColorRange`: the levels a file's picture spans, over its
     /// own tag; none reads the tag.
     SetMediaColorRange {
@@ -952,6 +960,7 @@ impl Command {
             Command::SetMediaPlaceholder { .. } => "Mark slot",
             Command::FillSlot { .. } => "Fill slot",
             Command::UpdateMediaPath { .. } => "Relink file",
+            Command::RenameMedia { .. } => "Rename media",
             Command::SetMediaColorRange { .. } => "Set colour range",
             Command::SetMediaBeats { .. } => "Mark beats",
             Command::Batch { commands } => match commands.as_slice() {
@@ -1199,6 +1208,13 @@ impl Ed<'_> {
             C::FillSlot { media, file } => self.fill_slot(*media, file),
             C::UpdateMediaPath { media, path } => {
                 self.media_mut(*media, |m| m.path.clone_from(path))
+            }
+            C::RenameMedia { media, name } => {
+                let name = name.trim();
+                if name.is_empty() {
+                    return Ok(());
+                }
+                self.media_mut(*media, |m| m.name = name.to_owned())
             }
             C::SetMediaColorRange { media, range } => {
                 self.media_mut(*media, |m| m.range.clone_from(range))

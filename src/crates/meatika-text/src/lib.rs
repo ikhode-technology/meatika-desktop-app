@@ -490,6 +490,107 @@ pub const SCRIPT_FALLBACKS: [&[u8]; 6] = [
     NOTO_SANS_THAI,
 ];
 
+/// The Khmer faces the website offers, in its picker's order: what a title
+/// in Khmer can be set in on a machine with no Khmer font of its own, and
+/// what Khmer falls back on. Bayon, the first, is what Khmer captions are
+/// set in, as on the website. Each `(family, file)`.
+pub const KHMER_FONTS: [(&str, &[u8]); 25] = [
+    ("Bayon", include_bytes!("../fonts/khmer/Bayon-Regular.ttf")),
+    (
+        "Khmer Khao I Dang",
+        include_bytes!("../fonts/khmer/KhmerKhaoIDangRegular.ttf"),
+    ),
+    (
+        "Preah Vihear",
+        include_bytes!("../fonts/khmer/Preahvihear.ttf"),
+    ),
+    (
+        "Kdam Thmor Pro",
+        include_bytes!("../fonts/khmer/KdamThmorPro-Regular.ttf"),
+    ),
+    (
+        "AKbalthom Kbach",
+        include_bytes!("../fonts/khmer/AKbalthomKbachRegular.ttf"),
+    ),
+    (
+        "Kantumruy Pro",
+        include_bytes!("../fonts/khmer/KantumruyPro-VariableFont_wght.ttf"),
+    ),
+    (
+        "Dangrek",
+        include_bytes!("../fonts/khmer/Dangrek-Regular.ttf"),
+    ),
+    ("Bokor", include_bytes!("../fonts/khmer/Bokor-Regular.ttf")),
+    (
+        "Chenla",
+        include_bytes!("../fonts/khmer/Chenla-Regular.ttf"),
+    ),
+    ("Content", include_bytes!("../fonts/khmer/Content-Bold.ttf")),
+    (
+        "Fasthand",
+        include_bytes!("../fonts/khmer/Fasthand-Regular.ttf"),
+    ),
+    (
+        "Khmer CN Phnom Sampao",
+        include_bytes!("../fonts/khmer/KhmerCNPhnomSampaoRegular.ttf"),
+    ),
+    (
+        "Koh Santepheap",
+        include_bytes!("../fonts/khmer/KohSantepheap-Black.ttf"),
+    ),
+    (
+        "Khmer OS Classic",
+        include_bytes!("../fonts/khmer/KhmerOSClassicRegular.ttf"),
+    ),
+    (
+        "Konkhmer Sleokchher",
+        include_bytes!("../fonts/khmer/KonkhmerSleokchher-Regular.ttf"),
+    ),
+    (
+        "Koulen",
+        include_bytes!("../fonts/khmer/Koulen-Regular.ttf"),
+    ),
+    ("Metal", include_bytes!("../fonts/khmer/Metal-Regular.ttf")),
+    ("Moul", include_bytes!("../fonts/khmer/Moul-Regular.ttf")),
+    (
+        "Moulpali",
+        include_bytes!("../fonts/khmer/Moulpali-Regular.ttf"),
+    ),
+    (
+        "Odor Mean Chey",
+        include_bytes!("../fonts/khmer/OdorMeanChey-Regular.ttf"),
+    ),
+    (
+        "Oswald",
+        include_bytes!("../fonts/khmer/Oswald-VariableFont_wght.ttf"),
+    ),
+    (
+        "Share Tech",
+        include_bytes!("../fonts/khmer/ShareTech-Regular.ttf"),
+    ),
+    (
+        "iSeth Pi",
+        include_bytes!("../fonts/khmer/iSethPiRegular.ttf"),
+    ),
+    (
+        "Suwannaphum",
+        include_bytes!("../fonts/khmer/Suwannaphum-Regular.ttf"),
+    ),
+    (
+        "Taprom",
+        include_bytes!("../fonts/khmer/Taprom-Regular.ttf"),
+    ),
+];
+
+/// The face Khmer captions are first set in.
+pub const KHMER_CAPTION_FAMILY: &str = "Bayon";
+
+/// Whether `text` has Khmer letters in it.
+pub fn is_khmer(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, '\u{1780}'..='\u{17FF}' | '\u{19E0}'..='\u{19FF}'))
+}
+
 /// Faces that used to be bundled and no longer are: a document that names
 /// one is painted in the bundled face, not in whatever the system offers
 /// for a name it does not know.
@@ -554,6 +655,9 @@ impl Fonts {
             db.load_font_data(face.to_vec());
         }
         for face in SCRIPT_FALLBACKS {
+            db.load_font_source(fontdb::Source::Binary(Arc::new(face)));
+        }
+        for (_, face) in KHMER_FONTS {
             db.load_font_source(fontdb::Source::Binary(Arc::new(face)));
         }
         Fonts {

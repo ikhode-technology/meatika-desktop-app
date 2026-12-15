@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph } from "../icons.slint";
+import { Button, Field, Modal } from "../primitives/modal.slint";
+
+/// A name to change: a media item's, from the Library's right-click menu.
+export struct RenameSheetData {
+    open: bool,
+    /// The name it has now, which the field starts with.
+    name: string,
+}
+
+export component RenameDialog inherits Modal {
+    in property <RenameSheetData> data;
+
+    callback dismissed();
+    callback renamed(name: string);
+
+    property <string> draft;
+
+    open: root.data.open;
+    title: I18n.t("common.rename");
+    glyph: Glyph.text-mark;
+    surface-width: 380px;
+
+    changed data => {
+        if (root.data.open) {
+            root.draft = root.data.name;
+        }
+    }
+    closed => { root.dismissed(); }
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 14px;
+
+        Field {
+            value: root.data.name;
+            edited(text) => { root.draft = text; }
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                label: I18n.t("common.cancel");
+                clicked => { root.dismissed(); }
+            }
+            Button {
+                label: I18n.t("common.rename");
+                primary: true;
+                enabled: root.draft != "";
+                clicked => { root.renamed(root.draft); }
+            }
+        }
+    }
+}

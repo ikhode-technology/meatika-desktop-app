@@ -343,3 +343,10 @@ https://unsplash.com/photos/2v921tlqdXE), used under the Unsplash License. The s
 and is embedded in the app; each card is the effect's own shader run over
 it on the GPU when the app first needs the card (`meatika-host`'s
 `cards.rs`).
+
+## Khmer typefaces
+
+The fonts in `src/crates/meatika-text/fonts/khmer` are the same files the
+Meatika website serves from `public/fonts/khmer`. Most are from Google
+Fonts under the SIL Open Font License 1.1; each keeps the licence named in
+its own font metadata.

@@ -2121,8 +2121,28 @@ impl Studio {
 
         app.set_account(self.account.data());
         app.set_feedback(self.feedback.data());
+        app.set_welcome_step(self.welcome.map_or(-1, i32::from));
+        app.set_welcome_busy(self.welcome_busy);
+        app.set_rename(crate::RenameSheetData {
+            open: self.renaming.is_some(),
+            name: self
+                .renaming
+                .as_deref()
+                .and_then(doc_view::parse::<MediaId>)
+                .and_then(|media| doc_view::media(self.doc(), media))
+                .map(|media| media.name.clone())
+                .unwrap_or_default()
+                .into(),
+        });
         app.set_signed_in(self.account.signed_in());
         app.set_account_avatar(self.account.avatar());
+        app.set_account_tokens(
+            self.account
+                .tokens()
+                .map(tokens_shown)
+                .unwrap_or_default()
+                .into(),
+        );
     }
 
     /// Asks the workers for anything the launch screen or the bin is
@@ -2478,8 +2498,29 @@ impl Studio {
             ));
             rows.push(rule());
         }
+        rows.push(action("rename", t("common.rename"), Glyph::TextMark, false));
         rows.push(action("remove", t("common.remove"), Glyph::Trash, true));
         rows
+    }
+
+    /// The Rename sheet's answer: the media item it was opened on, called
+    /// `name` from now on, as one edit that undoes.
+    pub fn rename_media(&mut self, name: &str) {
+        let Some(id) = self.renaming.take() else {
+            return;
+        };
+        let Some(media) = doc_view::parse::<MediaId>(&id) else {
+            return;
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        log::info!("media: renamed {id}");
+        self.apply(Command::RenameMedia {
+            media,
+            name: name.to_owned(),
+        });
     }
 
     /// A row of a bin card's menu, for the media it was opened on.
@@ -2497,6 +2538,7 @@ impl Studio {
         let range = |range| Command::SetMediaColorRange { media, range };
         match action {
             "add" => self.place_at_playhead(&format!("media:{row}")),
+            "rename" => self.renaming = Some(id.to_owned()),
             "remove" => self.handle(crate::panes::Msg::Media(
                 crate::panes::media_bin::MediaMsg::Remove(row),
             )),
@@ -2519,6 +2561,8 @@ impl Studio {
             MenuRow::Label => 24.0,
             MenuRow::Separator => 9.0,
             MenuRow::Hidden => 0.0,
+            MenuRow::Profile => 52.0,
+            MenuRow::Tokens => 60.0,
         };
         rows.iter().map(|row| metrics(row.kind)).sum::<f32>() + 12.0
     }
@@ -2800,36 +2844,37 @@ impl Studio {
                     true,
                 ),
             ],
-            // The account button's: who it is, their page, and the way out.
+            // The account button's, as the website's menu: who it is, their
+            // tokens and a way to add more, then the account's pages and
+            // the window's, and the way out.
             3 => {
-                let Some((name, username)) = self.account.names() else {
+                let Some((name, email)) = self.account.names() else {
                     return Vec::new();
                 };
                 let who = if name.trim().is_empty() {
-                    username
+                    email
                 } else {
                     name
                 };
                 let mut rows = vec![MenuItemData {
                     label: who.into(),
-                    kind: MenuRow::Label,
+                    shortcut: email.into(),
+                    kind: MenuRow::Profile,
                     ..Default::default()
                 }];
                 if let Some(tokens) = self.account.tokens() {
                     rows.push(MenuItemData {
+                        id: "account-top-up".into(),
                         label: tf("account.tokens", &[&tokens_shown(tokens)]).into(),
-                        kind: MenuRow::Label,
+                        shortcut: t("account.addTokens").into(),
+                        kind: MenuRow::Tokens,
+                        enabled: true,
                         ..Default::default()
                     });
                 }
+                let dark = self.prefs.dark.unwrap_or(true);
                 rows.extend([
-                    row(
-                        "account-top-up",
-                        t("account.addTokens"),
-                        Glyph::Link,
-                        "",
-                        true,
-                    ),
+                    rule(),
                     row(
                         "account-profile",
                         t("account.website"),
@@ -2838,9 +2883,34 @@ impl Studio {
                         true,
                     ),
                     row(
+                        "account-theme",
+                        if dark {
+                            t("account.lightTheme")
+                        } else {
+                            t("account.darkTheme")
+                        },
+                        if dark { Glyph::Sun } else { Glyph::Moon },
+                        "",
+                        true,
+                    ),
+                    row(
                         "account-feedback",
                         t("feedback.title"),
-                        Glyph::None,
+                        Glyph::Bug,
+                        "",
+                        true,
+                    ),
+                    row(
+                        "account-shortcuts",
+                        t("start.keyboardShortcuts"),
+                        Glyph::Keyboard,
+                        "",
+                        true,
+                    ),
+                    row(
+                        "account-credits",
+                        t("account.creditHistory"),
+                        Glyph::Clock,
                         "",
                         true,
                     ),
@@ -2848,7 +2918,7 @@ impl Studio {
                     row(
                         "account-sign-out",
                         t("account.signOut"),
-                        Glyph::None,
+                        Glyph::LogOut,
                         "",
                         true,
                     ),
@@ -3154,7 +3224,7 @@ fn tokens_shown(raw: &str) -> String {
     let digits = whole.to_string();
     let mut grouped = String::new();
     for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
             grouped.push(',');
         }
         grouped.push(digit);

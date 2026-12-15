@@ -33,6 +33,8 @@ pub enum MediaMsg {
     FilterChanged(MediaFilter),
     /// 0 added, 1 name, 2 kind.
     SortChanged(i32),
+    /// The search over the cards' names, as typed.
+    Searched(String),
     /// A card clicked, by its row. `toggle` (Ctrl/Cmd) adds or removes
     /// one card; `range` (Shift) selects from the anchor to this card in
     /// the visible order (#696).
@@ -94,6 +96,9 @@ pub struct MediaBin {
     pub filter: MediaFilter,
     /// 0 = Added, 1 = Name, 2 = Kind
     pub sort: usize,
+    /// What the search field holds: the cards shown are those whose names
+    /// carry it, case aside. Empty shows them all.
+    pub query: String,
     /// The cards' pictures by media id.
     pub thumbs: HashMap<String, slint::Image>,
     /// A card's waveform path by media id, with the peaks it was drawn
@@ -112,6 +117,7 @@ impl Default for MediaBin {
             anchor: None,
             filter: MediaFilter::All,
             sort: 0,
+            query: String::new(),
             thumbs: HashMap::new(),
             waves: Default::default(),
         }
@@ -125,6 +131,7 @@ impl MediaBin {
         match msg {
             MediaMsg::FilterChanged(filter) => self.filter = filter,
             MediaMsg::SortChanged(index) => self.sort = (index.max(0) as usize).min(2),
+            MediaMsg::Searched(query) => self.query = query.trim().to_lowercase(),
             MediaMsg::Select { row, toggle, range } => {
                 let Some(id) = self
                     .by_row(studio.committed(), row)
@@ -349,6 +356,7 @@ impl MediaBin {
     fn visible<'a>(&self, doc: &'a Model) -> Vec<Card<'a>> {
         let mut visible: Vec<Card<'a>> = cards(doc)
             .filter(|item| Self::shows(self.filter, item))
+            .filter(|item| self.query.is_empty() || item.name.to_lowercase().contains(&self.query))
             .collect();
         match self.sort {
             // Added: the import order, as the document keeps it.

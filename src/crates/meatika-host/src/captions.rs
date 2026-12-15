@@ -243,10 +243,22 @@ pub fn place_captions(cues: Vec<Cue>, look: (f64, f64), base: Option<&Title>) ->
         .into_iter()
         .filter(|cue| !cue.words.trim().is_empty())
         .collect();
-    (!cues.is_empty()).then(|| Command::PlaceCaptions {
-        lane: None,
-        look: caption_look(look, base),
-        cues,
+    (!cues.is_empty()).then(|| {
+        let mut look = caption_look(look, base);
+        // Khmer in a face with no Khmer would draw in whatever the machine
+        // lends: set in Bayon instead, as the website sets it.
+        let khmer_face = meatika_text::KHMER_FONTS
+            .iter()
+            .any(|(family, _)| family.eq_ignore_ascii_case(&look.title.font_family));
+        if !khmer_face && cues.iter().any(|cue| meatika_text::is_khmer(&cue.words)) {
+            look.title.font_family = meatika_text::KHMER_CAPTION_FAMILY.to_owned();
+            look.title.font_weight = 400.0;
+        }
+        Command::PlaceCaptions {
+            lane: None,
+            look,
+            cues,
+        }
     })
 }
 

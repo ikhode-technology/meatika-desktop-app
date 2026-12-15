@@ -18,6 +18,7 @@ import { SourcePreview } from "source-preview.slint";
 import { Sounds, SoundList, VoiceList } from "audio-page.slint";
 import { GifShelf, Gifs } from "gif-shelf.slint";
 import { CaptionsForm, CaptionsSheetData } from "../dialogs/captions.slint";
+import { SpeechForm } from "../dialogs/speech.slint";
 
 export { SourcePreview }
 
@@ -1616,6 +1617,8 @@ export component MediaPane inherits Rectangle {
     callback filter-changed(filter: MediaFilter);
     /// The sort dropdown beside the import button picked a new order.
     callback sort-changed(index: int);
+    /// The search over the cards' names, as typed.
+    callback media-searched(text: string);
     /// A press on the bin's floor; see Editor.blur.
     callback floor-pressed();
     callback select(id: int, toggle: bool, range: bool);
@@ -1698,7 +1701,14 @@ export component MediaPane inherits Rectangle {
     property <int> tab;
     /// The Audio page is up, or not: a drop of sound files on the window
     /// goes into the library while it is.
-    changed tab => { Sounds.shown(root.tab == 8); }
+    changed tab => {
+        Sounds.shown(root.tab == 8);
+        if (root.tab == 10) {
+            root.speech-shown();
+        }
+    }
+    /// The Text to speech page came up.
+    callback speech-shown();
     /// The Audio page's shelf: 0 = Mine, 10 = Voices, 11 = Styles. 1 was
     /// Meatika's own sounds, off the page until their list is published (#60).
     property <int> audio-category;
@@ -1853,6 +1863,13 @@ export component MediaPane inherits Rectangle {
                             label: I18n.t("captions.captions");
                             current: root.tab == 9;
                             clicked => { root.tab = 9; }
+                        }
+                        // Beside Captions, as the website's library has it.
+                        LibraryTab {
+                            glyph: Glyph.mic;
+                            label: I18n.t("speech.textToSpeech");
+                            current: root.tab == 10;
+                            clicked => { root.tab = 10; }
                         }
                         LibraryTab {
                             glyph: Glyph.sticker;
@@ -2166,6 +2183,15 @@ export component MediaPane inherits Rectangle {
                         }
                     }
 
+                    if root.tab == 10: VerticalLayout {
+                        spacing: 1px;
+                        CategoryHeading {
+                            height: 26px;
+                            title: I18n.t("speech.textToSpeech");
+                            open: true;
+                        }
+                    }
+
                     // Stickers: the one shelf there is, Shapes, so its row
                     // is always the current one. Pictures and animated
                     // stickers are shelves for another day.
@@ -2358,23 +2384,18 @@ export component MediaPane inherits Rectangle {
                 width: Math.max(0px, parent.width - root.sidebar - 1px);
                 height: parent.height;
 
+                // Search the cards by name, beside the sort, as the
+                // website's library has it; importing is the empty page's
+                // button, the menu's and a drop's.
                 if root.tab == 0: HorizontalLayout {
                     padding: 8px;
                     spacing: 8px;
-                    // Import holds the left edge at the width its own word
-                    // needs; sort and filter are pushed against the right by
-                    // the gap between, which is the only part of the row with
-                    // any give in it.
-                    ImportButton {
-                        // The row holds one other control, and two controls
-                        // side by side at two different heights read as two
-                        // rows that failed to line up.
+                    SearchField {
+                        horizontal-stretch: 1;
                         height: Theme.h;
-                        horizontal-stretch: 0;
-                        busy: root.importing;
-                        clicked => { root.import-media(); }
+                        placeholder: I18n.t("mediaPane.searchMedia");
+                        edited(text) => { root.media-searched(text); }
                     }
-                    Rectangle { horizontal-stretch: 1; }
                     // Sort, and sort only: narrowing the bin by kind is the
                     // sidebar's, where each kind carries its count and the
                     // current one stays lit. A second control saying the same
@@ -2448,8 +2469,42 @@ export component MediaPane inherits Rectangle {
                     }
                 }
 
-                if root.tab == 0 && root.items.length == 0: Empty {
-                    glyph: Glyph.import;
+                // Nothing in the project yet: the import, in the middle of
+                // the page, as the website's library has it.
+                if root.tab == 0 && root.count-all == 0: VerticalLayout {
+                    alignment: center;
+                    padding: 16px;
+                    spacing: 12px;
+                    // The page's height under the search row, so the
+                    // import sits in the middle of what shows.
+                    min-height: Math.max(0px, pages.height - 52px);
+                    HorizontalLayout {
+                        alignment: center;
+                        Icon {
+                            glyph: Glyph.import;
+                            size: 28px;
+                            tint: Theme.fg-dim;
+                        }
+                    }
+                    Text {
+                        text: I18n.t("mediaPane.dropToImport");
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        ImportButton {
+                            height: Theme.h + 4px;
+                            busy: root.importing;
+                            clicked => { root.import-media(); }
+                        }
+                    }
+                }
+
+                if root.tab == 0 && root.items.length == 0 && root.count-all > 0: Empty {
+                    glyph: Glyph.search;
                     text: root.filter == MediaFilter.speech
                         ? I18n.t("mediaPane.nothingReadAloudYet")
                         : root.filter == MediaFilter.processed
@@ -2609,6 +2664,12 @@ export component MediaPane inherits Rectangle {
                         cancel => { root.captions-cancel(); }
                         import-srt => { root.captions-import-srt(); }
                         export-srt => { root.captions-export-srt(); }
+                    }
+                }
+                if root.tab == 10: HorizontalLayout {
+                    padding-top: 4px;
+                    SpeechForm {
+                        horizontal-stretch: 1;
                     }
                 }
                 if root.tab == 1: HorizontalLayout {

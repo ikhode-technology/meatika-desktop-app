@@ -132,6 +132,9 @@ fn reading_pace(family: Family) -> f32 {
 pub enum SpeechMsg {
     /// The tray's Speak tool, or the menu.
     Open,
+    /// The Library's Text to speech page came up: the tool set up on what
+    /// is selected, as Open does, without a pane or a sheet of its own.
+    Prepare,
     /// The Audio page's Voices shelf: the sheet with that voice or style.
     OpenWith(VoiceChoice),
     /// The name a sample is to be saved under, typed.
@@ -327,6 +330,12 @@ impl SpeechPane {
         match msg {
             // A reading in progress is shown as it is when the panel is
             // asked for again: closing it never stopped the reading.
+            SpeechMsg::Prepare => {
+                if !self.open && !self.running {
+                    self.update(SpeechMsg::Open, studio);
+                    self.open = false;
+                }
+            }
             SpeechMsg::Open if self.running => self.open = true,
             SpeechMsg::Open => {
                 // The account's voices may have changed on the website.

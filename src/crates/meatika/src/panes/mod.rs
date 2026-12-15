@@ -98,6 +98,8 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
         | Msg::Account(account::AccountMsg::Progress(..) | account::AccountMsg::Recalled(_))
         // What somebody wrote to the makers is theirs, not the log's.
         | Msg::Feedback(feedback::FeedbackMsg::Send(_))
+        // A search comes a keystroke at a time.
+        | Msg::Media(media_bin::MediaMsg::Searched(_))
         // A still and a download's progress come by the dozen.
         | Msg::Gifs(gifs::GifsMsg::Still(..) | gifs::GifsMsg::Fetching(..))
         | Msg::Export(ExportMsg::Progress { .. })

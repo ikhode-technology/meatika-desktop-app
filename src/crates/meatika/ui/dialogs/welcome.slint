@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+// The first launch's welcome, as the website's: what Meatika is for, then
+// where projects are kept. A dark card over a soft dawn, a bar across its
+// top that fills a step at a time, the words on the left and a little
+// window on the right that shows what the words say.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+
+component Point inherits HorizontalLayout {
+    in property <Glyph> glyph;
+    in property <string> lead;
+    in property <string> rest;
+    spacing: 10px;
+    VerticalLayout {
+        alignment: start;
+        padding-top: 2px;
+        Icon {
+            glyph: root.glyph;
+            size: 14px;
+            tint: #a1a1aa;
+        }
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.lead + " " + root.rest;
+        color: #d4d4d8;
+        font-size: 13px;
+        wrap: word-wrap;
+    }
+}
+
+component Example inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <string> title;
+    in property <string> text;
+    border-radius: 6px;
+    background: #121214;
+    border-width: 1px;
+    border-color: #2a2a2e;
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 1px;
+            Icon {
+                glyph: root.glyph;
+                size: 13px;
+                tint: #71717a;
+            }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                color: #a1a1aa;
+                font-size: 11px;
+            }
+            Text {
+                text: root.text;
+                color: #fafafa;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+component TreeRow inherits HorizontalLayout {
+    in property <int> depth;
+    in property <Glyph> glyph: Glyph.folder;
+    in property <string> name;
+    in property <bool> file;
+    padding-left: root.depth * 18px;
+    spacing: 8px;
+    height: 26px;
+    VerticalLayout {
+        alignment: center;
+        Icon {
+            glyph: root.glyph;
+            size: 14px;
+            tint: root.file ? #71717a : #f59e0b;
+        }
+    }
+    Text {
+        text: root.name;
+        color: root.file ? #a1a1aa : #e4e4e7;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+}
+
+component Go inherits Rectangle {
+    in property <string> label;
+    in property <bool> light: true;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 34px;
+    width: row.preferred-width;
+    border-radius: 6px;
+    background: root.light ? (touch.has-hover ? #e4e4e7 : #fafafa)
+        : (touch.has-hover ? #27272a : Colors.transparent);
+    border-width: root.light ? 0px : 1px;
+    border-color: #3f3f46;
+    opacity: root.enabled ? 1 : 0.6;
+    row := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        spacing: 8px;
+        Text {
+            text: root.label;
+            color: root.light ? #09090b : #e4e4e7;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        if root.light: Text {
+            text: "↵";
+            color: #71717a;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component WelcomeScreen inherits Rectangle {
+    /// 0 the welcome, 1 the folder.
+    in property <int> step;
+    /// Waiting on the folder picker.
+    in property <bool> busy;
+    callback next();
+    callback back();
+    callback choose();
+
+    background: @linear-gradient(180deg, #dcdcef 0%, #f0eff5 45%, #f6e2cc 100%);
+
+    // Every press lands here and stops: the start screen under it is not
+    // there until the folder is.
+    TouchArea { }
+
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Return) {
+                if (root.step == 0) { root.next(); } else { root.choose(); }
+                return accept;
+            }
+            reject
+        }
+    }
+
+    card := Rectangle {
+        width: Math.min(720px, root.width - 48px);
+        height: 456px;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: 14px;
+        background: #000000;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000040;
+        drop-shadow-offset-y: 16px;
+        clip: true;
+
+        // The bar across the top: a step at a time.
+        Rectangle {
+            x: 32px;
+            y: 20px;
+            width: parent.width - 64px;
+            height: 3px;
+            border-radius: 2px;
+            background: #27272a;
+            Rectangle {
+                x: 0;
+                width: parent.width * (root.step + 1) / 2;
+                height: parent.height;
+                border-radius: 2px;
+                background: @linear-gradient(90deg, #f59e0b 0%, #ea580c 100%);
+                animate width { duration: 300ms; easing: ease-out; }
+            }
+        }
+
+        HorizontalLayout {
+            y: 52px;
+            height: parent.height - 52px;
+            padding-left: 32px;
+            padding-bottom: 28px;
+            spacing: 32px;
+
+            VerticalLayout {
+                width: 360px;
+                spacing: 14px;
+                padding-top: 4px;
+
+                Text {
+                    text: root.step == 0 ? I18n.t("welcome.title") : I18n.t("welcome.folderTitle");
+                    color: #fafafa;
+                    font-size: 22px;
+                    font-weight: 500;
+                }
+                Text {
+                    text: root.step == 0 ? I18n.t("welcome.intro") : I18n.t("welcome.folderIntro");
+                    color: #a1a1aa;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                }
+                if root.step == 0: VerticalLayout {
+                    spacing: 12px;
+                    padding-top: 6px;
+                    Point { glyph: Glyph.razor; lead: I18n.t("welcome.edit"); rest: I18n.t("welcome.editRest"); }
+                    Point { glyph: Glyph.sparkle; lead: I18n.t("welcome.generate"); rest: I18n.t("welcome.generateRest"); }
+                    Point { glyph: Glyph.user; lead: I18n.t("welcome.ai"); rest: I18n.t("welcome.aiRest"); }
+                }
+                if root.step == 0: Text {
+                    text: I18n.t("welcome.next");
+                    color: #a1a1aa;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                if root.step == 1: VerticalLayout {
+                    spacing: 12px;
+                    padding-top: 6px;
+                    Point { glyph: Glyph.folder; lead: I18n.t("welcome.make"); rest: I18n.t("welcome.makeRest"); }
+                    Point { glyph: Glyph.check; lead: I18n.t("welcome.keep"); rest: I18n.t("welcome.keepRest"); }
+                    Point { glyph: Glyph.text-mark; lead: I18n.t("welcome.rename"); rest: I18n.t("welcome.renameRest"); }
+                }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 10px;
+                    if root.step == 1: Go {
+                        label: I18n.t("welcome.back");
+                        light: false;
+                        enabled: !root.busy;
+                        clicked => { root.back(); }
+                    }
+                    Go {
+                        label: root.step == 0 ? I18n.t("welcome.letsGo") : I18n.t("welcome.chooseFolder");
+                        enabled: !root.busy;
+                        clicked => {
+                            if (root.step == 0) { root.next(); } else { root.choose(); }
+                        }
+                    }
+                }
+            }
+
+            // The little window: what the step says, shown.
+            Rectangle {
+                horizontal-stretch: 1;
+                border-top-left-radius: 8px;
+                border-bottom-left-radius: 8px;
+                background: #0c0c0e;
+                border-width: 1px;
+                border-color: #27272a;
+                clip: true;
+
+                HorizontalLayout {
+                    x: 12px;
+                    y: 10px;
+                    height: 8px;
+                    spacing: 6px;
+                    for i in 3: Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: #3f3f46;
+                    }
+                }
+                Rectangle {
+                    y: 28px;
+                    height: 1px;
+                    background: #27272a;
+                }
+
+                if root.step == 0: VerticalLayout {
+                    y: 28px;
+                    height: parent.height - 28px;
+                    padding: 24px;
+                    padding-right: 22px;
+                    alignment: center;
+                    spacing: 10px;
+                    Example { glyph: Glyph.mic; title: I18n.t("welcome.exVoice"); text: I18n.t("welcome.exVoiceText"); }
+                    Example { glyph: Glyph.captions; title: I18n.t("welcome.exCaptions"); text: I18n.t("welcome.exCaptionsText"); }
+                    Example { glyph: Glyph.sparkle; title: I18n.t("welcome.exAi"); text: I18n.t("welcome.exAiText"); }
+                }
+                if root.step == 1: VerticalLayout {
+                    y: 28px;
+                    height: parent.height - 28px;
+                    padding: 24px;
+                    alignment: center;
+                    TreeRow { depth: 0; name: I18n.t("welcome.treeRoot"); }
+                    TreeRow { depth: 1; name: I18n.t("welcome.treeProject") + " 1"; }
+                    TreeRow { depth: 2; glyph: Glyph.film; name: "meatika.json"; file: true; }
+                    TreeRow { depth: 2; name: "media"; }
+                    TreeRow { depth: 1; name: I18n.t("welcome.treeProject") + " 2"; }
+                    TreeRow { depth: 1; name: I18n.t("welcome.treeProject") + " 3"; }
+                }
+            }
+        }
+    }
+}

@@ -19,6 +19,14 @@ use crate::ui::StartData;
 /// Everything that can happen to the launch screen's sheet.
 #[derive(Clone, Debug)]
 pub enum StartMsg {
+    /// The welcome's first step is through: on to the folder.
+    WelcomeNext,
+    /// Back from the folder to the welcome.
+    WelcomeBack,
+    /// The welcome's folder picker.
+    WelcomeChoose,
+    /// The folder the welcome's picker came back with.
+    WelcomeChosen(String),
     /// Put up the sheet a new project is described on.
     Compose,
     /// Take it down, keeping what was typed for next time.
@@ -287,6 +295,38 @@ impl StartPane {
                 );
             }
             StartMsg::FolderChosen(folder) => self.location = folder,
+            StartMsg::WelcomeNext => studio.welcome = Some(1),
+            StartMsg::WelcomeBack => studio.welcome = Some(0),
+            // The welcome's folder: the picker, then the folder kept as
+            // where projects go, and the welcome done.
+            StartMsg::WelcomeChoose => {
+                if studio.welcome_busy {
+                    return;
+                }
+                studio.welcome_busy = true;
+                let title = t("welcome.folderTitle");
+                let current = self.location.clone();
+                // Answered either way, so a picker closed with nothing
+                // chosen lets the button go again.
+                crate::host::after_dialog(
+                    move || Some(platform::pick_folder(&title, &current)),
+                    |studio, _, _, folder| match folder {
+                        Some(folder) => studio.handle(crate::panes::Msg::Start(
+                            StartMsg::WelcomeChosen(folder.to_string_lossy().into_owned()),
+                        )),
+                        None => studio.welcome_busy = false,
+                    },
+                );
+            }
+            StartMsg::WelcomeChosen(folder) => {
+                log::info!("start: the welcome's projects folder was chosen");
+                self.location = folder.clone();
+                studio.welcome_busy = false;
+                studio.welcome = None;
+                studio.prefs.last_project_location = Some(folder);
+                studio.prefs.welcomed = true;
+                studio.prefs.save(&studio.host.dirs);
+            }
             StartMsg::Create => self.create(studio),
             StartMsg::Open => self.open(),
             StartMsg::OpenChosen(folder) => Self::open_chosen(&folder, &self.location, studio),

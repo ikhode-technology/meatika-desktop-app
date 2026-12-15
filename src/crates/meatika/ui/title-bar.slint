@@ -163,6 +163,9 @@ export component TitleBar inherits Rectangle {
     /// shoulders, and it opens the sign-in.
     in property <bool> signed-in;
     in property <AvatarData> account-avatar;
+    /// The account's tokens, as the button shows them beside the picture,
+    /// as the website's does; empty to show the picture alone.
+    in property <string> account-tokens;
     /// The account button was pressed; where it starts in the strip, for
     /// the menu to hang from.
     callback account-clicked(at-x: length);
@@ -287,7 +290,7 @@ export component TitleBar inherits Rectangle {
         if !root.covered: VerticalLayout {
             alignment: center;
             account := Rectangle {
-                width: 24px;
+                width: root.signed-in && root.account-tokens != "" ? account-row.preferred-width : 24px;
                 height: 24px;
                 border-radius: Theme.r-sm;
                 background: account-touch.has-hover ? Theme.field : Colors.transparent;
@@ -301,11 +304,39 @@ export component TitleBar inherits Rectangle {
                     size: 14px;
                     tint: account-touch.has-hover ? Theme.fg : Theme.fg-muted;
                 }
-                if root.signed-in: Avatar {
+                if root.signed-in && root.account-tokens == "": Avatar {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     data: root.account-avatar;
                     size: 18px;
+                }
+                account-row := HorizontalLayout {
+                    visible: root.signed-in && root.account-tokens != "";
+                    padding-left: 8px;
+                    padding-right: 3px;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            glyph: Glyph.sparkle;
+                            size: 12px;
+                            tint: #f59e0b;
+                        }
+                    }
+                    Text {
+                        text: root.account-tokens;
+                        color: account-touch.has-hover ? Theme.fg : Theme.fg-muted;
+                        font-size: Theme.fs-sm;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Avatar {
+                            data: root.account-avatar;
+                            size: 18px;
+                        }
+                    }
                 }
 
                 account-touch := TouchArea {

@@ -102,6 +102,23 @@ pub fn register() {
     register_base(&mut collection);
     let registered = register_fallbacks(&mut collection);
     log::debug!("fonts: {} fallback families registered", registered.len());
+    register_khmer(&mut collection);
+}
+
+/// Registers the Khmer faces, so the font picker and the caption list
+/// draw Khmer, and puts Kantumruy Pro, the plainest of them, on Khmer's
+/// fallback list behind whatever the machine has.
+fn register_khmer(collection: &mut fontique::Collection) {
+    let mut plain = None;
+    for (family, face) in meatika_text::KHMER_FONTS {
+        let registered = collection.register_fonts(fontique::Blob::new(Arc::new(face)), None);
+        if family == "Kantumruy Pro" {
+            plain = registered.first().map(|(id, _)| *id);
+        }
+    }
+    if let (Some(plain), Ok(script)) = (plain, "Khmr".parse::<Script>()) {
+        collection.append_fallbacks(FallbackKey::from(script), std::iter::once(plain));
+    }
 }
 
 /// Registers the base fonts with `collection`, and puts Inter on the

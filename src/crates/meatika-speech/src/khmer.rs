@@ -116,6 +116,10 @@ fn rest(cancel: &AtomicBool, long: Duration) -> Result<(), Halt> {
 #[derive(Deserialize)]
 struct Upload {
     upload_id: String,
+    /// The largest part the API takes; the parts are cut to the smaller
+    /// of it and [`PART`].
+    #[serde(default)]
+    max_part_bytes: Option<usize>,
 }
 
 /// One line the recogniser heard.
@@ -134,6 +138,9 @@ struct Job {
     status: String,
     #[serde(default)]
     segments: Vec<Line>,
+    /// The whole text, for an answer with no timed segments.
+    #[serde(default)]
+    transcript: String,
     #[serde(default)]
     error: Option<String>,
 }
@@ -216,7 +223,11 @@ fn hear(
     let upload_id = segment(&upload.upload_id);
 
     // Sending is the first third of the bar; hearing, the rest.
-    let parts: Vec<&[u8]> = audio.chunks(PART).collect();
+    let part = upload
+        .max_part_bytes
+        .filter(|most| *most > 0)
+        .map_or(PART, |most| most.min(PART));
+    let parts: Vec<&[u8]> = audio.chunks(part).collect();
     for (index, part) in parts.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Err(Halt::Cancelled);
@@ -283,12 +294,49 @@ fn hear(
         done: 1.0,
         next: 1.0,
     });
+    // An answer with the text and no times: the text over the whole sound.
+    if job.segments.is_empty() && !job.transcript.trim().is_empty() {
+        job.segments.push(Line {
+            text: job.transcript.clone(),
+            start: 0.0,
+            end: pcm16k.len() as f64 / 16_000.0,
+        });
+    }
     Ok(captions(&words(&job.segments), Layout::default()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_apis_answer_reads_as_timed_words() {
+        // The answer the API gives, as the website receives it.
+        let body = r#"{
+            "transcript": "កាពីព្រែននី មានទស្សនៈ",
+            "segments": [
+                {"text": "កាពី", "start": 0.0, "end": 0.3015904017857143, "score": null},
+                {"text": "ព្រែន", "start": 0.3015904017857143, "end": 0.5026506696428571, "score": null},
+                {"text": "នី ", "start": 0.5026506696428571, "end": 0.6836049107142856, "score": null},
+                {"text": "មាន", "start": 0.6836049107142856, "end": 0.8042410714285714, "score": null},
+                {"text": "ទស្សនៈ", "start": 0.8042410714285714, "end": 1.1460435267857143, "score": null}
+            ],
+            "_billing": {"tokens_charged": "0", "no_charge": true, "free_requests_remaining": 4},
+            "job_id": "28baea910dd440cc93fbf4b14375ef97",
+            "status": "done"
+        }"#;
+        let job: Job = read(body).expect("reads");
+        assert_eq!(job.status, "done");
+        let heard = words(&job.segments);
+        let texts: Vec<&str> = heard.iter().map(|word| word.text.as_str()).collect();
+        assert_eq!(texts, ["កាពី", "ព្រែន", "នី", "មាន", "ទស្សនៈ"]);
+        assert!((heard[2].end - 0.6836049107142856).abs() < 1e-9);
+        let upload: Upload =
+            read(r#"{"upload_id": "b8199ee6816c45499c33be8724e3c2c6", "max_part_bytes": 8388608}"#)
+                .expect("reads");
+        assert_eq!(upload.max_part_bytes, Some(8_388_608));
+        assert!(!captions(&heard, Layout::default()).is_empty());
+    }
 
     #[test]
     fn a_lines_words_share_its_time_by_their_letters() {

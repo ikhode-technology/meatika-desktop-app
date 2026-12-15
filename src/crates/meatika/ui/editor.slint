@@ -93,6 +93,8 @@ export global Editor {
     callback import-media();
     callback media-filter-changed(filter: MediaFilter);
     callback media-sort-changed(index: int);
+    callback media-searched(text: string);
+    callback library-speech-shown();
     callback media-select(id: int, toggle: bool, range: bool);
     /// The media bin took a press; Ctrl+A selects its cards (#696).
     callback media-focused();

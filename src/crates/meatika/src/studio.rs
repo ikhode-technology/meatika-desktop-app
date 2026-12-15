@@ -1356,6 +1356,14 @@ pub struct Studio {
     pub account: crate::panes::account::AccountPane,
     /// The feedback sheet.
     pub feedback: crate::panes::feedback::FeedbackPane,
+    /// The media item the Rename sheet is renaming, by its id; none when
+    /// the sheet is down.
+    pub renaming: Option<String>,
+    /// The first launch's welcome: its step, 0 the welcome and 1 the
+    /// folder; none once through.
+    pub welcome: Option<u8>,
+    /// The welcome is waiting on the folder picker.
+    pub welcome_busy: bool,
     /// The GIF shelf.
     pub gifs: crate::panes::gifs::GifsPane,
     /// Every speaker the voice engine offers, in its own order.
@@ -2117,6 +2125,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::AddFont { .. } => "Add font",
         Command::RemoveFont { .. } => "Remove font",
         Command::UpdateMediaPath { .. } => "Relink media",
+        Command::RenameMedia { .. } => "Rename",
         Command::SetMediaColorRange { .. } => "Colour range",
         Command::SetMediaBeats { marks: None, .. } => "Beats off",
         Command::SetMediaBeats { .. } => "Beats",
@@ -2993,6 +3002,8 @@ impl Studio {
             .and_then(|layout| layout.compact.as_ref())
             .and_then(Dock::from_saved)
             .unwrap_or_else(crate::dock::compact_dock);
+        // The first launch's welcome, until the folder is chosen there.
+        let welcome = (!prefs.welcomed).then_some(0);
         let mut start = crate::panes::start::StartPane::default();
         if let Some(location) = prefs.project_location() {
             start.location = location.to_owned();
@@ -3118,6 +3129,9 @@ impl Studio {
             voiceover: crate::panes::voiceover::VoiceoverPane::default(),
             account: crate::panes::account::AccountPane::default(),
             feedback: crate::panes::feedback::FeedbackPane::default(),
+            renaming: None,
+            welcome,
+            welcome_busy: false,
             gifs: crate::panes::gifs::GifsPane::default(),
             text_presets,
             installed_fonts: presets::installed_fonts(&host.dirs),
