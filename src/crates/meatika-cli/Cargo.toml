@@ -1,0 +1,38 @@
+[package]
+name = "meatika-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Command line driver for the Meatika engine."
+
+# `meatika` is the editor window's binary; the driver gets the suffix.
+[[bin]]
+name = "meatika-cli"
+path = "src/main.rs"
+
+[dependencies]
+meatika-core.workspace = true
+meatika-media.workspace = true
+meatika-render.workspace = true
+# The `api` command: the Meatika API over stdin and stdout. The `serve`
+# command: the same on a socket.
+meatika-api.workspace = true
+meatika-server.workspace = true
+serde_json.workspace = true
+# `preview` draws one effect's card, as the window does; `check` loads
+# packages and runs their probes.
+meatika-effects.workspace = true
+meatika-host.workspace = true
+meatika-worker.workspace = true
+clap.workspace = true
+# What `api` and `serve` could not load, on standard error with the
+# engine's own lines.
+log = "0.4"
+
+[dev-dependencies]
+# The still the worker tests put on the timeline.
+png = "0.17"
+
+[lints]
+workspace = true

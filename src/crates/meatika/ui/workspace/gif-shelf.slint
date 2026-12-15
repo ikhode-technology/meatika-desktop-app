@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+// The GIF shelf on the Stickers page: Klipy's GIFs as stills in a grid, a
+// search over them, and a click to lay one on the timeline.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Button } from "../primitives/modal.slint";
+
+export struct GifCardData {
+    /// Klipy's id, as text: what a click gives back.
+    id: string,
+    title: string,
+    /// Its still, once it has come; empty until then.
+    still: image,
+    /// Width over height.
+    aspect: float,
+    /// How far its download is, 0 to 1; below 0 when none is running.
+    progress: float,
+}
+
+export global Gifs {
+    in property <[GifCardData]> cards;
+    /// 0 not asked for, 1 loading, 2 listed, 3 offline, 4 no key.
+    in property <int> state;
+    /// Klipy has a page after the last.
+    in property <bool> more;
+    /// The page came up.
+    callback shown();
+    callback search(query: string);
+    callback more-wanted();
+    /// A card clicked: downloaded and placed at the playhead.
+    callback add(id: string);
+}
+
+component GifCard inherits Rectangle {
+    in property <GifCardData> card;
+    callback clicked();
+
+    border-radius: Theme.r-sm;
+    background: Theme.well;
+    clip: true;
+
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.card.still;
+        image-fit: cover;
+    }
+
+    // The download, as a bar across the foot.
+    if root.card.progress >= 0: Rectangle {
+        x: 0;
+        y: parent.height - 4px;
+        width: parent.width * Math.max(0.05, root.card.progress);
+        height: 4px;
+        background: Theme.accent;
+    }
+
+    border-width: touch.has-hover ? 2px : 0px;
+    border-color: Theme.accent;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component GifShelf inherits VerticalLayout {
+    property <string> query;
+    property <length> cell: 104px;
+    property <int> columns: Math.max(1, Math.floor((self.width - 16px + 6px) / (root.cell + 6px)));
+    property <length> side: (self.width - 16px - (root.columns - 1) * 6px) / root.columns;
+
+    padding: 8px;
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        Rectangle {
+            horizontal-stretch: 1;
+            min-height: 28px;
+            max-height: 28px;
+            border-radius: Theme.r;
+            background: Theme.field;
+            border-width: 1px;
+            border-color: input.has-focus ? Theme.accent : Colors.transparent;
+            clip: true;
+
+            input := TextInput {
+                x: 8px;
+                width: parent.width - 16px;
+                height: parent.height;
+                vertical-alignment: center;
+                single-line: true;
+                color: Theme.fg;
+                font-size: Theme.fs;
+                text <=> root.query;
+                accepted => { Gifs.search(root.query); }
+            }
+            if root.query == "" && !input.has-focus: Text {
+                x: 8px;
+                height: parent.height;
+                vertical-alignment: center;
+                text: I18n.t("gifs.search");
+                color: Theme.fg-dim;
+                font-size: Theme.fs;
+            }
+        }
+        Button {
+            label: I18n.t("gifs.go");
+            clicked => { Gifs.search(root.query); }
+        }
+    }
+
+    if Gifs.state == 1: Text {
+        text: I18n.t("gifs.loading");
+        color: Theme.fg-muted;
+        font-size: Theme.fs-prose;
+        wrap: word-wrap;
+    }
+    if Gifs.state == 3: Text {
+        text: I18n.t("gifs.offline");
+        color: Theme.fg-muted;
+        font-size: Theme.fs-prose;
+        wrap: word-wrap;
+    }
+    if Gifs.state == 4: Text {
+        text: I18n.t("gifs.unconfigured");
+        color: Theme.fg-muted;
+        font-size: Theme.fs-prose;
+        wrap: word-wrap;
+    }
+    if Gifs.state == 2 && Gifs.cards.length == 0: Text {
+        text: I18n.t("gifs.none");
+        color: Theme.fg-muted;
+        font-size: Theme.fs-prose;
+        wrap: word-wrap;
+    }
+
+    if Gifs.state == 2 && Gifs.cards.length > 0: Flickable {
+        vertical-stretch: 1;
+        property <int> rows: Math.ceil(Gifs.cards.length / root.columns);
+        content-height: self.rows * (root.side + 6px) + 40px;
+
+        // Near the end: the next page.
+        changed content-y => {
+            if (Gifs.more && -self.content-y + self.height > self.content-height - 2 * root.side) {
+                Gifs.more-wanted();
+            }
+        }
+
+        for card[index] in Gifs.cards: GifCard {
+            x: Math.mod(index, root.columns) * (root.side + 6px);
+            y: Math.floor(index / root.columns) * (root.side + 6px);
+            width: root.side;
+            height: root.side;
+            card: card;
+            clicked => { Gifs.add(card.id); }
+        }
+
+        if Gifs.more: Button {
+            x: 0;
+            y: parent.rows * (root.side + 6px) + 4px;
+            label: I18n.t("gifs.more");
+            clicked => { Gifs.more-wanted(); }
+        }
+    }
+
+    // Klipy's terms ask for its name beside its GIFs.
+    Text {
+        text: I18n.t("gifs.poweredBy");
+        color: Theme.fg-dim;
+        font-size: Theme.fs-sm;
+        horizontal-alignment: right;
+    }
+}

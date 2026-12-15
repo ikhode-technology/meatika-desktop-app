@@ -1,0 +1,29 @@
+# Maintainer: noxygalaxy <noxycraftyt@gmail.com>
+pkgname=meatika
+pkgver=${MEATIKA_VERSION:?MEATIKA_VERSION must be set}
+pkgrel=1
+pkgdesc="Free and open source video editor"
+arch=('x86_64' 'aarch64')
+url="https://github.com/ikhode-technology/meatika-desktop-app"
+license=('AGPL-3.0-or-later')
+depends=('glibc' 'gtk3' 'fontconfig' 'freetype2' 'libxkbcommon' 'mesa' 'alsa-lib')
+options=('!strip' '!debug')
+source=()
+
+stage=${MEATIKA_STAGE:?MEATIKA_STAGE must point at the staged folder}
+
+package() {
+  install -Dm755 "$stage/meatika" "$pkgdir/opt/meatika/meatika"
+  install -d "$pkgdir/opt/meatika/lib"
+  cp -a "$stage"/lib/. "$pkgdir/opt/meatika/lib/"
+
+  install -d "$pkgdir/usr/bin"
+  printf '#!/bin/sh\nexec /opt/meatika/meatika "$@"\n' > "$pkgdir/usr/bin/meatika"
+  chmod 755 "$pkgdir/usr/bin/meatika"
+  install -Dm644 "$stage/meatika.desktop" "$pkgdir/usr/share/applications/meatika.desktop"
+  sed -i 's|^Exec=meatika|Exec=/opt/meatika/meatika %U|' "$pkgdir/usr/share/applications/meatika.desktop"
+  install -Dm644 "$stage/meatika.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/meatika.png"
+
+  install -Dm644 "$stage/LICENSE" "$pkgdir/usr/share/licenses/meatika/LICENSE"
+  install -Dm644 "$stage/THIRD_PARTY_NOTICES.md" "$pkgdir/usr/share/licenses/meatika/THIRD_PARTY_NOTICES.md"
+}

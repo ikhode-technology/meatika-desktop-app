@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+import { ResizeBox } from "../primitives/resize-box.slint";
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph } from "../icons.slint";
+import { Button, Modal } from "../primitives/modal.slint";
+
+export enum FeedbackPhase {
+    /// The message is being written.
+    writing,
+    /// It is with the website.
+    sending,
+    /// The website has it.
+    sent,
+}
+
+/// Telling Meatika's makers what went wrong, or what would be better: the
+/// website's own feedback box, from here. Rust sends it and fills this.
+export struct FeedbackSheetData {
+    open: bool,
+    phase: FeedbackPhase,
+    /// Under the message: why the last try did not go.
+    error: string,
+}
+
+export component FeedbackDialog inherits Modal {
+    in property <FeedbackSheetData> data;
+    /// The most characters the website takes.
+    in property <int> limit: 5000;
+
+    callback dismissed();
+    callback send(message: string);
+    /// The website's community, for a conversation rather than a note.
+    callback community();
+
+    property <string> draft;
+    property <bool> can-send: root.draft != "" && root.draft.character-count <= root.limit;
+
+    open: root.data.open;
+    title: I18n.t("feedback.title");
+    glyph: Glyph.bug;
+    surface-width: 460px;
+
+    closed => { root.dismissed(); }
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        if root.data.phase != FeedbackPhase.sent: VerticalLayout {
+            spacing: 10px;
+
+            Text {
+                text: I18n.t("feedback.prompt");
+                color: Theme.fg-muted;
+                font-size: Theme.fs;
+                wrap: word-wrap;
+            }
+
+            box := ResizeBox {
+                box-height: 140px;
+                content-height: message.preferred-height;
+                focused: message.has-focus;
+
+                message := TextInput {
+                    x: 0;
+                    y: box.pad-y;
+                    width: box.view-width;
+                    height: Math.max(self.preferred-height, box.view-height);
+                    cursor-position-changed(at) => { box.reveal(at.y, self.font-size * 1.4); }
+                    text <=> root.draft;
+                    enabled: root.data.phase == FeedbackPhase.writing;
+                    color: Theme.fg;
+                    font-size: Theme.fs;
+                    single-line: false;
+                    wrap: word-wrap;
+                    selection-background-color: Theme.accent;
+                    selection-foreground-color: Theme.on-accent;
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) {
+                            root.dismissed();
+                            return accept;
+                        }
+                        // Ctrl/Cmd+Return sends; Return alone is a new line.
+                        if (event.text == Key.Return && (event.modifiers.control || event.modifiers.meta)) {
+                            if (root.can-send) {
+                                root.send(root.draft);
+                            }
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                if root.data.error != "": Text {
+                    horizontal-stretch: 1;
+                    text: root.data.error;
+                    color: Theme.danger;
+                    font-size: Theme.fs-sm;
+                    wrap: word-wrap;
+                }
+                if root.data.error == "": Text {
+                    horizontal-stretch: 1;
+                    text: I18n.t("feedback.private");
+                    color: Theme.fg-dim;
+                    font-size: Theme.fs-sm;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.draft.character-count + " / " + root.limit;
+                    color: root.draft.character-count > root.limit ? Theme.danger : Theme.fg-dim;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: top;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 8px;
+                Button {
+                    label: I18n.t("feedback.community");
+                    glyph: Glyph.link;
+                    ghost: true;
+                    clicked => { root.community(); }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button {
+                        label: I18n.t("common.cancel");
+                        clicked => { root.dismissed(); }
+                    }
+                    Button {
+                        label: root.data.phase == FeedbackPhase.sending
+                            ? I18n.t("feedback.sending")
+                            : I18n.t("feedback.send");
+                        primary: true;
+                        enabled: root.can-send && root.data.phase == FeedbackPhase.writing;
+                        clicked => { root.send(root.draft); }
+                    }
+                }
+            }
+        }
+
+        if root.data.phase == FeedbackPhase.sent: VerticalLayout {
+            spacing: 14px;
+            Text {
+                text: I18n.t("feedback.thanks");
+                color: Theme.fg;
+                font-size: Theme.fs;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: end;
+                Button {
+                    label: I18n.t("feedback.close");
+                    primary: true;
+                    clicked => {
+                        root.draft = "";
+                        root.dismissed();
+                    }
+                }
+            }
+        }
+    }
+}

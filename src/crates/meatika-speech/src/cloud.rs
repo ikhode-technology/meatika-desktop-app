@@ -1,0 +1,405 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+//! The Meatika account's voices: the website's text to speech, Khmer and
+//! English, read on Meatika's servers and paid for in the account's
+//! tokens. Nothing to download; signing in is what installs it.
+//!
+//! The API names a voice by a string. The voice picker, the settings and
+//! a project's saved choice name one by a number, so each is given a
+//! number made from its string: the same voice has the same number on
+//! every launch and every machine, and no number of the built-in voices
+//! (all under 10 000) can be one.
+//!
+//! The list is the API's and the account's own (its custom voices with
+//! the built-in ones), so it is asked for on a thread of its own when the
+//! account changes or the voice sheet opens ([`refresh`]), and kept, here
+//! and in a file, for the window to read without waiting ([`voices`]).
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use meatika_core::Halt;
+use meatika_host::AppDirs;
+use meatika_host::cloud::{Api, Failure};
+use serde::{Deserialize, Serialize};
+
+use crate::JobStage;
+
+/// The cloud voices' model id.
+pub const ID: &str = "meatika-cloud";
+
+/// The lowest number a cloud voice is given.
+const BASE: i32 = 0x4000_0000;
+
+/// How long a read may take, queue included, before it is given up on.
+const PATIENCE: Duration = Duration::from_secs(10 * 60);
+
+/// How often a read's job is asked after.
+const POLL: Duration = Duration::from_secs(2);
+
+/// One voice of the account's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloudVoice {
+    /// The number the picker knows it by.
+    pub number: i32,
+    /// The API's name for it, what a read sends.
+    pub key: String,
+    /// Its name, as the account shows it.
+    pub name: String,
+    /// One of the account's own, rather than one everybody has.
+    pub custom: bool,
+    /// Its picture's address, when it has one.
+    pub picture: Option<String>,
+}
+
+/// The list last heard, and whether it has been read from its file yet.
+static KEPT: Mutex<Option<Vec<CloudVoice>>> = Mutex::new(None);
+
+/// The number a voice the API calls `key` is given: FNV-1a, folded into
+/// the cloud's range.
+pub fn number(key: &str) -> i32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in key.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    BASE + (hash & 0x3fff_ffff) as i32
+}
+
+/// Whether `voice` is a number in the cloud's range.
+pub fn is_cloud(voice: i32) -> bool {
+    voice >= BASE
+}
+
+fn file(dirs: &AppDirs) -> PathBuf {
+    dirs.data.join("cloud-voices.json")
+}
+
+/// The voices last heard: from memory, or from the file the last launch
+/// kept. Empty when nobody has signed in.
+pub fn voices(dirs: &AppDirs) -> Vec<CloudVoice> {
+    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    kept.get_or_insert_with(|| {
+        std::fs::read(file(dirs))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    })
+    .clone()
+}
+
+/// The voice numbered `voice`, among those last heard.
+pub fn voice(dirs: &AppDirs, voice: i32) -> Option<CloudVoice> {
+    voices(dirs).into_iter().find(|kept| kept.number == voice)
+}
+
+fn keep(dirs: &AppDirs, list: Vec<CloudVoice>) {
+    if let Ok(bytes) = serde_json::to_vec_pretty(&list) {
+        let _ = std::fs::create_dir_all(&dirs.data);
+        let _ = std::fs::write(file(dirs), bytes);
+    }
+    *KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(list);
+}
+
+/// Forgets the account's voices: on signing out.
+pub fn forget(dirs: &AppDirs) {
+    let _ = std::fs::remove_file(file(dirs));
+    *KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Vec::new());
+}
+
+/// Whether the cloud voices can read: someone is signed in.
+pub fn available(dirs: &AppDirs) -> bool {
+    Api::new(dirs).signed_in()
+}
+
+/// The API's list, as it answers `GET /tts/voices`.
+#[derive(Deserialize)]
+struct Listed {
+    #[serde(default)]
+    items: Vec<Item>,
+}
+
+#[derive(Deserialize)]
+struct Item {
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    source: String,
+    thumbnail: Option<String>,
+}
+
+/// Reads the voices from an API answer.
+fn read_list(api: &Api, body: &str) -> Result<Vec<CloudVoice>, Failure> {
+    let listed: Listed = serde_json::from_str(body).map_err(|error| {
+        Failure::Unreached(format!("the voice list could not be read: {error}"))
+    })?;
+    Ok(listed
+        .items
+        .into_iter()
+        .filter(|item| !item.id.trim().is_empty())
+        .map(|item| CloudVoice {
+            number: number(&item.id),
+            name: if item.name.trim().is_empty() {
+                item.id.clone()
+            } else {
+                item.name.trim().to_owned()
+            },
+            custom: item.source == "user",
+            picture: item
+                .thumbnail
+                .filter(|picture| !picture.is_empty())
+                .map(|picture| api.url(&picture)),
+            key: item.id,
+        })
+        .collect())
+}
+
+/// Asks the API for the account's voices and keeps them. Signed out, the
+/// list is emptied. Blocks: run it on a thread of its own.
+pub fn refresh(dirs: &AppDirs) -> Result<usize, Failure> {
+    let api = Api::new(dirs);
+    if !api.signed_in() {
+        forget(dirs);
+        return Err(Failure::SignedOut);
+    }
+    let list = match api
+        .get("/tts/voices")
+        .and_then(|body| read_list(&api, &body))
+    {
+        Ok(list) => list,
+        Err(Failure::SignedOut) => {
+            forget(dirs);
+            return Err(Failure::SignedOut);
+        }
+        Err(other) => return Err(other),
+    };
+    let count = list.len();
+    keep(dirs, list);
+    Ok(count)
+}
+
+/// A read's job, as the API answers it.
+#[derive(Deserialize, Debug)]
+struct Job {
+    job_id: String,
+    #[serde(default)]
+    status: String,
+    download_url: Option<String>,
+    #[serde(default)]
+    error: Option<serde_json::Value>,
+    #[serde(default)]
+    message: Option<serde_json::Value>,
+}
+
+impl Job {
+    /// Why it failed, in the API's words when it gave some.
+    fn why(&self) -> String {
+        [&self.error, &self.message]
+            .into_iter()
+            .flatten()
+            .find_map(|value| {
+                value
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| value["message"].as_str().map(str::to_owned))
+            })
+            .unwrap_or_else(|| "the voice could not be read".to_owned())
+    }
+}
+
+fn job(body: &str) -> Result<Job, Failure> {
+    serde_json::from_str(body)
+        .map_err(|error| Failure::Unreached(format!("the job could not be read: {error}")))
+}
+
+/// Reads `text` in voice `voice` into a file beside `stem` (its extension
+/// the audio's own), and says how long it is. `cancel` is looked at
+/// between questions to the API; `progress` hears the queue as work that
+/// has not started and the read as work under way.
+pub fn speak(
+    dirs: &AppDirs,
+    voice: i32,
+    text: &str,
+    stem: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &mut dyn FnMut(JobStage),
+) -> Result<(PathBuf, f64), Halt> {
+    use std::sync::atomic::Ordering;
+    let api = Api::new(dirs);
+    if !api.signed_in() {
+        return Err(Halt::Failed(
+            "sign in to Meatika to read with its voices".to_owned(),
+        ));
+    }
+    let chosen = self::voice(dirs, voice)
+        .ok_or_else(|| Halt::Failed("that voice is no longer on the account".to_owned()))?;
+    progress(JobStage::Working {
+        done: 0.0,
+        next: 0.1,
+    });
+    let mut job = job(&api.post_form(
+        "/tts/proxy",
+        &[
+            ("text", text),
+            ("voice_model", &chosen.key),
+            ("cfg_value", "2"),
+            ("inference_timesteps", "10"),
+        ],
+    )?)?;
+    let started = Instant::now();
+    let mut done = 0.1_f32;
+    while job.status != "completed" {
+        if job.status == "failed" {
+            return Err(Halt::Failed(job.why()));
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Halt::Cancelled);
+        }
+        if started.elapsed() > PATIENCE {
+            return Err(Halt::Failed("the voice took too long to read".to_owned()));
+        }
+        // The queue says nothing of how far a read has got: the bar creeps
+        // towards nine tenths and never claims the end.
+        done += (0.9 - done) * 0.08;
+        progress(JobStage::Working {
+            done,
+            next: (done + 0.05).min(0.9),
+        });
+        let waited = Instant::now();
+        while waited.elapsed() < POLL {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Halt::Cancelled);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let path = format!("/tts/jobs/{}", account_path(&job.job_id));
+        job = match api.get(&path).and_then(|body| self::job(&body)) {
+            Ok(next) => next,
+            // A poll that does not come back has not ended the read: it
+            // goes on at the API whatever happens to one question.
+            Err(Failure::Unreached(why)) => {
+                log::info!("tts: no answer about the read, asking again: {why}");
+                continue;
+            }
+            Err(other) => return Err(other.into()),
+        };
+    }
+    progress(JobStage::Working {
+        done: 0.9,
+        next: 1.0,
+    });
+    let source = job
+        .download_url
+        .clone()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| format!("/tts/jobs/{}/download", account_path(&job.job_id)));
+    let fetched = stem.with_extension("download");
+    let kind = api.download(&source, &fetched)?;
+    let file = stem.with_extension(extension(kind.as_deref(), &source));
+    std::fs::rename(&fetched, &file)
+        .map_err(|error| Halt::Failed(format!("{}: {error}", file.display())))?;
+    let duration = meatika_media::probe(&file)
+        .map_err(|error| Halt::Failed(format!("the voice's audio could not be read: {error}")))?
+        .duration
+        .map_or(0.0, |duration| duration.as_f64());
+    log::info!(
+        "tts: the account's voice {} read {} characters in {:.1}s",
+        chosen.key,
+        text.chars().count(),
+        started.elapsed().as_secs_f32()
+    );
+    Ok((file, duration))
+}
+
+/// A job id as a path segment: anything but its letters, digits and
+/// dashes is refused rather than sent.
+fn account_path(id: &str) -> String {
+    id.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .collect()
+}
+
+/// The extension a download is kept under: by its type, then by its
+/// address, then WAV.
+fn extension(kind: Option<&str>, source: &str) -> &'static str {
+    match kind {
+        Some("audio/mpeg" | "audio/mp3") => return "mp3",
+        Some("audio/wav" | "audio/x-wav" | "audio/wave") => return "wav",
+        Some("audio/ogg") => return "ogg",
+        Some("audio/flac" | "audio/x-flac") => return "flac",
+        Some("audio/mp4" | "audio/aac" | "audio/x-m4a") => return "m4a",
+        _ => {}
+    }
+    let path = source.split(['?', '#']).next().unwrap_or(source);
+    for known in ["mp3", "wav", "ogg", "flac", "m4a"] {
+        if path.to_ascii_lowercase().ends_with(&format!(".{known}")) {
+            return known;
+        }
+    }
+    "wav"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_voice_keeps_its_number_and_never_takes_a_built_in_one() {
+        assert_eq!(number("km-sreypov"), number("km-sreypov"));
+        assert_ne!(number("km-sreypov"), number("km-dara"));
+        for key in ["", "a", "km-sreypov", "user-123", "ស្រីពៅ"] {
+            assert!(is_cloud(number(key)), "{key}");
+            assert!(number(key) > 10_000);
+        }
+        assert!(!is_cloud(2000) && !is_cloud(4009) && !is_cloud(3000));
+    }
+
+    #[test]
+    fn the_voice_list_is_read_with_names_and_pictures_on_the_api() {
+        let api = Api::at(meatika_host::account::Hub::at("http://api.test"), None);
+        let list = read_list(
+            &api,
+            r#"{"total":3,"custom_voice_slots":2,"items":[
+                {"id":"km-sreypov","source":"built_in","name":"Sreypov","thumbnail":"/static/s.png"},
+                {"id":"u-7","source":"user","name":"  ","thumbnail":null},
+                {"id":"","source":"built_in","name":"broken"}
+            ]}"#,
+        )
+        .expect("read");
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "Sreypov");
+        assert!(!list[0].custom);
+        assert_eq!(
+            list[0].picture.as_deref(),
+            Some("http://api.test/static/s.png")
+        );
+        assert_eq!(list[1].name, "u-7");
+        assert!(list[1].custom);
+        assert_eq!(list[1].number, number("u-7"));
+    }
+
+    #[test]
+    fn a_download_is_named_by_its_type_then_its_address() {
+        assert_eq!(extension(Some("audio/mpeg"), "/x"), "mp3");
+        assert_eq!(extension(None, "https://cdn/a/b.MP3?sig=1"), "mp3");
+        assert_eq!(extension(Some("application/octet-stream"), "/x"), "wav");
+    }
+
+    #[test]
+    fn a_job_id_cannot_walk_out_of_its_path() {
+        assert_eq!(account_path("ab-12_c"), "ab-12_c");
+        assert_eq!(account_path("../../admin?x=1"), "adminx1");
+    }
+
+    #[test]
+    fn a_failed_job_says_why_in_the_apis_words() {
+        let failed = job(r#"{"job_id":"1","status":"failed","error":{"message":"Text too long"}}"#)
+            .expect("read");
+        assert_eq!(failed.why(), "Text too long");
+        let bare = job(r#"{"job_id":"1","status":"failed"}"#).expect("read");
+        assert_eq!(bare.why(), "the voice could not be read");
+    }
+}

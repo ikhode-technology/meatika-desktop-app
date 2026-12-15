@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Meatika's Windows Installer package, the .msi beside the Inno Setup .exe.
+
+  Built by build-app.yml with WiX from the staged folder the .exe is made
+  of, so the two installers ship the same files. The .exe is the
+  one a person double-clicks; this is the one an administrator deploys -
+  Group Policy, Intune, winget - and it installs for the machine, into
+  Program Files, with a Start menu entry and a clean uninstall. Handed in:
+
+    wix build -arch x64 -d Version=1.0.8 -d Root=C:\...\Meatika
+              -d Stage=C:\...\stage\Meatika-1.0.8-windows-x86_64
+              -o stage\Meatika-1.0.8-windows-x86_64.msi assets\windows\meatika.wxs
+
+  Root is the repository: WiX resolves a source path against where it is
+  run from, not against this file.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- One upgrade code for the life of the product, so a newer .msi
+       replaces an older one rather than sitting beside it. -->
+  <Package Name="Meatika"
+           Manufacturer="Meatika contributors"
+           Version="$(var.Version)"
+           UpgradeCode="6C4D5D8E-9B2A-4F3B-8E1C-5A7D2B9F0C11"
+           Scope="perMachine"
+           Language="1033">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Meatika is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="meatika.ico" SourceFile="$(var.Root)\assets\icons\meatika.ico" />
+    <Property Id="ARPPRODUCTICON" Value="meatika.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/ikhode-technology/meatika-desktop-app" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Meatika" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ShortcutFolder" Name="Meatika" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="Meatika" Level="1">
+      <ComponentGroupRef Id="Program" />
+      <ComponentRef Id="StartMenu" />
+    </Feature>
+
+    <!-- Every file in the staged folder, as it is there. -->
+    <ComponentGroup Id="Program" Directory="INSTALLFOLDER">
+      <Files Include="$(var.Stage)\**" />
+    </ComponentGroup>
+
+    <Component Id="StartMenu" Directory="ShortcutFolder" Guid="2F0B7C51-6E4D-4A1B-9C3E-8D5F1A2B3C44">
+      <Shortcut Id="StartMenuShortcut"
+                Name="Meatika"
+                Description="Video editor"
+                Target="[INSTALLFOLDER]meatika.exe"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="meatika.ico" />
+      <!-- The way in when a graphics driver draws the window as coloured
+           squares: it turns off Settings > General > Draw on the GPU,
+           which that window hides. -->
+      <Shortcut Id="SafeGraphicsShortcut"
+                Name="Meatika (safe graphics)"
+                Description="Meatika, drawn in software"
+                Target="[INSTALLFOLDER]meatika.exe"
+                Arguments="--software"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="meatika.ico" />
+      <RemoveFolder Id="RemoveShortcutFolder" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\Meatika" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+  </Package>
+</Wix>

@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph } from "../icons.slint";
+import { ActionPair, Button, Field, Modal } from "../primitives/modal.slint";
+
+export enum AccountPhase {
+    /// How to sign in: Google, or an email and a password.
+    choose,
+    /// The browser is being opened on Google's sign-in.
+    asking,
+    /// Google's sign-in is open in the browser, and Meatika waits for it.
+    waiting,
+    /// The email and password are with the API.
+    checking,
+    /// It ended without a sign-in; `message` says how.
+    failed,
+}
+
+/// Signing in to the Meatika account: the website's. Google's sign-in
+/// happens in the browser, which comes back to Meatika by itself; an email
+/// and a password are sent to the API from here. Rust runs both and fills
+/// this.
+export struct AccountSheetData {
+    open: bool,
+    phase: AccountPhase,
+    /// The email last typed, so a wrong password does not cost it.
+    email: string,
+    /// Under the password form: why the last try did not sign in.
+    error: string,
+    /// Why it ended, when it failed.
+    message: string,
+}
+
+export component AccountDialog inherits Modal {
+    in property <AccountSheetData> data;
+
+    callback dismissed();
+    /// Open Google's sign-in again: the first time it opens by itself.
+    callback open-browser();
+    /// Back to the choice, after a failure.
+    callback retry();
+    callback google();
+    callback password(email: string, password: string);
+    /// The website's pages for what this sheet does not do.
+    callback create-account();
+    callback forgot-password();
+
+    property <string> email: root.data.email;
+    property <string> secret;
+    property <bool> can-send: root.email != "" && root.secret != "";
+
+    open: root.data.open;
+    title: I18n.t("account.title");
+    glyph: Glyph.user;
+    surface-width: 400px;
+
+    closed => { root.dismissed(); }
+
+    changed open => {
+        root.secret = "";
+        if (root.open) {
+            keys.focus();
+        }
+    }
+
+    function send() {
+        if (root.can-send && root.data.phase == AccountPhase.choose) {
+            root.password(root.email, root.secret);
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismissed();
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                if (root.data.phase == AccountPhase.choose) {
+                    root.send();
+                } else if (root.data.phase == AccountPhase.waiting) {
+                    root.open-browser();
+                } else if (root.data.phase == AccountPhase.failed) {
+                    root.retry();
+                }
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 14px;
+
+            if root.data.phase == AccountPhase.choose: VerticalLayout {
+                spacing: 10px;
+
+                Button {
+                    label: I18n.t("account.google");
+                    glyph: Glyph.link;
+                    primary: true;
+                    block: true;
+                    large: true;
+                    clicked => { root.google(); }
+                }
+
+                Text {
+                    text: I18n.t("account.orEmail");
+                    color: Theme.fg-dim;
+                    font-size: Theme.fs-sm;
+                    horizontal-alignment: center;
+                }
+
+                Field {
+                    value: root.data.email;
+                    placeholder: I18n.t("account.email");
+                    max-length: 254;
+                    edited(text) => { root.email = text; }
+                }
+
+                Field {
+                    value: root.secret;
+                    placeholder: I18n.t("account.password");
+                    secret: true;
+                    max-length: 256;
+                    edited(text) => { root.secret = text; }
+                }
+
+                if root.data.error != "": Text {
+                    text: root.data.error;
+                    color: Theme.danger;
+                    font-size: Theme.fs-sm;
+                    wrap: word-wrap;
+                }
+
+                Button {
+                    label: I18n.t("account.signIn");
+                    block: true;
+                    enabled: root.can-send;
+                    clicked => { root.send(); }
+                }
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Button {
+                        label: I18n.t("account.create");
+                        ghost: true;
+                        clicked => { root.create-account(); }
+                    }
+                    Button {
+                        label: I18n.t("account.forgot");
+                        ghost: true;
+                        clicked => { root.forgot-password(); }
+                    }
+                }
+            }
+
+            if root.data.phase == AccountPhase.asking: Text {
+                text: I18n.t("account.opening");
+                color: Theme.fg-muted;
+                font-size: Theme.fs;
+                wrap: word-wrap;
+            }
+
+            if root.data.phase == AccountPhase.waiting: Text {
+                text: I18n.t("account.inBrowser");
+                color: Theme.fg;
+                font-size: Theme.fs;
+                wrap: word-wrap;
+            }
+
+            if root.data.phase == AccountPhase.checking: Text {
+                text: I18n.t("account.checking");
+                color: Theme.fg-muted;
+                font-size: Theme.fs;
+                wrap: word-wrap;
+            }
+
+            if root.data.phase == AccountPhase.failed: Text {
+                text: root.data.message;
+                color: Theme.fg;
+                font-size: Theme.fs;
+                wrap: word-wrap;
+            }
+
+            // Said on every face of the sheet: nobody should think the
+            // editor is waiting on this.
+            Text {
+                text: I18n.t("account.optional");
+                color: Theme.fg-dim;
+                font-size: Theme.fs-sm;
+                wrap: word-wrap;
+            }
+
+            if root.data.phase == AccountPhase.choose
+                || root.data.phase == AccountPhase.asking
+                || root.data.phase == AccountPhase.checking: HorizontalLayout {
+                alignment: end;
+                Button {
+                    label: I18n.t("common.cancel");
+                    clicked => { root.dismissed(); }
+                }
+            }
+
+            if root.data.phase == AccountPhase.waiting: ActionPair {
+                action-label: I18n.t("account.openBrowser");
+                cancel => { root.dismissed(); }
+                act => { root.open-browser(); }
+            }
+
+            if root.data.phase == AccountPhase.failed: ActionPair {
+                action-label: I18n.t("account.tryAgain");
+                cancel => { root.dismissed(); }
+                act => { root.retry(); }
+            }
+        }
+    }
+}
