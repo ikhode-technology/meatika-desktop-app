@@ -2670,6 +2670,7 @@ export component MediaPane inherits Rectangle {
                     padding-top: 4px;
                     SpeechForm {
                         horizontal-stretch: 1;
+                        fill-height: Math.max(0px, pages.height - 4px);
                     }
                 }
                 if root.tab == 1: HorizontalLayout {

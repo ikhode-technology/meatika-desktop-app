@@ -54,6 +54,7 @@ import {
 import { ConfirmData, ConfirmDialog } from "dialogs/confirm.slint";
 import { AccountDialog, AccountPhase, AccountSheetData } from "dialogs/account.slint";
 import { FeedbackDialog, FeedbackPhase, FeedbackSheetData } from "dialogs/feedback.slint";
+import { TopUpDialog, TopUpPhase, TopUpPlanData, TopUpSheetData } from "dialogs/top-up.slint";
 import { RenameDialog, RenameSheetData } from "dialogs/rename.slint";
 import { WelcomeScreen } from "dialogs/welcome.slint";
 import { CaptionsDialog, CaptionsSheetData } from "dialogs/captions.slint";
@@ -661,6 +662,7 @@ export component App inherits Window {
                 if (root.confirm.open) { root.confirm-dismissed(); return accept; }
                 if (root.account.open) { root.account-dismissed(); return accept; }
                 if (root.feedback.open) { root.feedback-dismissed(); return accept; }
+                if (root.top-up.open) { root.top-up-dismissed(); return accept; }
                 if (root.rename.open) { root.rename-dismissed(); return accept; }
                 if (root.relink.open) { root.relink-dismiss(); return accept; }
                 if (root.new-voice.open) {
@@ -1181,6 +1183,14 @@ export component App inherits Window {
     callback feedback-dismissed();
     callback feedback-send(string);
     callback feedback-community();
+    // Topping up the tokens: the account menu's Add tokens.
+    in property <TopUpSheetData> top-up;
+    callback top-up-dismissed();
+    callback top-up-choose(int);
+    callback top-up-back();
+    callback top-up-refresh();
+    callback top-up-tick();
+    callback top-up-open-bank();
 
     AccountDialog {
         inset-top: root.safe-area-insets.top;
@@ -1240,6 +1250,24 @@ export component App inherits Window {
         dismissed => { root.feedback-dismissed(); }
         send(message) => { root.feedback-send(message); }
         community => { root.feedback-community(); }
+    }
+
+    TopUpDialog {
+        inset-top: root.safe-area-insets.top;
+        inset-bottom: root.safe-area-insets.bottom;
+        inset-left: root.safe-area-insets.left;
+        inset-right: root.safe-area-insets.right;
+        x: 0;
+        y: root.sheets-top;
+        width: root.width;
+        height: root.height - root.sheets-top;
+        data: root.top-up;
+        dismissed => { root.top-up-dismissed(); }
+        choose(index) => { root.top-up-choose(index); }
+        back => { root.top-up-back(); }
+        refresh => { root.top-up-refresh(); }
+        tick => { root.top-up-tick(); }
+        open-bank => { root.top-up-open-bank(); }
     }
 
     // Over everything but the tooltips and the menus, the sheets included:

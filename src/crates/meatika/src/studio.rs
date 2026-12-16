@@ -78,7 +78,7 @@ mod edit;
 mod gestures;
 mod inspector;
 mod keyboard;
-mod keyframes;
+pub(crate) mod keyframes;
 mod menus;
 #[cfg(test)]
 mod merge_words_tests;
@@ -865,6 +865,8 @@ pub struct Models {
     /// The speech sheet's languages; see `SpeechPane::language_rows`.
     pub speech_languages: Rc<VecModel<SharedString>>,
     pub speaker_avatars: Rc<VecModel<crate::ui::AvatarData>>,
+    /// The Speech panel's Generated audio.
+    pub speech_results: Rc<VecModel<crate::ui::SpeechResultData>>,
     pub speech_samples: Rc<VecModel<SharedString>>,
     /// The microphones the voiceover panel lists.
     pub voiceover_devices: Rc<VecModel<SharedString>>,
@@ -958,6 +960,7 @@ impl Models {
             speaker_details: Rc::new(VecModel::default()),
             speech_languages: Rc::new(VecModel::default()),
             speaker_avatars: Rc::new(VecModel::default()),
+            speech_results: Rc::new(VecModel::default()),
             speech_samples: Rc::new(VecModel::default()),
             voiceover_devices: Rc::new(VecModel::default()),
             speech_sample_waves: Rc::new(VecModel::default()),
@@ -1356,6 +1359,8 @@ pub struct Studio {
     pub account: crate::panes::account::AccountPane,
     /// The feedback sheet.
     pub feedback: crate::panes::feedback::FeedbackPane,
+    /// The top-up sheet.
+    pub top_up: crate::panes::top_up::TopUpPane,
     /// The media item the Rename sheet is renaming, by its id; none when
     /// the sheet is down.
     pub renaming: Option<String>,
@@ -3129,6 +3134,7 @@ impl Studio {
             voiceover: crate::panes::voiceover::VoiceoverPane::default(),
             account: crate::panes::account::AccountPane::default(),
             feedback: crate::panes::feedback::FeedbackPane::default(),
+            top_up: crate::panes::top_up::TopUpPane::default(),
             renaming: None,
             welcome,
             welcome_busy: false,

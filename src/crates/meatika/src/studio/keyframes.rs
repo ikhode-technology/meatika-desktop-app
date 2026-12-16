@@ -2064,6 +2064,7 @@ impl Studio {
         sync(&models.speaker_details, self.speech.speaker_detail_rows());
         sync(&models.speech_languages, self.speech.language_rows());
         sync(&models.speaker_avatars, self.speech.speaker_avatar_rows());
+        sync(&models.speech_results, self.speech.result_rows());
         sync(&models.speech_samples, self.speech.sample_rows(self));
         sync(
             &models.speech_sample_waves,
@@ -2121,6 +2122,7 @@ impl Studio {
 
         app.set_account(self.account.data());
         app.set_feedback(self.feedback.data());
+        app.set_top_up(self.top_up.data());
         app.set_welcome_step(self.welcome.map_or(-1, i32::from));
         app.set_welcome_busy(self.welcome_busy);
         app.set_rename(crate::RenameSheetData {
@@ -3216,7 +3218,7 @@ fn motion_place(kind: Option<&str>, looping: bool) -> i32 {
 
 /// A balance as the API writes it ("1234.500000") as a person reads it:
 /// whole tokens grouped by thousands, a fraction only when there is one.
-fn tokens_shown(raw: &str) -> String {
+pub(crate) fn tokens_shown(raw: &str) -> String {
     let Ok(value) = raw.trim().parse::<f64>() else {
         return raw.trim().to_owned();
     };

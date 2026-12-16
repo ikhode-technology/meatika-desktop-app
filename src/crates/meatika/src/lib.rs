@@ -670,6 +670,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         app.global::<Speech>()
             .set_voice_avatars(ModelRc::from(models.speaker_avatars.clone()));
         app.global::<Speech>()
+            .set_results(ModelRc::from(models.speech_results.clone()));
+        app.global::<Speech>()
             .set_samples(ModelRc::from(models.speech_samples.clone()));
         app.global::<Speech>()
             .set_sample_waves(ModelRc::from(models.speech_sample_waves.clone()));
@@ -2351,6 +2353,26 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_rename_done(on_window!(|state, name: SharedString| {
         state.rename_media(&name);
     }));
+    app.on_top_up_dismissed(on_window!(|state| {
+        state.handle(Msg::TopUp(crate::panes::top_up::TopUpMsg::Dismiss));
+    }));
+    app.on_top_up_choose(on_window!(|state, index: i32| {
+        if let Ok(index) = usize::try_from(index) {
+            state.handle(Msg::TopUp(crate::panes::top_up::TopUpMsg::Choose(index)));
+        }
+    }));
+    app.on_top_up_back(on_window!(|state| {
+        state.handle(Msg::TopUp(crate::panes::top_up::TopUpMsg::Back));
+    }));
+    app.on_top_up_refresh(on_window!(|state| {
+        state.handle(Msg::TopUp(crate::panes::top_up::TopUpMsg::Refresh));
+    }));
+    app.on_top_up_tick(on_window!(|state| {
+        state.handle(Msg::TopUp(crate::panes::top_up::TopUpMsg::Tick));
+    }));
+    app.on_top_up_open_bank(on_window!(|state| {
+        state.handle(Msg::TopUp(crate::panes::top_up::TopUpMsg::OpenBank));
+    }));
     app.on_feedback_dismissed(on_window!(|state| {
         state.handle(Msg::Feedback(crate::panes::feedback::FeedbackMsg::Dismiss));
     }));
@@ -2836,6 +2858,19 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<Speech>().on_begin(on_window!(|state| {
         state.handle(Msg::Speech(SpeechMsg::Begin));
     }));
+    app.global::<Speech>().on_add_result(on_window!(|state, row: i32| {
+        if let Ok(row) = usize::try_from(row) {
+            state.handle(Msg::Speech(SpeechMsg::AddResult(row)));
+        }
+    }));
+    app.global::<Speech>().on_remove_result(on_window!(|state, row: i32| {
+        if let Ok(row) = usize::try_from(row) {
+            state.handle(Msg::Speech(SpeechMsg::RemoveResult(row)));
+        }
+    }));
+    app.global::<Speech>().on_clear_results(on_window!(|state| {
+        state.handle(Msg::Speech(SpeechMsg::ClearResults));
+    }));
     app.global::<Speech>().on_cancel(on_window!(|state| {
         state.handle(Msg::Speech(SpeechMsg::Cancel));
     }));
@@ -2887,7 +2922,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                             state.handle(Msg::Feedback(crate::panes::feedback::FeedbackMsg::Open))
                         }
                         "account-top-up" => {
-                            state.handle(Msg::Account(AccountMsg::Site("projects".to_owned())))
+                            state.handle(Msg::TopUp(crate::panes::top_up::TopUpMsg::Open))
                         }
                         "account-credits" => {
                             state.handle(Msg::Account(AccountMsg::Site("projects".to_owned())))

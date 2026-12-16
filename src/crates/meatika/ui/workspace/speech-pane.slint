@@ -36,8 +36,8 @@ export component SpeechPane inherits Pane {
         }
     }
 
-    PaneScroll {
+    scroll := PaneScroll {
         vertical-stretch: 1;
-        SpeechForm { }
+        SpeechForm { fill-height: scroll.height; }
     }
 }

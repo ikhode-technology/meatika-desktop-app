@@ -183,6 +183,12 @@ pub enum SpeechMsg {
     SampleChanged(i32),
     /// Read the script.
     Begin,
+    /// A row of Generated audio laid on the timeline again, at the playhead.
+    AddResult(usize),
+    /// A row of Generated audio taken off the list; the bin keeps it.
+    RemoveResult(usize),
+    /// Generated audio emptied; the bin keeps every read.
+    ClearResults,
     Cancel,
     /// The synthesiser's worker reporting where it is, `0..=1`.
     Progress(JobStage),
@@ -278,7 +284,25 @@ pub struct SpeechPane {
     /// Each saved voice's picture, read once, by its id: the rows are
     /// published on every frame of playback.
     pictures: std::cell::RefCell<std::collections::HashMap<String, slint::Image>>,
+    /// What this session read, newest first: the panel's Generated audio,
+    /// as the website keeps its own.
+    pub results: Vec<Spoken>,
+    /// The running read's words and voice, for its row once it lands.
+    said: Option<(String, String)>,
 }
+
+/// A read that landed: its sound in the bin, and what it said in whose
+/// voice.
+#[derive(Clone, Debug)]
+pub struct Spoken {
+    pub media: MediaId,
+    pub text: String,
+    pub voice: String,
+    pub seconds: f64,
+}
+
+/// The most results the list keeps.
+const RESULTS_KEPT: usize = 30;
 
 /// On a desk with room in its dock, Text to speech is a pane of it, as
 /// Keyframes is; on a phone or in the compact dock it is a sheet. The pane
@@ -490,6 +514,27 @@ impl SpeechPane {
                 }
             }
             SpeechMsg::ClearStyle => self.style = None,
+            SpeechMsg::AddResult(row) => {
+                let Some(media) = self.results.get(row).map(|spoken| spoken.media) else {
+                    return;
+                };
+                if doc_view::media(studio.committed(), media).is_some() {
+                    studio.apply(Command::AddClipAtFirstFree {
+                        media,
+                        start: doc_view::tick(f64::from(studio.playhead)),
+                    });
+                    studio.notify(&t("speech.voiceAddedTimeline"), false);
+                } else {
+                    // Deleted from the bin since: nothing to lay down.
+                    self.results.remove(row);
+                }
+            }
+            SpeechMsg::RemoveResult(row) => {
+                if row < self.results.len() {
+                    self.results.remove(row);
+                }
+            }
+            SpeechMsg::ClearResults => self.results.clear(),
             SpeechMsg::Close => self.open = false,
             SpeechMsg::TextEdited(text) => self.text = text,
             // The row past the named voices is "Clone from a sample…":
@@ -596,6 +641,20 @@ impl SpeechPane {
                             self.open = false;
                         }
                         self.message.clear();
+                        if let (Some(media), Some((text, voice))) =
+                            (media_id, self.said.take())
+                        {
+                            self.results.insert(
+                                0,
+                                Spoken {
+                                    media,
+                                    text,
+                                    voice,
+                                    seconds: summary.duration.unwrap_or(0.0),
+                                },
+                            );
+                            self.results.truncate(RESULTS_KEPT);
+                        }
                         if let Some(media) = media_id {
                             let clip = studio.apply(Command::AddClipAtFirstFree {
                                 media,
@@ -709,6 +768,20 @@ impl SpeechPane {
         else {
             return;
         };
+        // Named on its Generated audio row once it lands.
+        let spoken_by = if let Some(saved) = saved {
+            saved.name.clone()
+        } else if self.use_sample {
+            self.sample_media(studio)
+                .map(|item| item.name.clone())
+                .unwrap_or_default()
+        } else {
+            self.offered()
+                .get(self.voice)
+                .map(|speaker| voice_label(&speaker.name).0)
+                .unwrap_or_default()
+        };
+        self.said = Some((text.chars().take(120).collect(), spoken_by));
         // Remembered: the voice chosen is the voice wanted next time. A
         // sample is a recording in one project, and is not.
         if !self.use_sample && saved.is_none() {
@@ -987,6 +1060,27 @@ impl SpeechPane {
                     .map(|voice| voice.name.as_str().into()),
             )
             .chain(self.clone_row().then(|| t("speech.cloneFromSample").into()))
+            .collect()
+    }
+
+    /// Generated audio's rows: what each read said, and in whose voice for
+    /// how long.
+    pub fn result_rows(&self) -> Vec<crate::ui::SpeechResultData> {
+        self.results
+            .iter()
+            .map(|spoken| {
+                let seconds = spoken.seconds.max(0.0).round() as u64;
+                let length = format!("{}:{:02}", seconds / 60, seconds % 60);
+                crate::ui::SpeechResultData {
+                    text: spoken.text.as_str().into(),
+                    detail: if spoken.voice.is_empty() {
+                        length
+                    } else {
+                        format!("{} · {length}", spoken.voice)
+                    }
+                    .into(),
+                }
+            })
             .collect()
     }
 

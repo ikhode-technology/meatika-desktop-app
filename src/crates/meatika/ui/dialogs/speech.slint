@@ -8,7 +8,7 @@ import { Glyph, Icon } from "../icons.slint";
 import { Button, CopyChip, DialogRow, DialogSection, Field, Modal, Progress } from "../primitives/modal.slint";
 import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { Select } from "../primitives/select.slint";
-import { AvatarData } from "../primitives/avatar.slint";
+import { Avatar, AvatarData } from "../primitives/avatar.slint";
 import { Rail } from "../inspector/controls.slint";
 import { Wave } from "../primitives/wave.slint";
 import { Fmt } from "../util.slint";
@@ -237,8 +237,18 @@ component SamplePicker inherits Rectangle {
     }
 }
 
+/// A read of this session, as Generated audio lists it.
+export struct SpeechResultData {
+    /// What it said.
+    text: string,
+    /// "Heart · 0:04".
+    detail: string,
+}
+
 export global Speech {
     in property <SpeechSheetData> data;
+    /// What this session read, newest first.
+    in property <[SpeechResultData]> results;
     in property <[string]> models;
     /// "Built-in speakers · fast", beside each model.
     in property <[string]> model-details;
@@ -279,12 +289,258 @@ export global Speech {
     callback save-voice();
     /// The style taken off.
     callback clear-style();
+    /// A Generated audio row laid down again at the playhead, taken off
+    /// the list, or the list emptied; the bin keeps every read.
+    callback add-result(row: int);
+    callback remove-result(row: int);
+    callback clear-results();
+}
+
+// The website's steps: a numbered heading, with its links at the end.
+component StepHeading inherits HorizontalLayout {
+    in property <int> n;
+    in property <string> title;
+
+    padding-left: 14px;
+    padding-right: 10px;
+    padding-top: 12px;
+    padding-bottom: 6px;
+    spacing: 8px;
+    height: 44px;
+
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            background: Theme.accent-soft;
+            Text {
+                text: root.n;
+                color: Theme.accent;
+                font-size: Theme.fs-xs;
+                font-weight: 700;
+            }
+        }
+    }
+
+    Text {
+        horizontal-stretch: 1;
+        text: root.title;
+        color: Theme.fg;
+        font-size: Theme.fs;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    @children
+}
+
+// The chosen voice, as a card: a click opens the voice's settings.
+component VoiceCard inherits Rectangle {
+    in property <string> name;
+    in property <string> detail;
+    in property <AvatarData> avatar;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 58px;
+    border-radius: Theme.r-lg;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: touch.has-hover && root.enabled ? Theme.field-hover : Theme.well;
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 10px;
+
+        VerticalLayout {
+            alignment: center;
+            Avatar { data: root.avatar; size: 36px; }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.name;
+                color: Theme.fg;
+                font-size: Theme.fs;
+                font-weight: 500;
+                overflow: elide;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Icon { glyph: Glyph.chevron-down; size: 14px; tint: Theme.fg-muted; }
+        }
+    }
+}
+
+// The voice, small, in the composer's row: the same settings on a click.
+component VoiceChip inherits Rectangle {
+    in property <string> name;
+    in property <AvatarData> avatar;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 28px;
+    width: chip.preferred-width;
+    border-radius: 14px;
+    background: touch.has-hover && root.enabled ? Theme.field-hover : Theme.raised;
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    chip := HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 8px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Avatar { data: root.avatar; size: 20px; }
+        }
+        Text {
+            max-width: 140px;
+            text: root.name;
+            color: Theme.fg;
+            font-size: Theme.fs-sm;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon { glyph: Glyph.chevron-down; size: 12px; tint: Theme.fg-muted; }
+        }
+    }
+}
+
+// The round send button at the composer's end.
+component SendButton inherits Rectangle {
+    in property <bool> enabled;
+    in property <bool> busy;
+    callback clicked();
+
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    background: root.enabled
+        ? (touch.has-hover ? Theme.accent-hover : Theme.accent)
+        : Theme.raised;
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    if !root.busy: Icon {
+        glyph: Glyph.chevron-up;
+        size: 16px;
+        tint: root.enabled ? Theme.on-accent : Theme.fg-dim;
+    }
+    if root.busy: Icon {
+        glyph: Glyph.clock;
+        size: 14px;
+        tint: Theme.fg-muted;
+    }
+}
+
+// A read of this session: what it said and whose voice, laid down again
+// at the playhead or taken off the list.
+component ResultRow inherits Rectangle {
+    in property <string> text;
+    in property <string> detail;
+    callback add();
+    callback remove();
+
+    border-radius: Theme.r-lg;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: Theme.well;
+
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 8px;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: Theme.r;
+                background: Theme.kind-audio-well;
+                Icon { glyph: Glyph.waveform; size: 16px; tint: Theme.kind-audio; }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.text;
+                color: Theme.fg;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+            }
+            Text {
+                text: root.detail;
+                color: Theme.fg-dim;
+                font-size: Theme.fs-xs;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Button {
+                glyph: Glyph.plus;
+                square: true;
+                ghost: true;
+                clicked => { root.add(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                glyph: Glyph.close;
+                square: true;
+                ghost: true;
+                clicked => { root.remove(); }
+            }
+        }
+    }
 }
 
 /// What the sheet and the pane both hold: the script, the voice, the
 /// sample, and the button - or, while a read runs, its progress. Read off
 /// the Speech global, so the two are one tool wherever it is shown.
 export component SpeechForm inherits VerticalLayout {
+    /// The height to fill, so the composer sits at the bottom as the
+    /// website's does: the pane's or the page's; zero fits the content.
+    in property <length> fill-height;
+    min-height: root.fill-height;
+    /// The most the script takes, as the website's box does.
+    in property <int> limit: 1000;
     property <SpeechSheetData> data: Speech.data;
     property <[string]> models: Speech.models;
     property <[string]> model-details: Speech.model-details;
@@ -338,93 +594,52 @@ export component SpeechForm inherits VerticalLayout {
         triggered => { root.elapsed += 1; }
     }
 
-    if !root.running: DialogSection {
-        first: true;
-        title: I18n.t("common.script");
+    /// The voice's settings are open: the model, the language, the voices,
+    /// the sample. Shown on their own until there is a voice to read with.
+    property <bool> picking;
+    property <bool> settings-shown: !root.running && (root.picking || !root.has-voice || !root.data.ready);
+    property <bool> can-read: root.data.ready && root.draft != "" && root.draft.character-count <= root.limit
+        && root.has-reference && root.has-voice && !root.running;
+    /// The voice the card and the chip name.
+    property <int> voice-row: root.data.voice;
+    property <bool> named: !root.data.use-sample && root.voice-row >= 0 && root.voice-row < root.voices.length;
+    property <string> voice-name: root.data.use-sample
+        ? (root.data.sample-name != "" ? root.data.sample-name : I18n.t("speech.useSampleVoice"))
+        : (root.named ? root.voices[root.voice-row] : I18n.t("speech.none"));
+    property <string> voice-detail: (root.data.model >= 0 && root.data.model < root.models.length
+        ? root.models[root.data.model] : "")
+        + (root.named && root.voice-row < root.voice-details.length && root.voice-details[root.voice-row] != ""
+            ? " · " + root.voice-details[root.voice-row] : "");
+    property <AvatarData> avatar: root.named && root.voice-row < root.voice-avatars.length
+        ? root.voice-avatars[root.voice-row]
+        : { letter: root.voice-name == "" ? "?" : "♪", hue: -1 };
 
-        // Scrolls past its bottom and is drawn taller by its corner.
-        script-box := ResizeBox {
-            content-height: script.preferred-height;
-            focused: script.has-focus;
-
-            script := TextInput {
-                x: 0;
-                y: script-box.pad-y;
-                width: script-box.view-width;
-                height: Math.max(self.preferred-height, script-box.view-height);
-                cursor-position-changed(at) => { script-box.reveal(at.y, self.font-size * 1.4); }
-                text <=> root.draft;
-                color: Theme.fg;
-                font-size: Theme.fs-lg;
-                single-line: false;
-                wrap: word-wrap;
-                selection-background-color: Theme.accent;
-                selection-foreground-color: Theme.on-accent;
-                changed has-focus => { root.typing = self.has-focus; }
-                edited => { Speech.text-edited(self.text); }
-                // Home and End are unbound in Slint on macOS and would
-                // walk up to the window's playhead shortcuts.
-                key-pressed(event) => {
-                    if (event.text == Key.Home) {
-                        self.set-selection-offsets(0, 0);
-                        return accept;
-                    }
-                    if (event.text == Key.End) {
-                        self.set-selection-offsets(1000000000, 1000000000);
-                        return accept;
-                    }
-                    return reject;
-                }
-            }
-
-            if root.draft == "" && !script.has-focus: Text {
-                x: 0;
-                y: script-box.pad-y;
-                text: I18n.t("speech.typeNarrationReadAloud");
-                color: Theme.fg-dim;
-                font-size: Theme.fs-lg;
-            }
-        }
-
-        // Chatterbox alone reads these as what they say, so the row is
-        // its alone. Each lands at the caret as a word of its own, and
-        // the caret moves past it, so a laugh can be dropped mid-line
-        // without leaving the keyboard for long.
-        if root.data.family == 2: HorizontalLayout {
-            spacing: 6px;
-            alignment: start;
-
-            Text {
-                text: I18n.t("speech.expression");
-                color: Theme.fg-muted;
-                font-size: Theme.fs;
-                vertical-alignment: center;
-            }
-
-            for tag in ["[laugh]", "[chuckle]", "[sigh]"]: Button {
-                label: tag;
-                ghost: true;
-                clicked => {
-                    let at = script.cursor-position-byte-offset;
-                    root.draft = Speech.insert-tag(root.draft, tag, at);
-                    Speech.text-edited(root.draft);
-                    script.focus();
-                    script.set-selection-offsets(at + tag.character-count + 1,
-                        at + tag.character-count + 1);
-                }
-            }
-        }
-
-        Text {
-            text: root.data.estimate;
-            color: Theme.fg-dim;
-            font-family: Theme.font-technical;
-            font-size: Theme.fs-sm;
+    // 1  Choose a voice
+    StepHeading {
+        n: 1;
+        title: I18n.t("speech.chooseVoice");
+        if root.has-voice && root.data.ready && !root.running: Button {
+            label: root.picking ? I18n.t("speech.done") : I18n.t("speech.change");
+            ghost: true;
+            clicked => { root.picking = !root.picking; }
         }
     }
 
-    if !root.running: DialogSection {
-        title: I18n.t("speech.voice");
+    if !root.settings-shown: HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        VoiceCard {
+            name: root.voice-name;
+            detail: root.voice-detail;
+            avatar: root.avatar;
+            enabled: !root.running;
+            clicked => { root.picking = true; }
+        }
+    }
+
+    if root.settings-shown: DialogSection {
+        first: true;
+        title: I18n.t("speech.voiceSettings");
 
         // The model first: it decides which voices there are and which
         // of the dials below are shown.
@@ -563,7 +778,7 @@ export component SpeechForm inherits VerticalLayout {
     // recordings are offered by their waveforms, since a voice is heard
     // and not read, and the start slider says where in the recording
     // the model listens from.
-    if !root.running && root.data.samples-offered: DialogSection {
+    if root.settings-shown && root.data.samples-offered: DialogSection {
         title: I18n.t("speech.useSampleVoice");
         switchable: true;
         on: root.data.use-sample;
@@ -634,14 +849,22 @@ export component SpeechForm inherits VerticalLayout {
         }
     }
 
-    Rectangle {
-        height: 1px;
-        background: Theme.line;
+    // 2  Generated audio: this session's reads, or the read under way.
+    if !root.settings-shown && (root.running || Speech.results.length > 0 || root.data.message != ""): StepHeading {
+        n: 2;
+        title: I18n.t("speech.generatedAudio");
+        if Speech.results.length > 0 && !root.running: Button {
+            glyph: Glyph.trash;
+            square: true;
+            ghost: true;
+            clicked => { Speech.clear-results(); }
+        }
     }
 
-    VerticalLayout {
-        padding: 14px;
-        spacing: 10px;
+    if !root.settings-shown: VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 8px;
 
         if root.data.message != "": Rectangle {
             border-radius: Theme.r;
@@ -733,14 +956,203 @@ export component SpeechForm inherits VerticalLayout {
             }
         }
 
-        if !root.running: Button {
-            block: true;
-            primary: true;
-            large: true;
-            glyph: Glyph.volume;
-            label: I18n.t("speech.generateSpeech");
-            enabled: root.data.ready && root.data.text != "" && root.has-reference && root.has-voice;
-            clicked => { Speech.begin(); }
+        if root.running: HorizontalLayout {
+            alignment: start;
+            Button {
+                label: I18n.t("common.cancel");
+                glyph: Glyph.close;
+                ghost: true;
+                clicked => { Speech.cancel(); }
+            }
+        }
+
+        for result[index] in Speech.results: ResultRow {
+            text: result.text;
+            detail: result.detail;
+            add => { Speech.add-result(index); }
+            remove => { Speech.remove-result(index); }
+        }
+    }
+
+    // Nothing read yet: what to do next, where the results will be.
+    if !root.settings-shown && !root.running && Speech.results.length == 0 && root.data.message == "": VerticalLayout {
+        padding: 24px;
+        spacing: 6px;
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: Theme.accent-soft;
+                Icon { glyph: Glyph.waveform; size: 18px; tint: Theme.accent; }
+            }
+        }
+        Text {
+            text: I18n.t("speech.nowTypeScript");
+            color: Theme.fg;
+            font-size: Theme.fs;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: I18n.t1("speech.writeWhatSays", root.voice-name);
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
+    // Pushes the composer to the bottom of what the form fills.
+    Rectangle { vertical-stretch: 1; min-height: 8px; }
+
+    // The composer, docked at the foot as the website's is: the script,
+    // the voice chip, the send button; Enter reads, Shift+Enter breaks
+    // the line.
+    VerticalLayout {
+        padding: 12px;
+        padding-top: 4px;
+        spacing: 6px;
+
+        if root.data.family == 2 && !root.running: HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+
+            Text {
+                text: I18n.t("speech.expression");
+                color: Theme.fg-muted;
+                font-size: Theme.fs;
+                vertical-alignment: center;
+            }
+
+            for tag in ["[laugh]", "[chuckle]", "[sigh]"]: Button {
+                label: tag;
+                ghost: true;
+                clicked => {
+                    let at = script.cursor-position-byte-offset;
+                    root.draft = Speech.insert-tag(root.draft, tag, at);
+                    Speech.text-edited(root.draft);
+                    script.focus();
+                    script.set-selection-offsets(at + tag.character-count + 1,
+                        at + tag.character-count + 1);
+                }
+            }
+        }
+
+        prompt := Rectangle {
+            border-radius: Theme.r-xl;
+            border-width: 1px;
+            border-color: script.has-focus ? Theme.accent : Theme.line-strong;
+            background: Theme.field;
+
+            VerticalLayout {
+                padding: 10px;
+                padding-bottom: 8px;
+                spacing: 8px;
+
+                script-box := ResizeBox {
+                    box-height: 64px;
+                    content-height: script.preferred-height;
+                    focused: false;
+                    ground: transparent;
+                    border-width: 0px;
+                    pad-x: 0px;
+                    pad-y: 2px;
+
+                    script := TextInput {
+                        x: 0;
+                        y: script-box.pad-y;
+                        width: script-box.view-width;
+                        height: Math.max(self.preferred-height, script-box.view-height);
+                        cursor-position-changed(at) => { script-box.reveal(at.y, self.font-size * 1.4); }
+                        text <=> root.draft;
+                        enabled: !root.running;
+                        color: Theme.fg;
+                        font-size: Theme.fs-lg;
+                        single-line: false;
+                        wrap: word-wrap;
+                        selection-background-color: Theme.accent;
+                        selection-foreground-color: Theme.on-accent;
+                        changed has-focus => { root.typing = self.has-focus; }
+                        edited => { Speech.text-edited(self.text); }
+                        key-pressed(event) => {
+                            // Enter reads; Shift+Enter is a new line.
+                            if (event.text == Key.Return && !event.modifiers.shift) {
+                                if (root.can-read) {
+                                    Speech.begin();
+                                }
+                                return accept;
+                            }
+                            // Home and End are unbound in Slint on macOS and
+                            // would walk up to the window's playhead shortcuts.
+                            if (event.text == Key.Home) {
+                                self.set-selection-offsets(0, 0);
+                                return accept;
+                            }
+                            if (event.text == Key.End) {
+                                self.set-selection-offsets(1000000000, 1000000000);
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+
+                    if root.draft == "" && !script.has-focus: Text {
+                        x: 0;
+                        y: script-box.pad-y;
+                        width: script-box.view-width;
+                        text: I18n.t("speech.typeNarrationReadAloud");
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-lg;
+                        wrap: word-wrap;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    VoiceChip {
+                        name: root.voice-name;
+                        avatar: root.avatar;
+                        enabled: !root.running;
+                        clicked => { root.picking = true; }
+                    }
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.data.estimate;
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-sm;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+
+                    SendButton {
+                        enabled: root.can-read;
+                        busy: root.running;
+                        clicked => { Speech.begin(); }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                text: I18n.t("speech.enterHint");
+                color: Theme.fg-dim;
+                font-size: Theme.fs-xs;
+                overflow: elide;
+            }
+            Text {
+                text: "\{root.draft.character-count}/\{root.limit}";
+                color: root.draft.character-count > root.limit ? Theme.danger : Theme.fg-dim;
+                font-family: Theme.font-technical;
+                font-size: Theme.fs-xs;
+            }
         }
     }
 }

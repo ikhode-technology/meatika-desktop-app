@@ -30,6 +30,7 @@ pub mod sounds;
 pub mod speech;
 pub mod start;
 pub mod timeline;
+pub mod top_up;
 pub mod voiceover;
 
 /// One thing that happened, to one pane.
@@ -65,6 +66,8 @@ pub enum Msg {
     Feedback(feedback::FeedbackMsg),
     /// The GIF shelf.
     Gifs(gifs::GifsMsg),
+    /// The top-up sheet.
+    TopUp(top_up::TopUpMsg),
 }
 
 /// What a message says in the log: the activity trail of what the person
@@ -102,6 +105,8 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
         | Msg::Media(media_bin::MediaMsg::Searched(_))
         // A still and a download's progress come by the dozen.
         | Msg::Gifs(gifs::GifsMsg::Still(..) | gifs::GifsMsg::Fetching(..))
+        // A code ticks down every second and is checked on every third.
+        | Msg::TopUp(top_up::TopUpMsg::Tick | top_up::TopUpMsg::Checked(..))
         | Msg::Export(ExportMsg::Progress { .. })
         | Msg::Captions(CaptionsMsg::Progress(_))
         | Msg::Speech(SpeechMsg::Progress(_))

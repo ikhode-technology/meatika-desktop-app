@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph } from "../icons.slint";
+import { Button, Modal } from "../primitives/modal.slint";
+
+export enum TopUpPhase {
+    /// The plans are being asked for.
+    loading,
+    /// The plans, to choose one.
+    plans,
+    /// A code is up, waiting to be paid.
+    paying,
+    /// The code ran out before it was paid.
+    expired,
+}
+
+/// One plan, as its card shows it.
+export struct TopUpPlanData {
+    /// "$2.99 / month".
+    price: string,
+    /// "30,000 tokens".
+    tokens: string,
+    /// Tokens a dollar against the first plan's, "100%".
+    rate: string,
+    popular: bool,
+    /// Its bill is being made.
+    busy: bool,
+}
+
+/// Topping up from the app, as the website's account menu does: the plans,
+/// then a Bakong KHQR code to pay for the one chosen. Rust fills this.
+export struct TopUpSheetData {
+    open: bool,
+    phase: TopUpPhase,
+    plans: [TopUpPlanData],
+    qr: image,
+    /// Seconds the code has left.
+    left: int,
+    /// "$2.99": what the code is for.
+    price: string,
+    /// The bill came with a link to the Bakong app.
+    has-link: bool,
+    /// A bill is being made.
+    billing: bool,
+    error: string,
+}
+
+component PlanCard inherits Rectangle {
+    in property <TopUpPlanData> plan;
+    in property <bool> enabled;
+    callback chosen();
+
+    property <color> gold: #f59e0b;
+    border-radius: Theme.r-lg;
+    border-width: 1px;
+    border-color: root.plan.popular ? root.gold : Theme.line;
+    background: root.plan.popular ? root.gold.with-alpha(0.10) : Theme.well;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.plan.price;
+                color: Theme.fg;
+                font-size: Theme.fs;
+                font-weight: 600;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            if root.plan.popular: Text {
+                text: I18n.t("topUp.popular");
+                color: root.gold;
+                font-size: Theme.fs-xs;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            Text {
+                text: root.plan.tokens;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+            }
+            Text {
+                text: "(" + root.plan.rate + ")";
+                color: Theme.green;
+                font-size: Theme.fs-sm;
+            }
+        }
+
+        Button {
+            block: true;
+            primary: true;
+            label: root.plan.busy ? I18n.t("topUp.making") : I18n.t("topUp.buy");
+            enabled: root.enabled;
+            clicked => { root.chosen(); }
+        }
+    }
+}
+
+export component TopUpDialog inherits Modal {
+    in property <TopUpSheetData> data;
+
+    callback dismissed();
+    callback choose(index: int);
+    callback back();
+    callback refresh();
+    callback tick();
+    callback open-bank();
+
+    open: root.data.open;
+    title: I18n.t("topUp.title");
+    glyph: Glyph.plus;
+    surface-width: 540px;
+
+    closed => { root.dismissed(); }
+
+    // The code's clock, and the payment check on it: Rust counts.
+    Timer {
+        interval: 1s;
+        running: root.data.open && root.data.phase == TopUpPhase.paying;
+        triggered => { root.tick(); }
+    }
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        if root.data.phase == TopUpPhase.loading || root.data.phase == TopUpPhase.plans: Text {
+            text: I18n.t("topUp.note");
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+
+        if root.data.phase == TopUpPhase.loading: Text {
+            text: I18n.t("topUp.loading");
+            color: Theme.fg-dim;
+            font-size: Theme.fs;
+            horizontal-alignment: center;
+            height: 120px;
+            vertical-alignment: center;
+        }
+
+        // Three to a row, as the website's grid is on a desk.
+        if root.data.phase == TopUpPhase.plans: VerticalLayout {
+            spacing: 8px;
+            for row in Math.ceil(root.data.plans.length / 3): HorizontalLayout {
+                spacing: 8px;
+                for column in 3: VerticalLayout {
+                    horizontal-stretch: 1;
+                    width: (root.surface-width - 32px - 16px) / 3;
+                    if row * 3 + column < root.data.plans.length: PlanCard {
+                        plan: root.data.plans[row * 3 + column];
+                        enabled: !root.data.billing;
+                        chosen => { root.choose(row * 3 + column); }
+                    }
+                }
+            }
+        }
+
+        if root.data.phase == TopUpPhase.paying || root.data.phase == TopUpPhase.expired: VerticalLayout {
+            spacing: 10px;
+            alignment: start;
+
+            Text {
+                text: I18n.t1("topUp.scan", root.data.price);
+                color: Theme.fg;
+                font-size: Theme.fs;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 232px;
+                    height: 232px;
+                    border-radius: Theme.r;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    background: white;
+                    Image {
+                        width: 216px;
+                        height: 216px;
+                        source: root.data.qr;
+                        image-rendering: pixelated;
+                        opacity: root.data.phase == TopUpPhase.expired ? 0.15 : 1;
+                    }
+                    if root.data.phase == TopUpPhase.expired: Text {
+                        width: parent.width - 24px;
+                        text: I18n.t("topUp.expired");
+                        color: #111;
+                        font-size: Theme.fs;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            if root.data.phase == TopUpPhase.paying: Text {
+                text: I18n.t1("topUp.expiresIn", "\{root.data.left}");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            if root.data.has-link && root.data.phase == TopUpPhase.paying: HorizontalLayout {
+                alignment: center;
+                Button {
+                    label: I18n.t("topUp.openBank");
+                    glyph: Glyph.link;
+                    ghost: true;
+                    clicked => { root.open-bank(); }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                Button {
+                    width: 110px;
+                    label: I18n.t("common.cancel");
+                    clicked => { root.back(); }
+                }
+                Button {
+                    width: 110px;
+                    primary: true;
+                    label: root.data.billing ? I18n.t("topUp.making") : I18n.t("topUp.refresh");
+                    enabled: !root.data.billing;
+                    clicked => { root.refresh(); }
+                }
+            }
+        }
+
+        if root.data.error != "": Text {
+            text: root.data.error;
+            color: Theme.danger;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+    }
+}
