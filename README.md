@@ -1,11 +1,16 @@
-# Meatika native
+# Meatika Desktop
 
-The Meatika editor as a desktop app (Linux, Windows, macOS) and an Android
-app, in Rust. The web editor lives at the repository root and stays; both
-share the engine crates here.
+Meatika, the AI-powered video editor, as a native desktop app for Linux,
+Windows and macOS (and an Android app), written in Rust with a Slint
+interface. It signs in with your Meatika account and brings the website's
+services to the desktop: cloud and custom voices, Khmer captions, sound
+effects, GIFs and feedback. The web editor at https://meatika.dev shares
+this engine.
 
-This folder is a renamed fork of an upstream open-source editor; `NOTICE` at
-the repository root says which, and what was changed.
+Downloads are on the [Releases](https://github.com/ikhode-technology/meatika-desktop-app/releases) page.
+
+This code is a renamed fork of an upstream open-source editor; `NOTICE`
+says which, and what was changed.
 
 ## Layout
 
@@ -25,7 +30,7 @@ Needs Rust 1.95 (pinned in `src/rust-toolchain.toml`), the FFmpeg 7+
 development libraries, cmake and a C++ compiler.
 
 ```sh
-cd native/src
+cd src
 cargo run -p meatika                      # the editor window, debug
 cargo run --profile quick -p meatika      # optimised, quick to rebuild
 cargo build --profile app -p meatika      # the shipping binary
@@ -65,16 +70,16 @@ Without `libclang-dev` (clang's own headers) the FFmpeg bindings stop at
 
 ## CI and releases
 
-`.github/workflows/native-ci.yml` at the repository root runs on every push
-and pull request that touches `native/` or `engine/`: formatting, locales
-and models; Clippy and the tests on Linux; builds on macOS and Windows; and
-the web editor's engine built for WebAssembly from these crates.
+`.github/workflows/ci.yml` runs on every push and pull request: formatting,
+locales and models; Clippy and the tests; builds on macOS and Windows.
 
-The desktop app is published from `ikhode-technology/meatika-desktop-app`,
-which holds this folder at its root. There, `.github/workflows/release.yml`
-runs on a `v*` tag matching `src/Cargo.toml`'s version, builds every
-platform with `build-app.yml` and leaves a draft release with the bundles,
-`manifest.json` and `SHA256SUMS`. The repository's Actions secrets
+`.github/workflows/release.yml` runs on a `v*` tag that matches
+`src/Cargo.toml`'s version (`v1.0.8`), builds every desktop platform with
+`build-app.yml` and leaves a draft release with the bundles,
+`manifest.json` and `SHA256SUMS`. The Actions secrets
 `MEATIKA_GOOGLE_CLIENT_ID`, `MEATIKA_GOOGLE_CLIENT_SECRET` and
 `MEATIKA_KLIPY_APP_KEY` go into the build; the Apple and Windows signing
 secrets are optional.
+
+The code is developed in Meatika's main repository and copied here for
+each release.
