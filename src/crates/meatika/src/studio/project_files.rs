@@ -562,6 +562,11 @@ impl Studio {
                 pane.update(msg, self);
                 self.feedback = pane;
             }
+            crate::panes::Msg::AiChat(msg) => {
+                let mut pane = std::mem::take(&mut self.ai_chat);
+                pane.update(msg, self);
+                self.ai_chat = pane;
+            }
             crate::panes::Msg::TopUp(msg) => {
                 let mut pane = std::mem::take(&mut self.top_up);
                 pane.update(msg, self);

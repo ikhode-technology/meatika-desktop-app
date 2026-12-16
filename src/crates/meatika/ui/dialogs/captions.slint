@@ -8,6 +8,8 @@ import { Glyph, Icon } from "../icons.slint";
 import { Button, CopyChip, DialogRow, DialogSection, Field, Modal, Progress } from "../primitives/modal.slint";
 import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { Select } from "../primitives/select.slint";
+import { SwitchRow } from "../inspector/controls.slint";
+import { IconButton } from "../primitives/panel.slint";
 
 /// One word said on a caption style's card, painted by the engine.
 export struct CaptionCardFrame {
@@ -46,8 +48,22 @@ export global CaptionStyles {
     in property <[CaptionStyleCard]> cards;
     /// The id of the style picked.
     in property <string> picked-id;
+    /// Which of them the grid shows: 0 all, 1 featured, 2 plain, 3
+    /// animated, 4 the user's own.
+    in property <int> group;
+    /// A style picked restyles every caption on the timeline; off, only
+    /// the captions selected.
+    in property <bool> apply-all: true;
+    /// Captions are on the timeline, so picking restyles them.
+    in property <bool> has-captions;
+    /// Every caption lane of the timeline is shown.
+    in property <bool> shown: true;
+    callback shown-toggled();
     callback picked(id: string);
+    callback group-changed(group: int);
+    callback apply-all-changed(on: bool);
 }
+
 
 /// A caption style's card: its picture, its name under it, and an accent
 /// ring while it is the one picked.
@@ -175,6 +191,87 @@ export component CaptionStyleGrid inherits Rectangle {
     }
 }
 
+/// The caption styles' groups as tabs, and whether a style picked
+/// restyles every caption or the selected ones; the grid under them.
+export component CaptionStylePicker inherits VerticalLayout {
+    spacing: 10px;
+
+    SegmentedControl {
+        tabs: true;
+        options: [I18n.t("captions.groupAll"), I18n.t("captions.groupFeatured"), I18n.t("captions.groupPlain"), I18n.t("captions.groupAnimated"), I18n.t("captions.groupMine")];
+        current: CaptionStyles.group;
+        changed(index) => { CaptionStyles.group-changed(index); }
+    }
+
+    if CaptionStyles.has-captions: SwitchRow {
+        label: I18n.t("captions.applyToAll");
+        checked: CaptionStyles.apply-all;
+        toggled(on) => { CaptionStyles.apply-all-changed(on); }
+    }
+
+    if CaptionStyles.cards.length == 0: Text {
+        text: I18n.t("captions.noStylesHere");
+        color: Theme.fg-muted;
+        font-size: Theme.fs-sm;
+        wrap: word-wrap;
+    }
+
+    CaptionStyleGrid {}
+}
+
+/// The player's captions button: captions on or off over the picture,
+/// and beside it the styles, in a menu over the bar.
+export component CaptionsButton inherits HorizontalLayout {
+    spacing: 0px;
+
+    IconButton {
+        glyph: Glyph.captions;
+        label: CaptionStyles.shown ? I18n.t("captions.hideCaptions") : I18n.t("captions.showCaptions");
+        checked: CaptionStyles.shown;
+        clicked => { CaptionStyles.shown-toggled(); }
+    }
+    more := IconButton {
+        glyph: Glyph.chevron-down;
+        label: I18n.t("captions.captionStyle");
+        icon-size: 12px;
+        clicked => { menu.show(); }
+    }
+
+    menu := PopupWindow {
+        x: more.x + more.width - 380px;
+        y: -470px;
+        width: 380px;
+        height: 460px;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            background: Theme.raised;
+            border-width: 1px;
+            border-color: Theme.line-strong;
+            border-radius: Theme.r;
+            clip: true;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                Text {
+                    text: I18n.t("captions.captionStyle");
+                    color: Theme.fg;
+                    font-size: Theme.fs;
+                    font-weight: 600;
+                }
+                Flickable {
+                    vertical-stretch: 1;
+                    viewport-height: picker.preferred-height;
+                    picker := CaptionStylePicker {
+                        width: parent.width - 4px;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// One caption in the caption list.
 export struct CaptionRowData {
     id: string,
@@ -222,6 +319,15 @@ export global CaptionList {
     callback nudge(seconds: float);
     /// The word at the caret marked as a keyword, or not.
     callback keyword(row: int, caret: int);
+    /// The languages captions can be translated into, each in its own
+    /// words, and the one chosen.
+    in property <[string]> languages;
+    in-out property <int> language;
+    /// A translation is on its way.
+    in property <bool> translating;
+    /// Every caption translated into the language at this row, as a lane
+    /// of its own.
+    callback translate(language: int);
 }
 
 /// One row: where the caption starts, and its words to edit.
@@ -408,6 +514,25 @@ export component CaptionListSection inherits DialogSection {
             ghost: true;
             danger: true;
             clicked => { CaptionList.delete(); }
+        }
+    }
+
+    // The captions in another language, on a lane of their own over these:
+    // both show, or either is hidden from its lane.
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Select {
+            width: 170px;
+            options: CaptionList.languages;
+            current <=> CaptionList.language;
+            enabled: !CaptionList.translating;
+        }
+        Button {
+            label: CaptionList.translating ? I18n.t("captions.translating") : I18n.t("captions.translate");
+            glyph: Glyph.text-mark;
+            enabled: !CaptionList.translating;
+            clicked => { CaptionList.translate(CaptionList.language); }
         }
     }
 }
@@ -624,7 +749,7 @@ export component CaptionsForm inherits VerticalLayout {
         if !root.data.running: DialogSection {
             title: I18n.t("textPanel.style");
 
-            CaptionStyleGrid {}
+            CaptionStylePicker {}
         }
 
         // How the words heard are cut into captions, a dropdown on its

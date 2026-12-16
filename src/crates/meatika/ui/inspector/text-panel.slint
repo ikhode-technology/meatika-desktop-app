@@ -17,6 +17,7 @@ import {
 import {
     ClipField, ClipTextField, SelectedClipData, TextAlignment,
 } from "../timeline/model.slint";
+import { CaptionHighlight, CaptionHighlightSection, CaptionStyleSection } from "caption-panel.slint";
 
 // The Text tab.
 //
@@ -374,6 +375,10 @@ export component TextPanel inherits VerticalLayout {
             }
         }
     }
+
+    // ── a caption: its styles and its spoken word ───────────────────────
+    if CaptionHighlight.shown && !root.batch: CaptionStyleSection {}
+    if CaptionHighlight.shown && !root.batch: CaptionHighlightSection {}
 
     // ── typography ───────────────────────────────────────────────────────
     // The face, its weight and size, and its colour: one drawer, because

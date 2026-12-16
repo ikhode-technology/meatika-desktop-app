@@ -124,6 +124,10 @@ export struct SettingsData {
     server-status: string,
     /// 0 off, 1 listening, 2 could not start: the status line's dot
     server-state: int,
+    /// The AI apps Meatika can add itself to, and whether each lists it.
+    ai-apps: [{name: string, connected: bool}],
+    /// What Copy setup puts on the clipboard.
+    ai-setup: string,
     /// the address is this computer's alone (loopback): no warning
     server-local: bool,
     /// "3 installed · 612 MB on disk"
@@ -705,6 +709,10 @@ export component SettingsDialog inherits Sheet {
     callback download-source-changed(index: int);
     callback download-base-edited(text: string);
     callback server-enabled-changed(on: bool);
+    /// Meatika added to the AI app at this row of `ai-apps`.
+    callback connect-ai(index: int);
+    /// The setup an app Meatika does not know needs, to the clipboard.
+    callback copy-ai-setup();
     callback server-host-edited(text: string);
     callback server-port-edited(port: int);
     callback server-token-edited(text: string);
@@ -1408,6 +1416,65 @@ export component SettingsDialog inherits Sheet {
                 DialogSection {
                     ruled: false;
                     first: true;
+                    title: I18n.t("connectAi.title");
+                    hint: I18n.t("connectAi.hint");
+
+                    for app[index] in root.data.ai-apps: HorizontalLayout {
+                        spacing: 8px;
+                        min-height: 30px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: app.name;
+                            color: Theme.fg;
+                            font-size: Theme.fs-prose;
+                            vertical-alignment: center;
+                        }
+                        if app.connected: Text {
+                            text: I18n.t("connectAi.connected");
+                            color: Theme.green;
+                            font-size: Theme.fs;
+                            vertical-alignment: center;
+                        }
+                        Button {
+                            label: app.connected ? I18n.t("connectAi.update") : I18n.t("connectAi.connect");
+                            ghost: app.connected;
+                            clicked => { root.connect-ai(index); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: I18n.t("connectAi.otherApps");
+                            color: Theme.fg-muted;
+                            font-size: Theme.fs-prose;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                        }
+                        Button {
+                            label: I18n.t("connectAi.copySetup");
+                            glyph: Glyph.copy;
+                            ghost: true;
+                            clicked => {
+                                setup-copy.select-all();
+                                setup-copy.copy();
+                                root.copy-ai-setup();
+                            }
+                        }
+                        // What Copy setup copies from, out of sight.
+                        setup-copy := TextInput {
+                            width: 1px;
+                            height: 1px;
+                            opacity: 0;
+                            text: root.data.ai-setup;
+                            read-only: true;
+                        }
+                    }
+                }
+
+                DialogSection {
+                    ruled: false;
                     title: I18n.t("settings.scriptsAndApps");
                     hint: I18n.t("settings.servesMeatikaApiWhile");
                     switchable: true;

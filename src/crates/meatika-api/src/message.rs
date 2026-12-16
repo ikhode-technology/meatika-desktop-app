@@ -388,6 +388,119 @@ pub enum Request {
         /// The project folder.
         path: String,
     },
+    /// Makes a new effect, colour look or transition - or a motion graphic,
+    /// which is an effect that draws over the picture - from a WGSL shader,
+    /// checked against the host's contract and kept with the user's own
+    /// packages: the window offers it at once, and `effect_layer_add`,
+    /// `clip_update` or a transition can use its id straight away. The id
+    /// is "ai.<name as a slug>"; making one again by the same name
+    /// replaces it. Read a built-in's source with `effects.source` first:
+    /// the contract is that the shader declares `struct Params { ... }`
+    /// (an f32 per knob, read as `params.key`; leave it out with no
+    /// knobs) and `fn effect(uv: vec2<f32>) -> vec4<f32>` for an effect or
+    /// filter - `sample(uv)` is the picture there, straight alpha, in
+    /// linear light - or `fn transition(uv: vec2<f32>, progress: f32) ->
+    /// vec4<f32>` for a transition, reading `from_at(uv)` and `to_at(uv)`.
+    /// `frame.size` is the layer in pixels, `frame.time` seconds into the
+    /// timeline, `frame.clip_time` seconds into the clip (an effect's);
+    /// `luma`, `hash`, `to_display` and the other helpers the built-ins
+    /// use are there too.
+    #[serde(rename = "effects.create")]
+    EffectsCreate {
+        /// "effect" (also a motion graphic), "filter" (a colour look, one
+        /// intensity) or "transition".
+        kind: String,
+        /// What the user sees it called.
+        name: String,
+        /// One line on what it does.
+        #[serde(default)]
+        description: String,
+        /// The shelf it sits on; "Made with AI" when absent.
+        #[serde(default)]
+        category: Option<String>,
+        /// Its knobs, in the inspector's order.
+        #[serde(default)]
+        params: Vec<crate::create::NewParam>,
+        /// The shader's own half: `struct Params` and `effect` or
+        /// `transition`, and any helpers of its own.
+        wgsl: String,
+        /// The knob that is its strength, which the intensity slider moves.
+        #[serde(default)]
+        intensity: Option<String>,
+    },
+    /// An effect's, look's or transition's source - its `effect.toml` and
+    /// `effect.wgsl` - built in or made: a working example to start from.
+    #[serde(rename = "effects.source")]
+    EffectsSource {
+        /// The package's id, as `catalogue.list` names it.
+        id: String,
+    },
+    /// Makes a caption style from a whole `caption.toml` - read the
+    /// built-ins' with `captions.styleSource` for the fields - checked and
+    /// kept with the user's styles, where the Captions page and
+    /// `captions.place` find it. Its `[caption] id` must be its own:
+    /// "ai.<name>".
+    #[serde(rename = "captions.createStyle")]
+    CaptionsCreateStyle {
+        /// The file, as text.
+        toml: String,
+    },
+    /// A caption style's `caption.toml`, built in or the user's.
+    #[serde(rename = "captions.styleSource")]
+    CaptionsStyleSource {
+        /// The style's id, as `captions.styles` names it.
+        id: String,
+    },
+    /// Makes a text style - a card on the Text page - from a title's
+    /// fields: any of content, fontFamily, fontSize (a fraction of the
+    /// frame's height), fontWeight, italic, textCase ("upper", "lower",
+    /// "title"), underline, strikethrough, color, align, opacity,
+    /// strokeWidth, strokeColor, shadow, background, backgroundRadius,
+    /// backgroundPaddingX, backgroundPaddingY, lineHeight, tracking,
+    /// maxWidth, maxHeight, and `runs` - words of the content in a look
+    /// of their own ({start, end} in characters, with color, fontWeight,
+    /// italic, underline, strikethrough, fontScale, strokeColor). Colours
+    /// are "#rrggbb". Its id is "ai.<name as a slug>".
+    #[serde(rename = "text.createStyle")]
+    TextCreateStyle {
+        /// What its card is called.
+        name: String,
+        /// The title's fields, as above.
+        style: Value,
+        /// Where it sits from the frame's centre, a fraction of its height.
+        #[serde(default)]
+        offset_y: Option<f64>,
+        /// What its card shows; "Aa" when absent.
+        #[serde(default)]
+        sample: Option<String>,
+        /// The writing it is for ("Latin", "Khmer", ...); Latin when absent.
+        #[serde(default)]
+        language: Option<String>,
+    },
+    /// Searches the Meatika sound library - whooshes, hits, risers, UI
+    /// clicks, ambiences, cartoon and foley sounds, over a thousand of
+    /// them - by words in their names and by category. Search here before
+    /// placing a sound effect; fetch one with `sounds.fetch`.
+    #[serde(rename = "sounds.search")]
+    SoundsSearch {
+        /// Words to look for ("whoosh", "door slam", "pop"); every sound
+        /// when empty.
+        #[serde(default)]
+        query: String,
+        /// Only this category, as the reply's `categories` names them.
+        #[serde(default)]
+        category: Option<String>,
+        /// The most to list; 20 when absent, at most 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Downloads one sound of the library and gives its file's path, to
+    /// import with `media.import` and lay with `clip_add` where it fits.
+    #[serde(rename = "sounds.fetch")]
+    SoundsFetch {
+        /// The sound's id, as `sounds.search` lists it.
+        id: String,
+    },
     /// The Stickers page: every figure card, in order, each with the look
     /// it places. A caller lays one with `edit.apply` `addShapeClip`, the
     /// card's `style` as the command's, so it lands as the window's would.
@@ -803,6 +916,8 @@ pub enum Reply {
     Captions(Vec<CaptionInfo>),
     /// [`Request::CaptionsEdit`].
     CaptionsEdited(Box<CaptionsEdited>),
+    /// What a making or a library method has to say, as it says it.
+    Made(Value),
 }
 
 /// One title's or shape's painted block, in fractions of the frame, before
@@ -1069,6 +1184,19 @@ pub struct CaptionStyleInfo {
     /// How long that move takes, in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion_seconds: Option<f64>,
+    /// How each caption, whole, comes on: a clip move ("slide-up", "pop",
+    /// "zoom-in", ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_in: Option<String>,
+    /// How each caption goes off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_out: Option<String>,
+    /// What each caption does while it is up ("float", "pulse", ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_loop: Option<String>,
+    /// One of the styles picked out to try first.
+    #[serde(default)]
+    pub featured: bool,
 }
 
 /// One word said on a caption style's card.

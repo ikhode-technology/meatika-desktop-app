@@ -19,6 +19,7 @@ import { Sounds, SoundList, VoiceList } from "audio-page.slint";
 import { GifShelf, Gifs } from "gif-shelf.slint";
 import { CaptionsForm, CaptionsSheetData } from "../dialogs/captions.slint";
 import { SpeechForm } from "../dialogs/speech.slint";
+import { ChatPage } from "chat-page.slint";
 
 export { SourcePreview }
 
@@ -1754,7 +1755,9 @@ export component MediaPane inherits Rectangle {
     /// pane, which has the same problem for the same reason. A library
     /// dropped into a narrow seat would otherwise hand the card grid a
     /// negative width.
-    property <length> sidebar: Math.max(0px,
+    /// None on the AI page: a chat has no shelves to pick from, and wants
+    /// the width.
+    property <length> sidebar: root.tab == 11 ? 0px : Math.max(0px,
         Math.min(root.sidebar-w, root.width / 2));
 
     // The catalogues. The ids are written into project files, so they are
@@ -1836,6 +1839,14 @@ export component MediaPane inherits Rectangle {
                             padding: 2px;
                             spacing: 2px;
 
+                        // The AI chat first, as ChatCut has it: the editor
+                        // asked in words.
+                        LibraryTab {
+                            glyph: Glyph.sparkle;
+                            label: I18n.t("aiChat.tab");
+                            current: root.tab == 11;
+                            clicked => { root.tab = 11; }
+                        }
                         LibraryTab {
                             glyph: Glyph.film;
                             label: I18n.t("common.media");
@@ -1964,7 +1975,7 @@ export component MediaPane inherits Rectangle {
             // one carrying the longest labels — "Transitions", a category
             // name — so it was also the one most likely to be wrong for a
             // given page at a given window width.
-            HairlineSplitter {
+            if root.tab != 11: HairlineSplitter {
                 x: root.sidebar;
                 y: 0;
                 height: parent.height;
@@ -2664,6 +2675,13 @@ export component MediaPane inherits Rectangle {
                         cancel => { root.captions-cancel(); }
                         import-srt => { root.captions-import-srt(); }
                         export-srt => { root.captions-export-srt(); }
+                    }
+                }
+                if root.tab == 11: HorizontalLayout {
+                    padding-top: 4px;
+                    ChatPage {
+                        horizontal-stretch: 1;
+                        fill-height: Math.max(0px, pages.height - 4px);
                     }
                 }
                 if root.tab == 10: HorizontalLayout {

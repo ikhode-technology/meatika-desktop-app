@@ -1,0 +1,58 @@
+# Comic words that drop in from above.
+format = 1
+
+[caption]
+id = "meatika.drop"
+name_key = "captionStyle.drop"
+[caption.names]
+en = "Drop"
+
+# The line its card shows, saying what the style does, by language.
+[caption.samples]
+ar = "كل سطر\nينزلق"
+az = "Hər sətir\nsürüşüb gəlir"
+bn = "প্রতিটি লাইন\nস্লাইড করে আসে"
+de = "Jede Zeile\ngleitet herein"
+en = "Each line\nslides in"
+es = "Cada línea\nse desliza"
+fa = "هر خط\nسُر می‌خورد"
+fr = "Chaque ligne\nglisse"
+he = "כל שורה\nמחליקה פנימה"
+hi = "हर पंक्ति\nफिसलकर आती है"
+hr = "Svaki redak\nuklizi"
+hu = "Minden sor\nbecsúszik"
+id = "Setiap baris\nmeluncur masuk"
+it = "Ogni riga\nscivola dentro"
+ja = "一行ずつ\nスライドイン"
+ko = "한 줄씩\n미끄러져 들어와요"
+nl = "Elke regel\nschuift erin"
+pl = "Każda linia\nwsuwa się"
+"pt-BR" = "Cada linha\ndesliza"
+ru = "Каждая строка\nвыезжает"
+th = "ทีละบรรทัด\nเลื่อนเข้ามา"
+tr = "Her satır\nkayarak gelir"
+uk = "Кожен рядок\nвиїжджає"
+ur = "ہر سطر\nسرک کر آتی ہے"
+vi = "Mỗi dòng\ntrượt vào"
+"zh-Hans" = "每一行\n滑入画面"
+"zh-TW" = "每一行\n滑入畫面"
+
+[layout]
+chars_per_line = 22
+lines = 1
+words_per_line = 3
+max_seconds = 1.8
+
+[look]
+font_family = "Bangers"
+font_weight = 400
+size = 1.3
+case = "upper"
+color = "#ffffff"
+outline = "#000000"
+outline_width = 0.01
+
+[card]
+in = "drop"
+out = "fade"
+seconds = 0.3

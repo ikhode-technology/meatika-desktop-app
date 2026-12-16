@@ -1,0 +1,54 @@
+# Heavy capitals with a thick black outline.
+format = 1
+
+[caption]
+id = "meatika.heavy"
+name_key = "captionStyle.heavy"
+featured = true
+[caption.names]
+en = "Heavy"
+
+# The line its card shows, saying what the style does, by language.
+[caption.samples]
+ar = "كبير وعريض\nوصاخب"
+az = "Böyük, qalın\nvə gur"
+bn = "বড়, মোটা\nআর জোরালো"
+de = "Groß, fett\nund laut"
+en = "Big, bold\nand loud"
+es = "Grande, grueso\ny fuerte"
+fa = "بزرگ، درشت\nو پرصدا"
+fr = "Grand, gras\net fort"
+he = "גדול, מודגש\nורועש"
+hi = "बड़ा, मोटा\nऔर दमदार"
+hr = "Veliko, debelo\ni glasno"
+hu = "Nagy, vastag\nés hangos"
+id = "Besar, tebal\ndan lantang"
+it = "Grande, deciso\ne forte"
+ja = "大きく太く\n力強く"
+ko = "크고 굵고\n강렬하게"
+nl = "Groot, vet\nen luid"
+pl = "Duże, grube\ni głośne"
+"pt-BR" = "Grande, forte\ne marcante"
+ru = "Крупно, жирно\nи громко"
+th = "ใหญ่ หนา\nและชัด"
+tr = "Büyük, kalın\nve gür"
+uk = "Великий, жирний\nі гучний"
+ur = "بڑا، موٹا\nاور زوردار"
+vi = "To, đậm\nvà nổi bật"
+"zh-Hans" = "大字醒目\n气势十足"
+"zh-TW" = "大字醒目\n氣勢十足"
+
+[layout]
+chars_per_line = 22
+lines = 2
+words_per_line = 4
+max_seconds = 2.5
+
+[look]
+font_family = "Montserrat"
+font_weight = 900
+case = "upper"
+color = "#ffffff"
+outline = "#000000"
+outline_width = 0.012
+shadow = true

@@ -24,7 +24,8 @@ use std::sync::Arc;
 
 use meatika_core::Halt;
 use meatika_doc::commands::{CaptionEdit, Command, Cue};
-use meatika_doc::model::{ItemId, LaneId, Title};
+use meatika_doc::commands::ItemPatch;
+use meatika_doc::model::{CaptionLook, Content, ItemId, LaneId, Title};
 use meatika_host::captions::{
     CAPTION_OFFSETS, CAPTION_SIZES, CaptionRow, Heard, HeardWord, caption_rows, heard_cues,
     place_captions,
@@ -143,6 +144,154 @@ pub enum CaptionsMsg {
         /// The caret.
         caret: usize,
     },
+    /// A style's card clicked: the style captions are set in from now on,
+    /// and the captions there are restyled in it.
+    StylePicked(String),
+    /// A tab over the styles: which group the grid shows.
+    GroupChanged(i32),
+    /// "Apply to all captions" turned on or off.
+    ApplyAllToggled(bool),
+    /// How the spoken word stands out on the selected caption's lane.
+    Highlight(HighlightEdit),
+    /// The player's captions button: every caption lane shown, or hidden.
+    ToggleShown,
+    /// Every caption of a lane translated into the language at this row
+    /// of [`TRANSLATE_LANGUAGES`].
+    Translate(i32),
+    /// The translation back: the lane, the language, and each caption's
+    /// words in it, in the lane's order.
+    Translated(LaneId, i32, Result<Vec<String>, String>),
+}
+
+/// The languages captions translate into: the code the translator knows
+/// them by, and their name in their own words.
+pub const TRANSLATE_LANGUAGES: &[(&str, &str)] = &[
+    ("en", "English"),
+    ("km", "ខ្មែរ"),
+    ("zh-CN", "中文（简体）"),
+    ("zh-TW", "中文（繁體）"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+    ("th", "ไทย"),
+    ("vi", "Tiếng Việt"),
+    ("lo", "ລາວ"),
+    ("id", "Bahasa Indonesia"),
+    ("ms", "Bahasa Melayu"),
+    ("tl", "Filipino"),
+    ("hi", "हिन्दी"),
+    ("ar", "العربية"),
+    ("es", "Español"),
+    ("fr", "Français"),
+    ("de", "Deutsch"),
+    ("it", "Italiano"),
+    ("pt", "Português"),
+    ("ru", "Русский"),
+    ("tr", "Türkçe"),
+];
+
+/// `texts` in the language `code`, through the account's translator: all
+/// in one request, a line each, and one by one when the lines come back
+/// another number.
+fn translate_all(api: &meatika_host::cloud::Api, code: &str, texts: &[String]) -> Result<Vec<String>, String> {
+    use meatika_host::cloud::Failure;
+    let ask = |text: &str| -> Result<String, String> {
+        let body = serde_json::json!({ "text": text, "target_lang": code }).to_string();
+        let answer = api.post_json("translate/google-translate", &body).map_err(|failure| match failure {
+            Failure::SignedOut => t("captions.signInToTranslate"),
+            Failure::Refused { message: Some(message), .. } => message,
+            Failure::Unreached(_) => t("account.unreachable"),
+            other => {
+                log::info!("captions: translating: {other}");
+                t("captions.translateFailed")
+            }
+        })?;
+        serde_json::from_str::<serde_json::Value>(&answer)
+            .ok()
+            .and_then(|v| v.get("translated_text").and_then(|t| t.as_str()).map(str::to_owned))
+            .ok_or_else(|| t("captions.translateFailed"))
+    };
+    let lines: Vec<String> = texts.iter().map(|text| text.replace('\n', " ")).collect();
+    if let Ok(all) = ask(&lines.join("\n")) {
+        let back: Vec<String> = all.lines().map(str::trim).map(str::to_owned).collect();
+        if back.len() == lines.len() {
+            return Ok(back);
+        }
+    }
+    lines.iter().map(|line| ask(line)).collect()
+}
+
+/// The timeline's caption lanes, and whether every one of them is shown.
+pub fn caption_lanes(studio: &Studio) -> (Vec<LaneId>, bool) {
+    let mut lanes: Vec<LaneId> = Vec::new();
+    for row in list_rows(studio) {
+        if !lanes.contains(&row.lane) {
+            lanes.push(row.lane);
+        }
+    }
+    let doc = studio.doc();
+    let shown = lanes
+        .iter()
+        .all(|lane| doc.lanes.get(*lane).is_some_and(|l| l.visible));
+    (lanes, shown)
+}
+
+/// A change to how the spoken word stands out, on every caption of the
+/// selected caption's lane.
+#[derive(Clone, Copy, Debug)]
+pub enum HighlightEdit {
+    ColorOn(bool),
+    Color(meatika_doc::model::Color),
+    BoxOn(bool),
+    Box(meatika_doc::model::Color),
+    /// 0 at once, then pop, bounce, rise, fade.
+    Motion(i32),
+    Scale(f64),
+    /// 0 shown, 1 dimmed, 2 hidden until said.
+    Upcoming(i32),
+}
+
+/// How the spoken word stands out on the lane of the one caption selected,
+/// for the Text tab: the lane and its look, if a caption is selected.
+pub fn highlight_lane(studio: &Studio) -> Option<(LaneId, CaptionLook)> {
+    let doc = studio.doc();
+    let item = doc.items.get(doc_view::parse::<ItemId>(&studio.sole_selection()?)?)?;
+    let look = doc.lanes.get(item.lane)?.captions.clone()?;
+    Some((item.lane, look))
+}
+
+/// `looks` changed as `edit` says.
+pub fn highlighted(mut looks: meatika_doc::model::WordLooks, edit: HighlightEdit) -> meatika_doc::model::WordLooks {
+    use meatika_doc::model::{Color, WordMotion, WordMotionKind};
+    const YELLOW: Color = Color { r: 0xff, g: 0xd6, b: 0x0a, a: 0xff };
+    const VIOLET: Color = Color { r: 0x8b, g: 0x5c, b: 0xf6, a: 0xff };
+    match edit {
+        HighlightEdit::ColorOn(on) => looks.spoken.color = on.then_some(YELLOW),
+        HighlightEdit::Color(color) => looks.spoken.color = Some(color),
+        HighlightEdit::BoxOn(on) => looks.spoken.plate = on.then_some(VIOLET),
+        HighlightEdit::Box(color) => looks.spoken.plate = Some(color),
+        HighlightEdit::Motion(index) => {
+            let seconds = looks.motion.as_ref().map_or(0.15, |motion| motion.seconds);
+            looks.motion = match index {
+                1 => Some(WordMotionKind::Pop),
+                2 => Some(WordMotionKind::Bounce),
+                3 => Some(WordMotionKind::Rise),
+                4 => Some(WordMotionKind::Fade),
+                _ => None,
+            }
+            .map(|kind| WordMotion { kind, seconds });
+        }
+        HighlightEdit::Scale(scale) => {
+            looks.spoken.scale = (scale > 1.001).then_some(scale.clamp(1.0, 2.0));
+        }
+        HighlightEdit::Upcoming(index) => {
+            looks.upcoming.opacity = match index {
+                1 => Some(0.4),
+                2 => Some(0.0),
+                _ => None,
+            };
+        }
+    }
+    looks
 }
 
 /// The clip a transcription is running over, as the finished segments
@@ -240,6 +389,30 @@ pub struct CaptionsPane {
     list_selected: Vec<ItemId>,
     /// The row last clicked in it, which a Shift-click selects from.
     list_anchor: Option<usize>,
+    /// The caption styles' group the grid shows: 0 all, 1 featured, 2
+    /// plain, 3 animated, 4 the user's own.
+    pub group: i32,
+    /// A style picked restyles only the captions selected, not all.
+    pub selected_only: bool,
+    /// A translation is on its way.
+    pub translating: bool,
+}
+
+/// Whether `style` is in the grid's `group`.
+pub fn in_group(style: &meatika_host::caption_styles::CaptionPackage, group: i32) -> bool {
+    let animated = style
+        .look
+        .word_looks
+        .as_ref()
+        .is_some_and(|looks| looks.motion.is_some() || looks.variety.is_some())
+        || style.motion != meatika_doc::model::Motion::default();
+    match group {
+        1 => style.featured,
+        2 => !animated,
+        3 => animated,
+        4 => !style.builtin,
+        _ => true,
+    }
 }
 
 impl CaptionsPane {
@@ -502,6 +675,131 @@ impl CaptionsPane {
                     self.list_selected.clear();
                 }
             }
+            CaptionsMsg::StylePicked(id) => {
+                studio.prefs.caption_look = Some(id.clone());
+                studio.prefs.save(&studio.host.dirs);
+                self.restyle(studio, &id);
+            }
+            CaptionsMsg::GroupChanged(group) => self.group = group.clamp(0, 4),
+            CaptionsMsg::ApplyAllToggled(on) => self.selected_only = !on,
+            CaptionsMsg::Translate(index) => {
+                let Some((code, _)) = usize::try_from(index)
+                    .ok()
+                    .and_then(|i| TRANSLATE_LANGUAGES.get(i))
+                else {
+                    return;
+                };
+                let rows = list_rows(studio);
+                // The lane of the captions chosen in the list, else the first.
+                let chosen = self.chosen(studio);
+                let Some(lane) = rows
+                    .iter()
+                    .find(|row| chosen.contains(&row.id))
+                    .or(rows.first())
+                    .map(|row| row.lane)
+                else {
+                    studio.notify(&t("captions.noCaptionsToExport"), true);
+                    return;
+                };
+                let api = meatika_host::cloud::Api::new(&studio.host.dirs);
+                if !api.signed_in() {
+                    studio.handle(Msg::Account(crate::panes::account::AccountMsg::SignIn));
+                    return;
+                }
+                let texts: Vec<String> = rows
+                    .iter()
+                    .filter(|row| row.lane == lane)
+                    .map(|row| row.text.clone())
+                    .collect();
+                self.translating = true;
+                let code = (*code).to_owned();
+                let started = std::thread::Builder::new()
+                    .name("meatika translate".into())
+                    .spawn(move || {
+                        let result = translate_all(&api, &code, &texts);
+                        crate::host::on_ui(move |studio, _, _| {
+                            studio.handle(Msg::Captions(CaptionsMsg::Translated(lane, index, result)));
+                        });
+                    });
+                if started.is_err() {
+                    self.translating = false;
+                }
+            }
+            CaptionsMsg::Translated(lane, index, result) => {
+                self.translating = false;
+                let texts = match result {
+                    Ok(texts) => texts,
+                    Err(message) => {
+                        studio.notify(&message, true);
+                        return;
+                    }
+                };
+                let rows: Vec<CaptionRow> = list_rows(studio)
+                    .into_iter()
+                    .filter(|row| row.lane == lane)
+                    .collect();
+                let doc = studio.doc();
+                let Some(look) = doc.lanes.get(lane).and_then(|l| l.captions.clone()) else {
+                    return;
+                };
+                if rows.len() != texts.len() {
+                    // The captions changed while they were away.
+                    studio.notify(&t("captions.translateFailed"), true);
+                    return;
+                }
+                let cues: Vec<Cue> = rows
+                    .iter()
+                    .zip(texts)
+                    .filter_map(|(row, words)| {
+                        let start = meatika_doc::Tick::from_display_seconds(row.start)?;
+                        let end = meatika_doc::Tick::from_display_seconds(row.end)?;
+                        Some(Cue {
+                            start,
+                            len: (end - start).to_len()?,
+                            words,
+                            times: Vec::new(),
+                            heard: None,
+                        })
+                    })
+                    .collect();
+                // Over the captions they translate, so both read at once.
+                let mut look = look;
+                look.offset_y = (look.offset_y - 0.12).clamp(-0.45, 0.45);
+                let name = TRANSLATE_LANGUAGES
+                    .get(usize::try_from(index).unwrap_or(0))
+                    .map_or("", |(_, name)| name);
+                if let Some(command) = meatika_host::captions::place_captions_look(cues, look) {
+                    studio.apply(command);
+                    studio.notify(&tf("captions.translatedInto", &[&name]), false);
+                }
+            }
+            CaptionsMsg::ToggleShown => {
+                let (lanes, shown) = caption_lanes(studio);
+                let commands: Vec<Command> = lanes
+                    .into_iter()
+                    .map(|lane| Command::SetTrackFlag {
+                        lane,
+                        flag: meatika_doc::commands::LaneFlag::Visible,
+                        value: !shown,
+                    })
+                    .collect();
+                if !commands.is_empty() {
+                    studio.apply(Command::Batch { commands });
+                }
+            }
+            CaptionsMsg::Highlight(edit) => {
+                if let Some((lane, mut look)) = highlight_lane(studio) {
+                    let looks = highlighted(
+                        look.title.word_looks.take().map(|looks| *looks).unwrap_or_default(),
+                        edit,
+                    );
+                    look.title.word_looks = (!looks.is_plain()).then(|| Box::new(looks));
+                    studio.apply(Command::SetCaptionLook {
+                        lane,
+                        look: Some(look),
+                    });
+                }
+            }
             CaptionsMsg::ListNudge(seconds) => {
                 let items = self.chosen(studio);
                 if let Some(by) = meatika_doc::TickDur::from_display_seconds(seconds)
@@ -530,6 +828,77 @@ impl CaptionsPane {
 
     /// The captions the list's edits act on: those selected that are still
     /// there.
+    /// The captions on the timeline set in the style `id`, as one step:
+    /// with "Apply to all" every caption lane's look, so the captions
+    /// placed there later take it too; without, the captions selected -
+    /// in the caption list or on the timeline - each on its own.
+    fn restyle(&mut self, studio: &mut Studio, id: &str) {
+        let Some(style) = meatika_host::caption_styles::find(&studio.host.dirs, id) else {
+            return;
+        };
+        let rows = list_rows(studio);
+        if rows.is_empty() {
+            return;
+        }
+        let size = self.look().1;
+        let title = style.title(size);
+        let mut commands = Vec::new();
+        if self.selected_only {
+            let mut picked = self.chosen(studio);
+            for id in &studio.selection {
+                if let Some(item) = doc_view::parse::<ItemId>(id)
+                    && rows.iter().any(|row| row.id == item)
+                    && !picked.contains(&item)
+                {
+                    picked.push(item);
+                }
+            }
+            let doc = studio.doc();
+            for item in picked {
+                let Some(Content::Title(own)) = doc.items.get(item).map(|i| &i.content) else {
+                    continue;
+                };
+                let look = CaptionLook::of(&title, 0.0);
+                commands.push(Command::UpdateClip {
+                    item,
+                    patch: ItemPatch {
+                        title: Some(look.title_for(own.content.clone(), Vec::new(), own.words.clone())),
+                        motion: Some(style.motion.clone()),
+                        ..ItemPatch::default()
+                    },
+                });
+            }
+        } else {
+            let doc = studio.doc();
+            let mut lanes: Vec<LaneId> = Vec::new();
+            for row in &rows {
+                if !lanes.contains(&row.lane) {
+                    lanes.push(row.lane);
+                }
+            }
+            for lane in lanes {
+                let offset_y = doc
+                    .lanes
+                    .get(lane)
+                    .and_then(|l| l.captions.as_ref())
+                    .map_or(self.look().0, |look| look.offset_y);
+                commands.push(Command::SetCaptionLook {
+                    lane,
+                    look: Some(CaptionLook::of(&title, offset_y).with_motion(style.motion.clone())),
+                });
+            }
+        }
+        match commands.len() {
+            0 => {}
+            1 => {
+                studio.apply(commands.remove(0));
+            }
+            _ => {
+                studio.apply(Command::Batch { commands });
+            }
+        }
+    }
+
     fn chosen(&self, studio: &Studio) -> Vec<ItemId> {
         list_rows(studio)
             .into_iter()
@@ -599,7 +968,11 @@ impl CaptionsPane {
             .iter()
             .filter(|cue| !cue.text.trim().is_empty())
             .count();
-        let commands = srt_commands(cues, look, base.as_ref());
+        let motion = card_motion(studio);
+        let commands: Vec<Command> = srt_commands(cues, look, base.as_ref())
+            .into_iter()
+            .map(|command| meatika_host::captions::moving(command, &motion))
+            .collect();
         if commands.is_empty() {
             self.message = t("captions.noSubtitlesInFile");
             return;
@@ -632,20 +1005,19 @@ impl CaptionsPane {
             .map(|session| PathBuf::from(session.path()))
             .unwrap_or_else(|| PathBuf::from(crate::studio::home_folder("Documents")));
         let title = t("captions.exportSrt");
-        let family = t("captions.subRipSubtitles");
+        let family = t("captions.subtitleFiles");
         crate::host::after_dialog(
             move || {
                 let chosen = crate::platform::save_file(
                     &title,
                     &folder,
                     &name,
-                    (family.as_str(), &["srt"]),
+                    (family.as_str(), &["srt", "vtt"]),
                 )?;
                 Some(
-                    if chosen
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("srt"))
-                    {
+                    if chosen.extension().is_some_and(|ext| {
+                        ext.eq_ignore_ascii_case("srt") || ext.eq_ignore_ascii_case("vtt")
+                    }) {
                         chosen
                     } else {
                         chosen.with_extension("srt")
@@ -664,7 +1036,13 @@ impl CaptionsPane {
             return;
         };
         let cues = srt::title_cues(studio.doc(), Some(lane.lane));
-        if let Err(error) = std::fs::write(path, srt::write(&cues)) {
+        // A name ending in .vtt is WebVTT, for the web's players; any other
+        // is SubRip.
+        let vtt = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("vtt"));
+        let text = if vtt { srt::write_vtt(&cues) } else { srt::write(&cues) };
+        if let Err(error) = std::fs::write(path, text) {
             log::warn!(
                 "captions: writing the subtitles to {} failed: {error}; nothing was exported",
                 crate::studio::file_name_of(&path.to_string_lossy())
@@ -807,7 +1185,9 @@ impl CaptionsPane {
             })
             .collect();
         let count = cues.len();
+        let motion = card_motion(studio);
         let commands: Vec<Command> = place_captions(cues, look, base.as_ref())
+            .map(|command| meatika_host::captions::moving(command, &motion))
             .into_iter()
             .collect();
         self.open = false;
@@ -881,7 +1261,10 @@ impl CaptionsPane {
             .iter()
             .filter(|cue| !cue.words.trim().is_empty())
             .count();
-        let Some(command) = place_captions(cues, look, base.as_ref()) else {
+        let motion = card_motion(studio);
+        let Some(command) = place_captions(cues, look, base.as_ref())
+            .map(|command| meatika_host::captions::moving(command, &motion))
+        else {
             if self.missed > 0 {
                 // Nothing to show for the run, and a reason: the panel
                 // says it, and the notice when the panel is not there to.
@@ -1303,6 +1686,11 @@ fn caption_base(studio: &Studio) -> (Option<Title>, f64) {
         Some(style) => (Some(style.title(CAPTION_SIZES[1])), style.size),
         None => (None, 1.0),
     }
+}
+
+/// How the picked caption style brings each caption on and takes it off.
+fn card_motion(studio: &Studio) -> meatika_doc::model::Motion {
+    picked_style(studio).map(|style| style.motion).unwrap_or_default()
 }
 
 /// How heard words are laid on screen: the picked style's layout - a

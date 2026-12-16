@@ -1605,6 +1605,12 @@ pub struct CaptionLook {
     pub style: TextStyle,
     /// How far from the centre, a share of the height, down positive.
     pub offset_y: f64,
+    /// How each caption comes on, goes off and loops - `{"in": {"kind":
+    /// "slide-up", "seconds": 0.25}, "out": {"kind": "fade", "seconds":
+    /// 0.2}}` - put on every caption of the lane. None for captions that
+    /// cut on and off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<ClipMotion>,
 }
 
 /// One caption to place.
@@ -2474,6 +2480,7 @@ fn caption_look(look: &CaptionLook) -> Result<m::CaptionLook, String> {
     Ok(m::CaptionLook {
         title,
         offset_y: finite(look.offset_y, "offsetY")?,
+        motion: look.motion.as_ref().map(motion).transpose()?.unwrap_or_default(),
     })
 }
 

@@ -233,7 +233,11 @@ pub fn caption_look(look: (f64, f64), base: Option<&Title>) -> CaptionLook {
             ..Title::default()
         },
     };
-    CaptionLook { title, offset_y }
+    CaptionLook {
+        title,
+        offset_y,
+        motion: Default::default(),
+    }
 }
 
 /// `cues` laid on a new caption lane in `look` over `base`, as one edit.
@@ -260,6 +264,43 @@ pub fn place_captions(cues: Vec<Cue>, look: (f64, f64), base: Option<&Title>) ->
             cues,
         }
     })
+}
+
+/// `cues` laid on a new caption lane in `look` as it is, Khmer set in a
+/// Khmer face, as one edit. None when no cue has words.
+pub fn place_captions_look(cues: Vec<Cue>, mut look: CaptionLook) -> Option<Command> {
+    let cues: Vec<Cue> = cues
+        .into_iter()
+        .filter(|cue| !cue.words.trim().is_empty())
+        .collect();
+    if cues.is_empty() {
+        return None;
+    }
+    let khmer_face = meatika_text::KHMER_FONTS
+        .iter()
+        .any(|(family, _)| family.eq_ignore_ascii_case(&look.title.font_family));
+    if !khmer_face && cues.iter().any(|cue| meatika_text::is_khmer(&cue.words)) {
+        look.title.font_family = meatika_text::KHMER_CAPTION_FAMILY.to_owned();
+        look.title.font_weight = 400.0;
+    }
+    Some(Command::PlaceCaptions {
+        lane: None,
+        look,
+        cues,
+    })
+}
+
+/// `command`, a [`place_captions`], with every caption coming on, going
+/// off and moving as `motion` says: a caption style's `[card]`.
+pub fn moving(command: Command, motion: &meatika_doc::model::Motion) -> Command {
+    match command {
+        Command::PlaceCaptions { lane, look, cues } => Command::PlaceCaptions {
+            lane,
+            look: look.with_motion(motion.clone()),
+            cues,
+        },
+        other => other,
+    }
 }
 
 /// One caption as a caption list shows it.

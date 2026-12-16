@@ -25,6 +25,7 @@ pub mod brush;
 pub mod capcut;
 pub mod caption_styles;
 pub mod captions;
+pub mod connect;
 pub mod cards;
 pub mod cloud;
 pub mod consolidate;
@@ -45,6 +46,8 @@ pub mod media;
 pub mod memory;
 pub mod models;
 pub mod net;
+/// The HTTP client `net` answers with, for a caller that reads a failure's body.
+pub use ureq;
 pub mod packs;
 pub mod playback;
 pub mod preview;

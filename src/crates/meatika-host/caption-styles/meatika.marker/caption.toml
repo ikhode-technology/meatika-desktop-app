@@ -1,0 +1,51 @@
+# A thick felt-tip hand.
+format = 1
+
+[caption]
+id = "meatika.marker"
+name_key = "captionStyle.marker"
+[caption.names]
+en = "Marker"
+
+# The line its card shows, saying what the style does, by language.
+[caption.samples]
+ar = "مكتوب\nباليد"
+az = "Əllə\nyazılmış"
+bn = "হাতে\nলেখা"
+de = "Mit der Hand\ngeschrieben"
+en = "Written\nby hand"
+es = "Escrito\na mano"
+fa = "با دست\nنوشته شده"
+fr = "Écrit\nà la main"
+he = "כתוב\nבכתב יד"
+hi = "हाथ से\nलिखा हुआ"
+hr = "Napisano\nrukom"
+hu = "Kézzel\nírva"
+id = "Ditulis\ndengan tangan"
+it = "Scritto\na mano"
+ja = "手で\n書いたように"
+ko = "손으로\n쓴 듯이"
+nl = "Met de hand\ngeschreven"
+pl = "Napisane\nręcznie"
+"pt-BR" = "Escrito\nà mão"
+ru = "Написано\nот руки"
+th = "เขียน\nด้วยลายมือ"
+tr = "Elle\nyazılmış"
+uk = "Написано\nвід руки"
+ur = "ہاتھ سے\nلکھا ہوا"
+vi = "Viết\nbằng tay"
+"zh-Hans" = "像是\n亲手写的"
+"zh-TW" = "像是\n親手寫的"
+
+[layout]
+chars_per_line = 26
+lines = 2
+max_seconds = 3.0
+
+[look]
+font_family = "Permanent Marker"
+font_weight = 400
+size = 1.1
+color = "#ffffff"
+outline = "#000000"
+outline_width = 0.005

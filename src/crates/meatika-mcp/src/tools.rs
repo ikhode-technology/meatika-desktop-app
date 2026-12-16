@@ -422,6 +422,18 @@ pub fn catalogue() -> Vec<Tool> {
             "addLayerClip",
         ),
         command(
+            "transition_add",
+            "Add a transition",
+            "Lays a transition (a package id from `effects_list` with kind \"transition\", or one made with `effect_create`) over the cut at `start` seconds, for `duration` seconds, on a lane of its own: the two shots under it are mixed through it.",
+            "addTransitionClip",
+        ),
+        command(
+            "caption_look_set",
+            "Restyle a caption lane",
+            "Sets a caption lane's look - its title style, offset and card motion - for every caption on it at once; `null` clears it.",
+            "setCaptionLook",
+        ),
+        command(
             "effect_key_set",
             "Animate an effect parameter",
             "Puts a key on one parameter (`key`, from `effects_list`) of one effect in a clip's chain (`entry`, its index in the clip's videoEffects, from 0) at `at` (a fraction of the clip's length, 0-1), holding `value` in the parameter's own units. Keep the value within the range `effects_list` gives.",
@@ -464,6 +476,118 @@ pub fn catalogue() -> Vec<Tool> {
             Raw,
         )
         .reading(),
+        method(
+            "captions_styles",
+            "List caption styles",
+            "Every caption style - built in (48: plain, animated word by word, cards that slide or pop, Khmer) and the user's or made ones - with its id, name, layout, look, word motion, card motion (`cardIn`, `cardOut`, `cardLoop`) and whether it is `featured`. Pass a style's id to `captions_place` or `caption_look_set`.",
+            "captions.styles",
+            Raw,
+        )
+        .reading(),
+        method(
+            "captions_style_source",
+            "Read a caption style",
+            "A caption style's whole `caption.toml`, built in or made: the format `captions_style_create` takes, with every field a working style uses. Read one close to what you want before making your own.",
+            "captions.styleSource",
+            Raw,
+        )
+        .reading(),
+        method(
+            "captions_style_create",
+            "Make a caption style",
+            "Makes a new caption style from a whole `caption.toml` (read one with `captions_style_source` for the fields): fonts, colours, stroke, box, the spoken word's look (`[words.spoken]`), word motion, how many words a line holds, and the card's own In/Out/loop motion (`[card] in = \"slide-up\"`, `out`, `loop`). Its `[caption] id` must be \"ai.<name>\". It is checked, kept with the user's styles and offered on the Captions page at once; making one again with the same id replaces it.",
+            "captions.createStyle",
+            Raw,
+        ),
+        method(
+            "captions_transcribe",
+            "Transcribe a clip",
+            "Hears what is said in one clip with an installed speech model (see `models_list`), as a job: wait on it with `export_wait`, whose `result` then holds the segments heard, each with its timed words. Nothing is placed: correct the words if needed, then `captions_place` them.",
+            "captions.transcribe",
+            Raw,
+        ),
+        method(
+            "captions_place",
+            "Place captions",
+            "Puts heard segments on the timeline as captions over their clip, each word timed, in a caption style (`style`, an id from `captions_styles`) and layout: one undo step. Segments with words are laid out afresh as the style says; `layout` overrides words per line, lines per screen and the longest a caption stays.",
+            "captions.place",
+            Summary,
+        ),
+        method(
+            "captions_import",
+            "Import subtitles",
+            "Reads an `.srt` file onto a new caption lane, at the top, middle or bottom, small, medium or large.",
+            "captions.import",
+            Summary,
+        ),
+        method(
+            "captions_list",
+            "List captions",
+            "Every caption on the caption lanes (or one lane), in time order: its id, words, their times on the timeline, which are keywords, and the clip it was heard in. What `captions_edit` names.",
+            "captions.list",
+            Raw,
+        )
+        .reading(),
+        method(
+            "captions_edit",
+            "Edit captions",
+            "Edits captions as one undo step, in order: `setText` (new words), `split` (before a word), `merge` (with the next), `shift` (move by seconds), `setKeyword` (a word drawn in the style's keyword look - emphasis), `replace` (find and replace), `delete`.",
+            "captions.edit",
+            Raw,
+        ),
+        method(
+            "models_list",
+            "List speech models",
+            "Every speech model on offer - for hearing (captions) and for reading aloud (speech) - whether each is downloaded, and each reading model's voices: what `captions_transcribe` and `speech_speak` name.",
+            "models.list",
+            Raw,
+        )
+        .reading(),
+        method(
+            "speech_speak",
+            "Read text aloud",
+            "Reads text aloud with an installed voice into a sound file in the project's folder, as a job: wait on it with `export_wait`, whose `result` names the file. Import it with `media_import` and lay it with `clip_add` - a voice-over.",
+            "speech.speak",
+            Raw,
+        ),
+        method(
+            "effects_source",
+            "Read an effect's source",
+            "An effect's, look's or transition's `effect.toml` and `effect.wgsl`, built in or made: a working example of the shader contract to start a new one from. `effects_list` names them.",
+            "effects.source",
+            Raw,
+        )
+        .reading(),
+        method(
+            "effect_create",
+            "Make an effect, transition or motion graphic",
+            "Makes something new from a WGSL shader - an effect, a colour look (`filter`), a transition, or a motion graphic (an `effect` that draws shapes, light, particles, text-free graphics or patterns over `sample(uv)`, animated by `frame.clip_time`, laid over the timeline with `effect_layer_add`). Check `effects_list` first: use what exists when it fits. The shader declares `struct Params` (an f32 per knob, read as `params.key`; omit it without knobs) and `fn effect(uv: vec2<f32>) -> vec4<f32>` (straight alpha, linear light) or, for a transition, `fn transition(uv: vec2<f32>, progress: f32) -> vec4<f32>` reading `from_at(uv)` and `to_at(uv)`. `frame.size` is the layer in pixels, `frame.time` seconds into the timeline. It is compiled against the contract before it is kept - an error comes back with the compiler's words, to fix and call again - and the editor offers it at once as \"ai.<name>\".",
+            "effects.create",
+            Raw,
+        ),
+        method(
+            "text_style_create",
+            "Make a text style",
+            "Makes a text style - a card on the Text page - from a title's fields (font, size, weight, case, colour, stroke, shadow, background box, spacing) and `runs` for words in a look of their own. Kept as \"ai.<name>\" and offered at once; `title_add` with the same fields places one now.",
+            "text.createStyle",
+            Raw,
+        ),
+        method(
+            "sounds_search",
+            "Search sound effects",
+            "Searches the Meatika sound library - over a thousand whooshes, hits, risers, pops, clicks, swipes, ambiences, cartoon and foley sounds - by words and category, with each sound's length. To score a video: read the timeline and look at frames, pick the moments (cuts, a title landing, a zoom, a reveal), search for what fits each, then `sounds_fetch`, `media_import` and `clip_add` on an audio lane at the moment.",
+            "sounds.search",
+            Raw,
+        )
+        .reading(),
+        method(
+            "sounds_fetch",
+            "Fetch a sound effect",
+            "Downloads one sound of the library (an id from `sounds_search`) and gives its file, to `media_import` and place.",
+            "sounds.fetch",
+            Raw,
+        )
+        .idempotent(),
         method(
             "template_list",
             "List templates",
@@ -1147,6 +1271,44 @@ mod tests {
                 "export_start",
                 json!({ "path": "/tmp/Cut", "output": "/tmp/cut.mp4", "crf": 23, "codec": "h264" }),
             ),
+            ("captions_styles", json!({ "language": "km" })),
+            ("captions_style_source", json!({ "id": "meatika.pop" })),
+            ("captions_style_create", json!({ "toml": "[caption]\nid = \"ai.x\"\n" })),
+            (
+                "captions_transcribe",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "model": "base", "language": "en" }),
+            ),
+            (
+                "captions_place",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "segments": [{ "start": 0.0, "end": 1.0, "text": "Hi" }], "style": "meatika.pop" }),
+            ),
+            ("captions_import", json!({ "path": "/tmp/Cut", "file": "/tmp/a.srt" })),
+            ("captions_list", json!({ "path": "/tmp/Cut" })),
+            (
+                "captions_edit",
+                json!({ "path": "/tmp/Cut", "edits": [{ "op": "setText", "id": "c1", "text": "Hello" }] }),
+            ),
+            ("models_list", json!({})),
+            (
+                "speech_speak",
+                json!({ "path": "/tmp/Cut", "text": "Hello", "model": "kokoro", "voice": 0 }),
+            ),
+            ("effects_source", json!({ "id": "meatika.dissolve" })),
+            (
+                "effect_create",
+                json!({ "kind": "effect", "name": "Glow", "params": [{ "key": "amount", "label": "Amount", "min": 0.0, "max": 1.0, "default": 0.5 }], "wgsl": "fn effect(uv: vec2<f32>) -> vec4<f32> { return sample(uv); }" }),
+            ),
+            (
+                "text_style_create",
+                json!({ "name": "Big", "style": { "fontSize": 0.1, "color": "#ffffff" } }),
+            ),
+            ("sounds_search", json!({ "query": "whoosh", "limit": 5 })),
+            ("sounds_fetch", json!({ "id": "api-1" })),
+            (
+                "transition_add",
+                json!({ "path": "/tmp/Cut", "start": 2.0, "transitionId": "meatika.dissolve", "name": "Dissolve", "duration": 1.0 }),
+            ),
+            ("caption_look_set", json!({ "path": "/tmp/Cut", "trackId": "t1", "look": null })),
             ("export_status", json!({ "job": "j1" })),
             ("export_wait", json!({ "job": "j1", "timeoutSeconds": 5 })),
             ("export_cancel", json!({ "job": "j1" })),

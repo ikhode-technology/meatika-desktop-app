@@ -1,0 +1,50 @@
+# An elegant serif for stories and quotes.
+format = 1
+
+[caption]
+id = "meatika.serif"
+name_key = "captionStyle.serif"
+[caption.names]
+en = "Serif"
+
+# The line its card shows, saying what the style does, by language.
+[caption.samples]
+ar = "تمامًا كما\nفي السينما"
+az = "Eynən\nkinoteatrdakı kimi"
+bn = "ঠিক যেন\nসিনেমা হলে"
+de = "Genau wie\nim Kino"
+en = "Just like\nat the movies"
+es = "Igual que\nen el cine"
+fa = "درست مثل\nسینما"
+fr = "Comme\nau cinéma"
+he = "בדיוק כמו\nבקולנוע"
+hi = "बिल्कुल\nसिनेमा जैसा"
+hr = "Baš kao\nu kinu"
+hu = "Pont mint\na moziban"
+id = "Persis seperti\ndi bioskop"
+it = "Proprio come\nal cinema"
+ja = "まるで\n映画館のように"
+ko = "꼭 극장에서\n보는 것처럼"
+nl = "Net als\nin de bioscoop"
+pl = "Zupełnie jak\nw kinie"
+"pt-BR" = "Igual ao\ncinema"
+ru = "Совсем как\nв кино"
+th = "เหมือนดู\nในโรงหนัง"
+tr = "Tıpkı\nsinemadaki gibi"
+uk = "Зовсім як\nу кіно"
+ur = "بالکل\nسنیما جیسا"
+vi = "Y như\ntrong rạp phim"
+"zh-Hans" = "就像\n在电影院"
+"zh-TW" = "就像\n在電影院"
+
+[layout]
+chars_per_line = 34
+lines = 2
+max_seconds = 4.0
+
+[look]
+font_family = "DM Serif Display"
+font_weight = 400
+size = 1.1
+color = "#ffffff"
+shadow = true

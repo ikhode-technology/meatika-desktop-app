@@ -227,6 +227,17 @@ impl Studio {
 
     /// One tick of the watch: whether the catalogue was rebuilt.
     fn poll_packages(&mut self) -> bool {
+        // Text styles made by an agent, or dropped in by hand, join the
+        // Text page without a restart.
+        let presets = meatika_effects::package_stamp(&crate::presets::dir(&self.host.dirs));
+        if presets != self.presets_seen {
+            let first = self.presets_seen == 0 && !self.text_presets.is_empty();
+            self.presets_seen = presets;
+            if !first {
+                self.text_presets = crate::presets::all(&self.host.dirs);
+                return true;
+            }
+        }
         let now = meatika_effects::package_stamp(&self.host.dirs.effects());
         if now == self.packages_seen {
             self.packages_pending = None;

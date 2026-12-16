@@ -1,0 +1,24 @@
+# Khmer in Moul, on a dark bar: for titles and quotes.
+format = 1
+
+[caption]
+id = "meatika.khmer-moul"
+name_key = "captionStyle.khmerMoul"
+[caption.names]
+en = "Khmer Moul"
+
+# The line its card shows, saying what the style does, by language.
+[caption.samples]
+en = "អក្សរខ្មែរ\nស្អាតច្បាស់"
+
+[layout]
+chars_per_line = 26
+lines = 2
+max_seconds = 3.5
+
+[look]
+font_family = "Moul"
+font_weight = 400
+color = "#ffe9a8"
+plate = "#000000b0"
+plate_radius = 0.15

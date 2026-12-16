@@ -16,7 +16,7 @@ use super::{CommandError, Cue, Ed, LaneFlag, first_line, refuse};
 
 /// A caption look as a lane holds it: no words or runs of its own.
 fn tidy_look(look: &CaptionLook) -> CaptionLook {
-    let mut look = CaptionLook::of(&look.title, look.offset_y);
+    let mut look = CaptionLook::of(&look.title, look.offset_y).with_motion(look.motion.clone());
     if !look.offset_y.is_finite() {
         look.offset_y = 0.0;
     }
@@ -196,6 +196,7 @@ impl Ed<'_> {
             );
             item.name = first_line(&cue.words);
             item.picture.offset_y.value = look.offset_y;
+            item.picture.motion = look.motion.clone();
             item.heard = cue
                 .heard
                 .and_then(|clip| super::heard::heard_at(self.d, clip, lane, start, len));
@@ -222,6 +223,12 @@ impl Ed<'_> {
             .get(lane)
             .and_then(|l| l.captions.as_ref())
             .map(|look| look.offset_y);
+        let was_motion = self
+            .d
+            .lanes
+            .get(lane)
+            .and_then(|l| l.captions.as_ref())
+            .map(|look| look.motion.clone());
         self.d
             .lanes
             .update(lane, |l| l.captions.clone_from(&look))?;
@@ -232,6 +239,8 @@ impl Ed<'_> {
         // place. A restyle that leaves the lane's place alone leaves each
         // caption where it is, one moved apart from the rest included.
         let placed = was != Some(look.offset_y);
+        // Their entrances and exits likewise, only when the look's change.
+        let moved = was_motion.as_ref() != Some(&look.motion);
         let on: Vec<ItemId> = self
             .d
             .items
@@ -250,6 +259,9 @@ impl Ed<'_> {
                     item.content = Content::Title(restyled);
                     if placed {
                         item.picture.offset_y.value = look.offset_y;
+                    }
+                    if moved {
+                        item.picture.motion = look.motion.clone();
                     }
                 }
             })?;

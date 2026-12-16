@@ -78,6 +78,7 @@ mod edit;
 mod gestures;
 mod inspector;
 mod keyboard;
+pub mod live;
 pub(crate) mod keyframes;
 mod menus;
 #[cfg(test)]
@@ -1325,6 +1326,11 @@ pub struct Studio {
     /// catalogue is rebuilt only when two polls agree, so a package still
     /// being copied in is not loaded half-way.
     packages_seen: u64,
+    /// The text-presets folder as last read; see `poll_packages`.
+    presets_seen: u64,
+    /// The API the project on screen is lent to for an agent's request;
+    /// see `live`.
+    live_api: Option<meatika_api::Api>,
     packages_pending: Option<u64>,
     /// The last inspector commit: what it changed and when. A control that
     /// is dragged commits on every move, and each of those would be an undo
@@ -1361,6 +1367,7 @@ pub struct Studio {
     pub feedback: crate::panes::feedback::FeedbackPane,
     /// The top-up sheet.
     pub top_up: crate::panes::top_up::TopUpPane,
+    pub ai_chat: crate::panes::ai_chat::ChatPane,
     /// The media item the Rename sheet is renaming, by its id; none when
     /// the sheet is down.
     pub renaming: Option<String>,
@@ -3120,6 +3127,8 @@ impl Studio {
             cards_again: false,
             packages_watch: slint::Timer::default(),
             packages_seen: 0,
+            presets_seen: 0,
+            live_api: None,
             packages_pending: None,
             last_commit: None,
             held: false,
@@ -3135,6 +3144,7 @@ impl Studio {
             account: crate::panes::account::AccountPane::default(),
             feedback: crate::panes::feedback::FeedbackPane::default(),
             top_up: crate::panes::top_up::TopUpPane::default(),
+            ai_chat: crate::panes::ai_chat::ChatPane::with_saved(&host.dirs.config),
             renaming: None,
             welcome,
             welcome_busy: false,

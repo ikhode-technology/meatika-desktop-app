@@ -460,6 +460,8 @@ pub(super) fn lane_look_after(
         } else {
             look.offset_y
         },
-    );
+    )
+    // A restyle of the words leaves how the captions come and go alone.
+    .with_motion(look.motion.clone());
     (next != *look).then_some(next)
 }

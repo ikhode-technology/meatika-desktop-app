@@ -1803,17 +1803,66 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         list.on_nudge(on_window!(|state, seconds: f32| {
             state.handle(Msg::Captions(M::ListNudge(f64::from(seconds))));
         }));
+        list.set_languages(slint::ModelRc::new(slint::VecModel::from(
+            crate::panes::captions::TRANSLATE_LANGUAGES
+                .iter()
+                .map(|(_, name)| SharedString::from(*name))
+                .collect::<Vec<_>>(),
+        )));
+        list.on_translate(on_window!(|state, language: i32| {
+            state.handle(Msg::Captions(M::Translate(language)));
+        }));
         list.on_keyword(on_window!(|state, row: i32, caret: i32| {
             if let (Ok(index), Ok(caret)) = (usize::try_from(row), usize::try_from(caret)) {
                 state.handle(Msg::Captions(M::ListKeyword { index, caret }));
             }
         }));
     }
-    app.global::<crate::ui::CaptionStyles>()
-        .on_picked(on_window!(|state, id: SharedString| {
-            state.prefs.caption_look = Some(id.to_string());
-            state.prefs.save(&state.host.dirs);
+    {
+        use crate::panes::captions::CaptionsMsg as M;
+        let styles = app.global::<crate::ui::CaptionStyles>();
+        styles.on_picked(on_window!(|state, id: SharedString| {
+            state.handle(Msg::Captions(M::StylePicked(id.to_string())));
         }));
+        styles.on_group_changed(on_window!(|state, group: i32| {
+            state.handle(Msg::Captions(M::GroupChanged(group)));
+        }));
+        styles.on_shown_toggled(on_window!(|state| {
+            state.handle(Msg::Captions(M::ToggleShown));
+        }));
+        styles.on_apply_all_changed(on_window!(|state, on: bool| {
+            state.handle(Msg::Captions(M::ApplyAllToggled(on)));
+        }));
+        use crate::panes::captions::HighlightEdit as H;
+        let colour = |c: slint::Color| meatika_doc::model::Color {
+            r: c.red(),
+            g: c.green(),
+            b: c.blue(),
+            a: c.alpha(),
+        };
+        let highlight = app.global::<crate::ui::CaptionHighlight>();
+        highlight.on_color_toggled(on_window!(|state, on: bool| {
+            state.handle(Msg::Captions(M::Highlight(H::ColorOn(on))));
+        }));
+        highlight.on_color_changed(on_window!(|state, shade: slint::Color| {
+            state.handle(Msg::Captions(M::Highlight(H::Color(colour(shade)))));
+        }));
+        highlight.on_box_toggled(on_window!(|state, on: bool| {
+            state.handle(Msg::Captions(M::Highlight(H::BoxOn(on))));
+        }));
+        highlight.on_box_changed(on_window!(|state, shade: slint::Color| {
+            state.handle(Msg::Captions(M::Highlight(H::Box(colour(shade)))));
+        }));
+        highlight.on_motion_changed(on_window!(|state, index: i32| {
+            state.handle(Msg::Captions(M::Highlight(H::Motion(index))));
+        }));
+        highlight.on_scale_changed(on_window!(|state, scale: f32| {
+            state.handle(Msg::Captions(M::Highlight(H::Scale(f64::from(scale)))));
+        }));
+        highlight.on_upcoming_changed(on_window!(|state, index: i32| {
+            state.handle(Msg::Captions(M::Highlight(H::Upcoming(index))));
+        }));
+    }
     app.global::<Meters>().on_clip_cleared({
         let weak = app.as_weak();
         move || {
@@ -2631,6 +2680,34 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         state.handle(Msg::Settings(SettingsMsg::DownloadBaseEdited(
             text.to_string(),
         )));
+    }));
+    {
+        use crate::panes::ai_chat::ChatMsg as C;
+        let chat = app.global::<crate::ui::AiChat>();
+        chat.on_send(on_window!(|state, text: SharedString| {
+            state.handle(Msg::AiChat(C::Send(text.to_string())));
+        }));
+        chat.on_stop(on_window!(|state| {
+            state.handle(Msg::AiChat(C::Stop));
+        }));
+        chat.on_clear(on_window!(|state| {
+            state.handle(Msg::AiChat(C::Clear));
+        }));
+        chat.on_provider_changed(on_window!(|state, index: i32| {
+            state.handle(Msg::AiChat(C::Provider(index)));
+        }));
+        chat.on_model_edited(on_window!(|state, text: SharedString| {
+            state.handle(Msg::AiChat(C::Model(text.to_string())));
+        }));
+        chat.on_key_edited(on_window!(|state, text: SharedString| {
+            state.handle(Msg::AiChat(C::Key(text.to_string())));
+        }));
+    }
+    app.on_settings_connect_ai(on_window!(|state, index: i32| {
+        state.handle(Msg::Settings(crate::panes::settings::SettingsMsg::ConnectAi(index)));
+    }));
+    app.on_settings_copy_ai_setup(on_window!(|state| {
+        state.handle(Msg::Settings(crate::panes::settings::SettingsMsg::CopyAiSetup));
     }));
     app.on_settings_server_enabled_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Settings(SettingsMsg::ServerEnabledChanged(on)));

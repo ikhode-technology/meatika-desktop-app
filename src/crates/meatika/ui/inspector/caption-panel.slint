@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+// A caption's own drawers in the Text tab: the caption styles to set every
+// caption in at once, and how the word being said stands out - its colour,
+// a box behind it, how it moves in, and how the words still to come show.
+// Each is the caption lane's look, so it reaches every caption on the lane
+// and the captions placed there later.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Row, Section, SectionBody, SectionHeader } from "../primitives/panel.slint";
+import { Select } from "../primitives/select.slint";
+import { ColourField, Param, ParamFormat, SwitchRow } from "controls.slint";
+import { CaptionStylePicker } from "../dialogs/captions.slint";
+
+/// The selected caption's lane: how its spoken word stands out.
+export global CaptionHighlight {
+    /// The one clip selected is a caption.
+    in property <bool> shown;
+    /// The spoken word in a colour of its own, and which.
+    in property <bool> color-on;
+    in property <color> color: #ffd60a;
+    /// A box behind the spoken word, and its colour.
+    in property <bool> box-on;
+    in property <color> box: #8b5cf6;
+    /// How the spoken word comes in: 0 at once, then pop, bounce, rise,
+    /// fade.
+    in property <int> motion;
+    /// The spoken word's size, 1 as the rest.
+    in property <float> scale: 1;
+    /// The words still to come: 0 shown, 1 dimmed, 2 hidden until said.
+    in property <int> upcoming;
+
+    callback color-toggled(on: bool);
+    callback color-changed(shade: color);
+    callback box-toggled(on: bool);
+    callback box-changed(shade: color);
+    callback motion-changed(index: int);
+    callback scale-changed(scale: float);
+    callback upcoming-changed(index: int);
+}
+
+/// The caption styles, for every caption at once: the Library's grid,
+/// beside the caption it restyles.
+export component CaptionStyleSection inherits Section {
+    header := SectionHeader {
+        title: I18n.t("captions.captionStyle");
+        collapsible: true;
+        open: true;
+    }
+
+    if header.open: SectionBody {
+        CaptionStylePicker {}
+    }
+}
+
+/// How the word being said stands out.
+export component CaptionHighlightSection inherits Section {
+    property <float> scale: CaptionHighlight.scale;
+    changed scale => { root.scale = CaptionHighlight.scale; }
+
+    header := SectionHeader {
+        title: I18n.t("captions.highlight");
+        collapsible: true;
+        open: true;
+    }
+
+    if header.open: SectionBody {
+        SwitchRow {
+            label: I18n.t("captions.highlightColor");
+            checked: CaptionHighlight.color-on;
+            toggled(on) => { CaptionHighlight.color-toggled(on); }
+        }
+        ColourField {
+            enabled: CaptionHighlight.color-on;
+            label: I18n.t("common.color");
+            value: CaptionHighlight.color;
+            changed(shade) => { CaptionHighlight.color-changed(shade); }
+        }
+
+        SwitchRow {
+            label: I18n.t("captions.highlightBox");
+            checked: CaptionHighlight.box-on;
+            toggled(on) => { CaptionHighlight.box-toggled(on); }
+        }
+        ColourField {
+            enabled: CaptionHighlight.box-on;
+            label: I18n.t("common.color");
+            value: CaptionHighlight.box;
+            changed(shade) => { CaptionHighlight.box-changed(shade); }
+        }
+
+        Param {
+            label: I18n.t("captions.highlightSize");
+            value <=> root.scale;
+            minimum: 1;
+            maximum: 1.6;
+            step: 0.05;
+            default-value: 1;
+            fmt: ParamFormat.fraction;
+            unit: "%";
+            unit-scale: 100;
+            changed(v) => { CaptionHighlight.scale-changed(v); }
+        }
+
+        Row {
+            label: I18n.t("captions.highlightMotion");
+            label-width: 110px;
+            Select {
+                options: [I18n.t("captions.motionNone"), I18n.t("captions.motionPop"), I18n.t("captions.motionBounce"), I18n.t("captions.motionRise"), I18n.t("captions.motionFade")];
+                current: CaptionHighlight.motion;
+                changed(index) => { CaptionHighlight.motion-changed(index); }
+            }
+        }
+
+        Row {
+            label: I18n.t("captions.wordsToCome");
+            label-width: 110px;
+            Select {
+                options: [I18n.t("captions.upcomingShown"), I18n.t("captions.upcomingDimmed"), I18n.t("captions.upcomingHidden")];
+                current: CaptionHighlight.upcoming;
+                changed(index) => { CaptionHighlight.upcoming-changed(index); }
+            }
+        }
+    }
+}

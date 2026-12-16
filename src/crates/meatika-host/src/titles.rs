@@ -2334,7 +2334,12 @@ mod tests {
         for package in crate::caption_styles::builtins() {
             let line = package.sample("en").expect("a built-in says what it does");
             assert_ne!(line, CARD_LINE, "{}", package.id);
+            // A Khmer style shows Khmer in every language: that is what it
+            // is for.
             for code in ["fr", "ja", "ur", "zh-Hans"] {
+                if meatika_text::is_khmer(line) {
+                    break;
+                }
                 assert_ne!(package.sample(code), Some(line), "{} in {code}", package.id);
             }
             let card = titles.caption_card(package, line).expect("a card");
@@ -2380,7 +2385,11 @@ mod tests {
             }
             paths.insert(card.still);
         }
-        assert_eq!(paths.len(), 7, "each its own");
+        assert_eq!(
+            paths.len(),
+            crate::caption_styles::builtins().len(),
+            "each its own"
+        );
         let _ = std::fs::remove_dir_all(dirs.data.parent().expect("a scratch root"));
     }
 

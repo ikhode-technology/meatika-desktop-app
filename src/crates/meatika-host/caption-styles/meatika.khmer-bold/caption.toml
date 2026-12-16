@@ -1,0 +1,34 @@
+# Khmer in Bayon: big, bold, the spoken word in yellow.
+format = 1
+
+[caption]
+id = "meatika.khmer-bold"
+name_key = "captionStyle.khmerBold"
+featured = true
+[caption.names]
+en = "Khmer Bold"
+
+# The line its card shows, saying what the style does, by language.
+[caption.samples]
+en = "អក្សរខ្មែរ\nស្អាតច្បាស់"
+
+[layout]
+chars_per_line = 24
+lines = 1
+max_seconds = 2.5
+
+[look]
+font_family = "Bayon"
+font_weight = 400
+size = 1.15
+color = "#ffffff"
+outline = "#000000"
+outline_width = 0.008
+shadow = true
+
+[words.spoken]
+color = "#ffd60a"
+
+[motion]
+kind = "pop"
+seconds = 0.12

@@ -1,0 +1,25 @@
+# Khmer in Kantumruy Pro: clean and easy to read.
+format = 1
+
+[caption]
+id = "meatika.khmer-clean"
+name_key = "captionStyle.khmerClean"
+[caption.names]
+en = "Khmer Clean"
+
+# The line its card shows, saying what the style does, by language.
+[caption.samples]
+en = "អក្សរខ្មែរ\nស្អាតច្បាស់"
+
+[layout]
+chars_per_line = 32
+lines = 2
+max_seconds = 3.5
+
+[look]
+font_family = "Kantumruy Pro"
+font_weight = 600
+color = "#ffffff"
+outline = "#000000"
+outline_width = 0.004
+shadow = true

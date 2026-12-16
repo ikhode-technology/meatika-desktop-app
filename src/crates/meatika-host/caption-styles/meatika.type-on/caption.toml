@@ -1,0 +1,57 @@
+# Typed out, word after word.
+format = 1
+
+[caption]
+id = "meatika.type-on"
+name_key = "captionStyle.typeOn"
+[caption.names]
+en = "Type On"
+
+# The line its card shows, saying what the style does, by language.
+[caption.samples]
+ar = "تظهر الكلمات\nحين تُقال"
+az = "Sözlər deyildikcə\ngörünür"
+bn = "বলার সাথে সাথে\nশব্দ ফুটে ওঠে"
+de = "Wörter erscheinen,\nwenn sie fallen"
+en = "Words appear\nas they're said"
+es = "Las palabras aparecen\nal decirlas"
+fa = "کلمه‌ها با گفتن\nظاهر می‌شوند"
+fr = "Les mots apparaissent\nquand on les dit"
+he = "המילים מופיעות\nכשהן נאמרות"
+hi = "बोलते ही\nशब्द दिखते हैं"
+hr = "Riječi se pojavljuju\nkako se izgovaraju"
+hu = "A szavak kimondáskor\njelennek meg"
+id = "Kata muncul\nsaat diucapkan"
+it = "Le parole appaiono\nmentre si dicono"
+ja = "話した言葉が\n現れる"
+ko = "말하는 순간\n단어가 나타나요"
+nl = "Woorden verschijnen\nals ze klinken"
+pl = "Słowa pojawiają się,\ngdy padają"
+"pt-BR" = "As palavras surgem\nao serem ditas"
+ru = "Слова появляются,\nкогда звучат"
+th = "คำปรากฏ\nตามเสียงพูด"
+tr = "Kelimeler söylendikçe\nbelirir"
+uk = "Слова з'являються,\nколи звучать"
+ur = "الفاظ بولتے ہی\nظاہر ہوتے ہیں"
+vi = "Chữ hiện ra\nkhi được nói"
+"zh-Hans" = "说到哪个字\n就出现哪个字"
+"zh-TW" = "說到哪個字\n就出現哪個字"
+
+[layout]
+chars_per_line = 30
+lines = 2
+max_seconds = 3.5
+
+[look]
+font_family = "Google Sans Code"
+font_weight = 600
+color = "#ffffff"
+plate = "#000000a0"
+plate_radius = 0.05
+
+[words.upcoming]
+opacity = 0.0
+
+[motion]
+kind = "fade"
+seconds = 0.05

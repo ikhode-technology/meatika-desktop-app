@@ -133,6 +133,26 @@ pub fn write(cues: &[Cue]) -> String {
     out
 }
 
+/// Cues as a WebVTT file, for the web's players: the same cues as
+/// [`write`], under the `WEBVTT` line, timed with a dot.
+pub fn write_vtt(cues: &[Cue]) -> String {
+    let mut out = String::from("WEBVTT\n\n");
+    for cue in cues {
+        out.push_str(&format!(
+            "{} --> {}\n",
+            clock(cue.start).replace(',', "."),
+            clock(cue.end).replace(',', ".")
+        ));
+        // "-->" may not appear in a cue's words.
+        for line in cue.text.lines().filter(|line| !line.trim().is_empty()) {
+            out.push_str(&line.replace("-->", "->"));
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// Cues as captions where the file times them, the empty ones left out.
 /// A cue shorter than a clip can be gets the shortest a clip is.
 pub fn to_captions(cues: Vec<Cue>) -> Vec<meatika_doc::commands::Cue> {
@@ -156,6 +176,29 @@ mod tests {
 
     fn ms(millis: i64) -> Tick {
         Tick::new(millis * TICKS_PER_MS)
+    }
+
+    #[test]
+    fn a_webvtt_file_reads_back_as_the_cues_written() {
+        let cues = vec![
+            Cue {
+                start: ms(1000),
+                end: ms(2500),
+                text: "Hello\nthere".into(),
+            },
+            Cue {
+                start: ms(62_050),
+                end: ms(63_000),
+                text: "A --> B".into(),
+            },
+        ];
+        let text = write_vtt(&cues);
+        assert!(text.starts_with("WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nHello\nthere\n"));
+        let back = parse(&text);
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0], cues[0]);
+        assert_eq!(back[1].start, cues[1].start);
+        assert_eq!(back[1].text, "A -> B");
     }
 
     #[test]

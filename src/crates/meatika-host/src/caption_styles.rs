@@ -37,6 +37,14 @@
 //! [motion]
 //! kind = "pop"
 //! seconds = 0.18
+//!
+//! # How each caption, as a whole, comes on and goes off: any of the
+//! # moves a clip takes (fade, pop, slide-up, slide-down, zoom-in, ...),
+//! # and a loop it does while it is up (pulse, float, wiggle, ...).
+//! [card]
+//! in = "slide-up"
+//! out = "fade"
+//! seconds = 0.2
 //! ```
 
 use std::collections::BTreeMap;
@@ -44,8 +52,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
+use meatika_core::motion::{Cycle, Move as MoveKind};
+use meatika_doc::{Tick, TickLen};
 use meatika_doc::model::{
-    Color, TextCase, Title, VarietyOrder, WordLook, WordLooks, WordMotion, WordMotionKind,
+    Color, Loop, Motion, Move, TextCase, Title, VarietyOrder, WordLook, WordLooks, WordMotion, WordMotionKind,
     WordVariety,
 };
 use serde::Deserialize;
@@ -74,6 +84,47 @@ const BUILTIN_SOURCES: &[&str] = &[
     include_str!("../caption-styles/meatika.flash/caption.toml"),
     include_str!("../caption-styles/meatika.box/caption.toml"),
     include_str!("../caption-styles/meatika.subtle/caption.toml"),
+    include_str!("../caption-styles/meatika.cinema/caption.toml"),
+    include_str!("../caption-styles/meatika.yellow/caption.toml"),
+    include_str!("../caption-styles/meatika.black-bar/caption.toml"),
+    include_str!("../caption-styles/meatika.white-card/caption.toml"),
+    include_str!("../caption-styles/meatika.heavy/caption.toml"),
+    include_str!("../caption-styles/meatika.serif/caption.toml"),
+    include_str!("../caption-styles/meatika.typewriter/caption.toml"),
+    include_str!("../caption-styles/meatika.marker/caption.toml"),
+    include_str!("../caption-styles/meatika.comic/caption.toml"),
+    include_str!("../caption-styles/meatika.script/caption.toml"),
+    include_str!("../caption-styles/meatika.poster/caption.toml"),
+    include_str!("../caption-styles/meatika.tall/caption.toml"),
+    include_str!("../caption-styles/meatika.documentary/caption.toml"),
+    include_str!("../caption-styles/meatika.neon/caption.toml"),
+    include_str!("../caption-styles/meatika.pixel/caption.toml"),
+    include_str!("../caption-styles/meatika.sunny/caption.toml"),
+    include_str!("../caption-styles/meatika.gold/caption.toml"),
+    include_str!("../caption-styles/meatika.stencil/caption.toml"),
+    include_str!("../caption-styles/meatika.bounce/caption.toml"),
+    include_str!("../caption-styles/meatika.glow/caption.toml"),
+    include_str!("../caption-styles/meatika.green-box/caption.toml"),
+    include_str!("../caption-styles/meatika.red-box/caption.toml"),
+    include_str!("../caption-styles/meatika.reveal/caption.toml"),
+    include_str!("../caption-styles/meatika.rise/caption.toml"),
+    include_str!("../caption-styles/meatika.type-on/caption.toml"),
+    include_str!("../caption-styles/meatika.big-word/caption.toml"),
+    include_str!("../caption-styles/meatika.rainbow/caption.toml"),
+    include_str!("../caption-styles/meatika.impact/caption.toml"),
+    include_str!("../caption-styles/meatika.keywords/caption.toml"),
+    include_str!("../caption-styles/meatika.ocean/caption.toml"),
+    include_str!("../caption-styles/meatika.slide-up/caption.toml"),
+    include_str!("../caption-styles/meatika.zoom/caption.toml"),
+    include_str!("../caption-styles/meatika.drop/caption.toml"),
+    include_str!("../caption-styles/meatika.float/caption.toml"),
+    include_str!("../caption-styles/meatika.pulse/caption.toml"),
+    include_str!("../caption-styles/meatika.swing/caption.toml"),
+    include_str!("../caption-styles/meatika.squash/caption.toml"),
+    include_str!("../caption-styles/meatika.wiggle/caption.toml"),
+    include_str!("../caption-styles/meatika.khmer-bold/caption.toml"),
+    include_str!("../caption-styles/meatika.khmer-clean/caption.toml"),
+    include_str!("../caption-styles/meatika.khmer-moul/caption.toml"),
 ];
 
 /// One caption style, ready to place captions in.
@@ -94,6 +145,10 @@ pub struct CaptionPackage {
     pub size: f64,
     /// The look, as a caption's title with no words, at a size of one.
     pub look: Title,
+    /// How each caption comes on, goes off and moves while it is up.
+    pub motion: Motion,
+    /// Shown first, among the styles picked out.
+    pub featured: bool,
     /// Whether it ships with the app.
     pub builtin: bool,
     /// The folder it was read from, for one installed.
@@ -241,6 +296,8 @@ impl CaptionPackage {
                 word_looks: (!word_looks.is_plain()).then(|| Box::new(word_looks)),
                 ..look
             },
+            motion: file.card.map(CardTable::motion).transpose().map_err(&fail)?.unwrap_or_default(),
+            featured: file.caption.featured,
             builtin,
             folder: None,
         })
@@ -292,6 +349,13 @@ pub fn builtins() -> &'static [CaptionPackage] {
                 CaptionPackage::parse(source, true).expect("a built-in caption style loads")
             })
             .collect()
+    })
+}
+
+/// A built-in style's `caption.toml`, as it ships.
+pub fn builtin_source(id: &str) -> Option<&'static str> {
+    BUILTIN_SOURCES.iter().copied().find(|source| {
+        CaptionPackage::parse(source, true).is_ok_and(|style| style.id == id)
     })
 }
 
@@ -385,6 +449,8 @@ struct File {
     motion: Option<MotionTable>,
     #[serde(default)]
     variety: Option<VarietyTable>,
+    #[serde(default)]
+    card: Option<CardTable>,
 }
 
 #[derive(Deserialize)]
@@ -397,6 +463,8 @@ struct Meta {
     names: BTreeMap<String, String>,
     #[serde(default)]
     samples: BTreeMap<String, String>,
+    #[serde(default)]
+    featured: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -576,6 +644,68 @@ impl MotionTable {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CardTable {
+    #[serde(rename = "in")]
+    enter: Option<String>,
+    out: Option<String>,
+    seconds: Option<f64>,
+    #[serde(rename = "loop")]
+    repeat: Option<String>,
+    lap: Option<f64>,
+    amount: Option<f64>,
+}
+
+impl CardTable {
+    fn motion(self) -> Result<Motion, String> {
+        let seconds = self.seconds.unwrap_or(0.2);
+        within("card.seconds", seconds, 0.05, 3.0)?;
+        let moving = |field: &str, name: Option<String>| -> Result<Option<Move>, String> {
+            let Some(name) = name.filter(|name| name != "none") else {
+                return Ok(None);
+            };
+            let kind = MoveKind::parse(&name).ok_or_else(|| {
+                let known: Vec<&str> = MoveKind::ALL.iter().map(|m| m.name()).collect();
+                format!("{field}: `{name}` is not a move: {}", known.join(", "))
+            })?;
+            Ok(Some(Move {
+                name: kind.name().to_owned(),
+                len: ticks(seconds)?,
+            }))
+        };
+        let repeat = match self.repeat.filter(|name| name != "none") {
+            None => None,
+            Some(name) => {
+                let kind = Cycle::parse(&name).ok_or_else(|| {
+                    format!("card.loop: `{name}` is not a loop such as pulse, float or wiggle")
+                })?;
+                let lap = self.lap.unwrap_or(1.0);
+                within("card.lap", lap, 0.1, 10.0)?;
+                let amount = self.amount.unwrap_or(1.0);
+                within("card.amount", amount, 0.0, 2.0)?;
+                Some(Loop {
+                    name: kind.name().to_owned(),
+                    lap: ticks(lap)?,
+                    amount,
+                })
+            }
+        };
+        Ok(Motion {
+            enter: moving("card.in", self.enter)?,
+            exit: moving("card.out", self.out)?,
+            repeat,
+        })
+    }
+}
+
+/// `seconds` as a length on the timeline.
+fn ticks(seconds: f64) -> Result<TickLen, String> {
+    Tick::from_display_seconds(seconds)
+        .and_then(|tick| TickLen::try_from(tick.get()).ok())
+        .ok_or_else(|| format!("{seconds} seconds is not a length"))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct VarietyTable {
     spoken_colors: Vec<String>,
     order: Option<String>,
@@ -634,7 +764,7 @@ mod tests {
     #[test]
     fn every_built_in_loads_and_classic_is_first_and_plain() {
         let builtins = builtins();
-        assert_eq!(builtins.len(), 7);
+        assert_eq!(builtins.len(), 48);
         assert_eq!(builtins[0].id, CLASSIC);
         assert!(builtins[0].look.word_looks.is_none(), "classic is plain");
         for package in builtins {
@@ -786,9 +916,9 @@ order = "shuffle"
         );
         assert_eq!(errors.len(), 1, "{errors:?}");
         let every = all(&dirs);
-        assert_eq!(every.len(), 8);
+        assert_eq!(every.len(), builtins().len() + 1);
         assert_eq!(every[0].id, CLASSIC);
-        assert_eq!(every[7].id, "someone.bold");
+        assert_eq!(every[builtins().len()].id, "someone.bold");
         assert!(find(&dirs, "someone.bold").is_some());
         assert!(find(&dirs, "meatika.pop").is_some());
         assert!(find(&dirs, "nobody.none").is_none());

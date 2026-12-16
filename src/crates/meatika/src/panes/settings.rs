@@ -85,6 +85,10 @@ pub enum SettingsMsg {
     DownloadSourceChanged(i32),
     DownloadBaseEdited(String),
     ServerEnabledChanged(bool),
+    /// Meatika added to the AI app at this row of `connect::AiApp::ALL`.
+    ConnectAi(i32),
+    /// The setup for an AI app Meatika does not know, to the clipboard.
+    CopyAiSetup,
     /// The address half of where the server listens; the port is its own
     /// field, so a person types "127.0.0.1" and "7420" and never a colon.
     /// These four change the page's draft and nothing else.
@@ -516,6 +520,40 @@ impl SettingsPane {
                 studio.prefs.download_base = (!base.is_empty()).then_some(base);
                 studio.prefs.save(&studio.host.dirs);
                 Self::apply_download_source(studio);
+            }
+            SettingsMsg::ConnectAi(index) => {
+                use meatika_host::connect;
+                let Some(app) = usize::try_from(index).ok().and_then(|i| connect::AiApp::ALL.get(i))
+                else {
+                    return;
+                };
+                let (Some((home, config)), Some(program)) = (connect::places(), connect::program())
+                else {
+                    studio.notify(&t("connectAi.noHome"), true);
+                    return;
+                };
+                match connect::connect(*app, &home, &config, &program) {
+                    Ok(file) => {
+                        log::info!("settings: Meatika added to {} in {}", app.name(), file.display());
+                        studio.notify(&tf("connectAi.done", &[&app.name()]), false);
+                        // The app reaches the project on screen through the
+                        // window's server: without it, it would edit the
+                        // files behind the window's back.
+                        if !studio.prefs.server.enabled {
+                            log::info!("settings: Scripts and apps on, for {}", app.name());
+                            studio.prefs.server.enabled = true;
+                            studio.prefs.save(&studio.host.dirs);
+                            self.apply_server(studio);
+                        }
+                    }
+                    Err(why) => {
+                        log::warn!("settings: could not add Meatika to {}: {why}", app.name());
+                        studio.notify(&why, true);
+                    }
+                }
+            }
+            SettingsMsg::CopyAiSetup => {
+                studio.notify(&t("connectAi.copied"), false);
             }
             SettingsMsg::ServerEnabledChanged(on) => {
                 log::info!("settings: Scripts and apps {}", on_off(on));
@@ -1023,12 +1061,14 @@ impl SettingsPane {
                     ..meatika_server::Config::default()
                 };
                 // The window's export slot and its register of open
-                // projects, so one export at a time holds across the two
-                // and a caller never edits the project on screen.
+                // projects, so one export at a time holds across the two;
+                // the project on screen is edited live, on its thread.
                 meatika_server::Server::start(config, move |events| {
                     let mut api = meatika_api::Api::new(events)?;
                     api.share_exporter(exporter);
                     api.share_open_projects(open_projects);
+                    // The project on screen, edited live by an agent.
+                    api.share_live(crate::studio::live::forwarder());
                     Ok(api)
                 })
             });
@@ -1329,6 +1369,28 @@ impl SettingsPane {
                 None => 0,
             },
             server_local: is_loopback(&server_host),
+            ai_setup: meatika_host::connect::program()
+                .map(|program| meatika_host::connect::snippet(&program))
+                .unwrap_or_default()
+                .into(),
+            ai_apps: {
+                use meatika_host::connect;
+                let places = connect::places();
+                std::rc::Rc::new(slint::VecModel::from(
+                    connect::AiApp::ALL
+                        .iter()
+                        .map(|app| {
+                            (
+                                places.as_ref().is_some_and(|(home, config)| {
+                                    connect::is_connected(*app, home, config)
+                                }),
+                                slint::SharedString::from(app.name()),
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                ))
+                .into()
+            },
             disk: {
                 let on_disk: Vec<&ModelState> = installed(&self.transcribers)
                     .into_iter()

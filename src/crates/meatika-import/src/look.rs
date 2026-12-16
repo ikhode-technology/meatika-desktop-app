@@ -222,7 +222,11 @@ pub(crate) fn caption_look(
     title.content.clear();
     title.runs.clear();
     kept.rest("captions", &f);
-    CaptionLook { title, offset_y }
+    CaptionLook {
+        title,
+        offset_y,
+        motion: Default::default(),
+    }
 }
 
 fn line_head(build: &mut Build, value: Option<&str>) -> Option<LineHead> {

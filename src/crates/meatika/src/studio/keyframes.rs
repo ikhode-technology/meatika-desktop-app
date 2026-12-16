@@ -2015,6 +2015,9 @@ impl Studio {
             if list.get_on_caption() != on_caption {
                 list.set_on_caption(on_caption);
             }
+            if list.get_translating() != self.captions.translating {
+                list.set_translating(self.captions.translating);
+            }
         }
         // The captions' look: the caption styles as cards, built-in and
         // installed, the same list the phone offers.
@@ -2024,6 +2027,7 @@ impl Studio {
             let mut painted = self.captions.cards.borrow_mut();
             styles
                 .iter()
+                .filter(|style| crate::panes::captions::in_group(style, self.captions.group))
                 .map(|style| {
                     painted
                         .entry(format!("{}|{language}", style.id))
@@ -2037,6 +2041,48 @@ impl Studio {
         let styles_global = app.global::<crate::ui::CaptionStyles>();
         if styles_global.get_picked_id().as_str() != picked {
             styles_global.set_picked_id(picked.into());
+        }
+        if styles_global.get_group() != self.captions.group {
+            styles_global.set_group(self.captions.group);
+        }
+        if styles_global.get_apply_all() == self.captions.selected_only {
+            styles_global.set_apply_all(!self.captions.selected_only);
+        }
+        let (caption_lanes, captions_shown) = crate::panes::captions::caption_lanes(self);
+        let has_captions = !caption_lanes.is_empty();
+        if styles_global.get_shown() != captions_shown {
+            styles_global.set_shown(captions_shown);
+        }
+        if styles_global.get_has_captions() != has_captions {
+            styles_global.set_has_captions(has_captions);
+        }
+        // The selected caption's spoken word, for the Text tab.
+        let highlight = app.global::<crate::ui::CaptionHighlight>();
+        let lane = crate::panes::captions::highlight_lane(self);
+        highlight.set_shown(lane.is_some());
+        if let Some((_, look)) = lane {
+            let looks = look.title.word_looks.as_deref().cloned().unwrap_or_default();
+            highlight.set_color_on(looks.spoken.color.is_some());
+            if let Some(color) = looks.spoken.color {
+                highlight.set_color(doc_view::to_slint(color));
+            }
+            highlight.set_box_on(looks.spoken.plate.is_some());
+            if let Some(plate) = looks.spoken.plate {
+                highlight.set_box(doc_view::to_slint(plate));
+            }
+            highlight.set_motion(match looks.motion.as_ref().map(|m| &m.kind) {
+                Some(meatika_doc::model::WordMotionKind::Pop) => 1,
+                Some(meatika_doc::model::WordMotionKind::Bounce) => 2,
+                Some(meatika_doc::model::WordMotionKind::Rise) => 3,
+                Some(meatika_doc::model::WordMotionKind::Fade) => 4,
+                _ => 0,
+            });
+            highlight.set_scale(looks.spoken.scale.unwrap_or(1.0) as f32);
+            highlight.set_upcoming(match looks.upcoming.opacity {
+                Some(o) if o <= 0.01 => 2,
+                Some(o) if o < 0.99 => 1,
+                _ => 0,
+            });
         }
         let editor = app.global::<Editor>();
         set_changed(
@@ -2123,6 +2169,7 @@ impl Studio {
         app.set_account(self.account.data());
         app.set_feedback(self.feedback.data());
         app.set_top_up(self.top_up.data());
+        self.ai_chat.publish(app, self);
         app.set_welcome_step(self.welcome.map_or(-1, i32::from));
         app.set_welcome_busy(self.welcome_busy);
         app.set_rename(crate::RenameSheetData {

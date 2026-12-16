@@ -39,6 +39,15 @@ mod builtins {
 }
 
 pub use applied::{AppliedFilter, ParamKey};
+
+/// A package that ships with the app, as its files read: its manifest and
+/// its shader. None for any other id.
+pub fn builtin_source(id: &str) -> Option<(&'static str, Option<&'static str>)> {
+    builtins::BUILTIN_SOURCES
+        .iter()
+        .find(|(folder, ..)| *folder == id)
+        .map(|(_, manifest, _, shader)| (*manifest, *shader))
+}
 pub use catalogue::{
     At, Catalogue, Fixture, Package, Probe, Refused, package_folders, package_stamp,
 };

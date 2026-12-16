@@ -30,6 +30,7 @@
 
 #[cfg(feature = "schema")]
 mod contract;
+pub mod create;
 mod job;
 pub mod message;
 #[cfg(test)]
@@ -263,7 +264,15 @@ pub struct Api {
     speech: Arc<meatika_speech::Speech>,
     /// The one-at-a-time slot reversed copies are written through.
     reversers: Arc<meatika_host::Reversers>,
+    /// The window's way to the project it has on screen: a request on
+    /// that project is run there, live, rather than refused.
+    live: Option<Live>,
 }
+
+/// Runs a request on the project the window has on screen, in the window,
+/// and answers as the API would: the change drawn, and an undo step of the
+/// window's own. See [`Api::share_live`].
+pub type Live = Arc<dyn Fn(Request) -> Response + Send + Sync>;
 
 /// A way to stop the jobs of one [`Api`] from any thread, without waiting
 /// for its thread to be free: what a server that is shutting down calls
@@ -322,6 +331,7 @@ impl Api {
             monitor: Monitor::new(),
             exporter: Exporter::new(),
             sessions: BTreeMap::new(),
+            live: None,
             roots: Vec::new(),
             open: OpenProjects::default(),
             events,
@@ -455,7 +465,53 @@ impl Api {
     /// it begins reports through the sink from then on.
     pub fn dispatch(&mut self, request: Request) -> Response {
         self.jobs.reap(&self.book);
-        self.run(request).into()
+        if let Some(live) = self.live.clone()
+            && let Some(path) = project_of(&request)
+            && self.open.holder(&path) == Some(Holder::Window)
+            && !self.sessions.contains_key(&key_of(&path))
+        {
+            return match request {
+                // The window's project is open already, and stays so.
+                Request::ProjectOpen { path } => live(Request::ProjectGet { path }),
+                Request::ProjectClose { .. } => Response::Result(Reply::Done(Done {})),
+                request => live(request),
+            };
+        }
+        // A job started on the window's project is the window's API's to
+        // report on: one this API does not know is asked of it there.
+        let about_a_job = matches!(
+            request,
+            Request::ExportStatus { .. }
+                | Request::ExportCancel { .. }
+                | Request::CaptionsCancel { .. }
+                | Request::SpeechCancel { .. }
+        );
+        let forward = about_a_job.then(|| request.clone());
+        let result = self.run(request);
+        if let (Err(error), Some(request), Some(live)) = (&result, forward, self.live.clone())
+            && error.code == ErrorCode::NotFound
+        {
+            return live(request);
+        }
+        result.into()
+    }
+
+    /// Requests on the project the window holds go to `live` instead of
+    /// being refused: how an agent edits what is on screen.
+    pub fn share_live(&mut self, live: Live) {
+        self.live = Some(live);
+    }
+
+    /// Takes `session` in as open at `path`, without a claim: the window
+    /// lending its own project for one request. Give it back with
+    /// [`Api::take_back`].
+    pub fn lend(&mut self, path: &str, session: Session) {
+        self.sessions.insert(key_of(path), session);
+    }
+
+    /// The session lent at `path`, given back.
+    pub fn take_back(&mut self, path: &str) -> Option<Session> {
+        self.sessions.remove(&key_of(path))
     }
 
     fn run(&mut self, request: Request) -> Result<Reply, ApiError> {
@@ -507,6 +563,49 @@ impl Api {
             Request::CatalogueList { kind } => Ok(Reply::Packages(catalogue(kind.as_deref())?)),
             Request::TemplateList => Ok(Reply::Templates(templates::list(&self.dirs.config))),
             Request::ShapesList => Ok(Reply::Shapes(shape_cards())),
+            Request::EffectsCreate {
+                kind,
+                name,
+                description,
+                category,
+                params,
+                wgsl,
+                intensity,
+            } => Ok(Reply::Made(self.create_effect(
+                &kind,
+                &name,
+                &description,
+                category.as_deref(),
+                &params,
+                &wgsl,
+                intensity.as_deref(),
+            )?)),
+            Request::EffectsSource { id } => Ok(Reply::Made(self.effect_source(&id)?)),
+            Request::CaptionsCreateStyle { toml } => {
+                Ok(Reply::Made(self.create_caption_style(&toml)?))
+            }
+            Request::CaptionsStyleSource { id } => {
+                Ok(Reply::Made(self.caption_style_source(&id)?))
+            }
+            Request::TextCreateStyle {
+                name,
+                style,
+                offset_y,
+                sample,
+                language,
+            } => Ok(Reply::Made(self.create_text_style(
+                &name,
+                &style,
+                offset_y,
+                sample.as_deref(),
+                language.as_deref(),
+            )?)),
+            Request::SoundsSearch {
+                query,
+                category,
+                limit,
+            } => Ok(Reply::Made(self.search_sounds(&query, category.as_deref(), limit)?)),
+            Request::SoundsFetch { id } => Ok(Reply::Made(self.fetch_sound(&id)?)),
             Request::ClipsBounds { path } => Ok(Reply::Bounds(self.bounds(&path)?)),
             Request::ProjectCover {
                 path,
@@ -1342,6 +1441,7 @@ impl Api {
         else {
             return Err(ApiError::invalid("there are no words to place"));
         };
+        let command = meatika_host::captions::moving(command, &style.motion);
         self.apply_doc(path, command)
     }
 
@@ -2373,6 +2473,10 @@ impl Api {
                         meatika_doc::model::WordMotionKind::Unknown(_) => None,
                     }),
                     motion_seconds: motion.map(|motion| motion.seconds),
+                    card_in: style.motion.enter.as_ref().map(|m| m.name.clone()),
+                    card_out: style.motion.exit.as_ref().map(|m| m.name.clone()),
+                    card_loop: style.motion.repeat.as_ref().map(|l| l.name.clone()),
+                    featured: style.featured,
                 }
             })
             .collect()
@@ -2697,6 +2801,12 @@ fn resolved(path: &Path) -> PathBuf {
     }
 }
 
+/// The project folder a request names, if it names one.
+fn project_of(request: &Request) -> Option<String> {
+    let value = serde_json::to_value(request).ok()?;
+    value.get("path")?.as_str().map(str::to_owned)
+}
+
 fn key_of(path: &str) -> String {
     std::fs::canonicalize(path)
         .map(|canonical| canonical.to_string_lossy().into_owned())
@@ -2795,6 +2905,88 @@ mod tests {
             Arc::new(move |event| sink.lock().expect("events").push(event)),
         );
         (api, scratch, events)
+    }
+
+    /// What an agent makes is checked, kept where the window reads it,
+    /// and usable at once; what does not compile comes back with why.
+    #[test]
+    fn an_agent_makes_a_motion_graphic_a_caption_style_and_a_text_style() {
+        let (mut api, scratch, _) = api();
+        let call = |api: &mut Api, value: serde_json::Value| {
+            api.dispatch(serde_json::from_value::<Request>(value).expect("parses"))
+        };
+        let made = call(
+            &mut api,
+            json!({ "method": "effects.create", "kind": "effect", "name": "Light Sweep",
+                "params": [{ "key": "speed", "label": "Speed", "min": 0.1, "max": 4.0, "default": 1.0 }],
+                "wgsl": "struct Params { speed: f32 }\n\
+                    fn effect(uv: vec2<f32>) -> vec4<f32> {\n\
+                      let c = sample(uv);\n\
+                      let band = smoothstep(0.08, 0.0, abs(uv.x - fract(frame.clip_time * params.speed)));\n\
+                      return vec4<f32>(c.rgb + vec3<f32>(band), c.a);\n\
+                    }\n" }),
+        );
+        let made = serde_json::to_value(ok(made)).expect("serialises");
+        assert_eq!(made["id"], "ai.light-sweep");
+        assert!(scratch.path().join("data").exists() || scratch.path().join("config").exists());
+        assert!(Catalogue::builtin().get("ai.light-sweep").is_some(), "offered at once");
+        let source = serde_json::to_value(ok(call(
+            &mut api,
+            json!({ "method": "effects.source", "id": "ai.light-sweep" }),
+        )))
+        .expect("serialises");
+        assert!(source["wgsl"].as_str().is_some_and(|w| w.contains("clip_time")));
+
+        let broken = call(
+            &mut api,
+            json!({ "method": "effects.create", "kind": "transition", "name": "Broken",
+                "wgsl": "fn transition(uv: vec2<f32>, progress: f32) -> vec4<f32> { return nonsense; }" }),
+        );
+        let Response::Error(error) = broken else {
+            panic!("a shader that does not compile is refused");
+        };
+        assert!(error.message.contains("nonsense"), "{}", error.message);
+        assert!(Catalogue::builtin().get("ai.broken").is_none());
+
+        let style = meatika_host::caption_styles::builtin_source("meatika.pop")
+            .expect("ships")
+            .replace("\"meatika.pop\"", "\"ai.my-pop\"")
+            .replace("name_key = \"captionStyle.pop\"\n", "");
+        let made = serde_json::to_value(ok(call(
+            &mut api,
+            json!({ "method": "captions.createStyle", "toml": style }),
+        )))
+        .expect("serialises");
+        assert_eq!(made["id"], "ai.my-pop");
+        let styles = serde_json::to_value(ok(call(&mut api, json!({ "method": "captions.styles" }))))
+            .expect("serialises");
+        assert!(
+            styles
+                .as_array()
+                .expect("a list")
+                .iter()
+                .any(|style| style["id"] == "ai.my-pop")
+        );
+
+        let made = serde_json::to_value(ok(call(
+            &mut api,
+            json!({ "method": "text.createStyle", "name": "Loud Yellow",
+                "style": { "fontSize": 0.12, "fontWeight": 900, "color": "#ffd60a",
+                    "strokeColor": "#000000", "strokeWidth": 0.01,
+                    "runs": [{ "start": 0, "end": 2, "color": "#ffffff" }] } }),
+        )))
+        .expect("serialises");
+        assert_eq!(made["id"], "ai.loud-yellow");
+        let preset = std::fs::read_to_string(
+            scratch.path().join("config/text-presets/ai.loud-yellow/preset.toml"),
+        )
+        .expect("kept");
+        assert!(preset.contains("color = \"#ffd60a\""), "{preset}");
+        let refused = call(
+            &mut api,
+            json!({ "method": "text.createStyle", "name": "Bad", "style": { "colour": "red" } }),
+        );
+        assert!(matches!(refused, Response::Error(_)));
     }
 
     fn ok(response: Response) -> Reply {
@@ -3448,7 +3640,7 @@ mod tests {
         let styles = styles.as_array().expect("a list");
         let ids: Vec<&str> = styles.iter().filter_map(|s| s["id"].as_str()).collect();
         assert_eq!(
-            ids,
+            ids[..7],
             [
                 "meatika.classic",
                 "meatika.highlight",
@@ -3459,6 +3651,14 @@ mod tests {
                 "meatika.subtle"
             ]
         );
+        assert_eq!(ids.len(), meatika_host::caption_styles::builtins().len());
+        let slide = styles
+            .iter()
+            .find(|s| s["id"] == "meatika.slide-up")
+            .expect("a style whose captions slide in");
+        assert_eq!(slide["cardIn"], "slide-up");
+        assert_eq!(slide["cardOut"], "fade");
+        assert_eq!(slide["featured"], true);
         assert_eq!(styles[1]["name"], "Highlight");
         assert_eq!(styles[1]["nameKey"], "captionStyle.highlight");
         assert_eq!(styles[1]["look"]["wordLooks"]["spoken"]["color"], "#ffd60a");
