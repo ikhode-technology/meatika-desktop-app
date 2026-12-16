@@ -1,0 +1,29 @@
+# A Windows Server 2022 VM (the same Windows as GitHub's windows-2022
+# runners) that builds Meatika's Windows installers. See README.md.
+services:
+  windows:
+    image: dockurr/windows
+    container_name: meatika-windows-builder
+    environment:
+      VERSION: "2022"
+      RAM_SIZE: "16G"
+      CPU_CORES: "12"
+      DISK_SIZE: "160G"
+      USERNAME: "builder"
+      PASSWORD: "${WINDOWS_PASSWORD}"
+    devices:
+      - /dev/kvm
+      - /dev/net/tun
+    # This host's Docker profile blocks sockets and threads otherwise.
+    privileged: true
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - "127.0.0.1:18006:8006"   # the VM's screen in a browser
+      - "127.0.0.1:2222:22"      # SSH into Windows
+    volumes:
+      - ./storage:/storage
+      - ./oem:/oem
+      - ./shared:/data
+    restart: "no"
+    stop_grace_period: 2m
