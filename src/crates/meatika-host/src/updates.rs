@@ -17,12 +17,15 @@
 //! stranded.
 //!
 //! How a package goes in place is the platform's affair. Windows runs the
-//! installer, which replaces the files once the app has closed. macOS
-//! copies the app out of the disk image over the bundle this is running
-//! from. An AppImage is written over the file it was started from. A .deb,
-//! an .rpm or a pacman package is handed to the desktop's installer. The
-//! caller closes the app where that is needed and [`relaunch`] starts the
-//! new one.
+//! installer quietly, which replaces the files once the app has closed and
+//! starts the new one. macOS copies the app out of the disk image over the
+//! bundle this is running from, asking for an administrator's password when
+//! the bundle is not the person's to write. An AppImage is written over the
+//! file it was started from. A .deb, an .rpm or a pacman package goes in
+//! through the package manager itself, behind the desktop's password
+//! prompt: the software centres will not upgrade a local package, nor put
+//! back one whose version is already installed. The caller closes the app
+//! where that is needed and [`relaunch`] starts the new one.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -481,18 +484,25 @@ pub enum Installed {
 /// this build's place.
 pub fn install(package: &Path, kind: PackageKind) -> Result<Installed, String> {
     match kind {
+        // Quietly, over the old install wherever it is (Inno Setup keeps
+        // the earlier install's folder and privileges), closing what is
+        // still open, and with /UPDATE=1 the script starts the new build
+        // when it is done. See assets/windows/meatika.iss.
         PackageKind::Setup => {
             Command::new(package)
+                .args(SETUP_ARGS)
                 .spawn()
                 .map_err(|error| format!("could not start {}: {error}", package.display()))?;
             Ok(Installed::InstallerRunning)
         }
         // msiexec asks for the elevation a per-machine package needs, and
-        // the package's MajorUpgrade takes the old version out.
+        // the package's MajorUpgrade takes the old version out - the same
+        // version too, so a rebuilt release goes in.
         PackageKind::Msi => {
             Command::new("msiexec")
                 .arg("/i")
                 .arg(package)
+                .args(["/passive", "/norestart"])
                 .spawn()
                 .map_err(|error| format!("could not start msiexec: {error}"))?;
             Ok(Installed::InstallerRunning)
@@ -500,8 +510,87 @@ pub fn install(package: &Path, kind: PackageKind) -> Result<Installed, String> {
         PackageKind::Dmg => replace_from_dmg(package),
         PackageKind::AppImage => replace_appimage(package),
         PackageKind::Deb | PackageKind::Rpm | PackageKind::Pacman => {
-            run(Command::new("xdg-open").arg(package))?;
-            Ok(Installed::Opened)
+            install_linux_package(package, kind)
+        }
+    }
+}
+
+/// What the Windows setup is started with for an update.
+const SETUP_ARGS: [&str; 6] = [
+    "/SILENT",
+    "/SP-",
+    "/SUPPRESSMSGBOXES",
+    "/NORESTART",
+    "/CLOSEAPPLICATIONS",
+    "/UPDATE=1",
+];
+
+/// The package manager's command that puts `package` in place of what is
+/// installed, whatever version that is: newer, older or the same.
+fn linux_install_command(kind: PackageKind, package: &Path, apt: bool) -> Vec<std::ffi::OsString> {
+    let mut command: Vec<std::ffi::OsString> = match kind {
+        // apt resolves any new dependency; --reinstall puts the same
+        // version back, --allow-downgrades an older one.
+        PackageKind::Deb if apt => [
+            "env",
+            "DEBIAN_FRONTEND=noninteractive",
+            "apt-get",
+            "install",
+            "-y",
+            "--reinstall",
+            "--allow-downgrades",
+        ]
+        .map(Into::into)
+        .to_vec(),
+        PackageKind::Deb => ["dpkg", "-i"].map(Into::into).to_vec(),
+        PackageKind::Rpm => ["rpm", "-U", "--replacepkgs", "--oldpackage"]
+            .map(Into::into)
+            .to_vec(),
+        _ => ["pacman", "-U", "--noconfirm"].map(Into::into).to_vec(),
+    };
+    command.push(package.as_os_str().to_owned());
+    command
+}
+
+/// Whether `program` is on PATH.
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
+/// Installs a .deb, .rpm or pacman package with its package manager, as
+/// root through pkexec, which shows the desktop's own password prompt.
+/// Where there is no pkexec the package is opened in the desktop's
+/// installer instead, for the person to finish there.
+fn install_linux_package(package: &Path, kind: PackageKind) -> Result<Installed, String> {
+    if !on_path("pkexec") {
+        run(Command::new("xdg-open").arg(package))?;
+        return Ok(Installed::Opened);
+    }
+    let command = linux_install_command(kind, package, on_path("apt-get"));
+    let output = Command::new("pkexec")
+        .args(&command)
+        .output()
+        .map_err(|error| format!("could not run pkexec: {error}"))?;
+    match output.status.code() {
+        Some(0) => Ok(Installed::Replaced),
+        // pkexec's own: the prompt was dismissed, or the password refused.
+        Some(126 | 127) => {
+            Err("the password prompt was closed, so nothing was installed".to_owned())
+        }
+        _ => {
+            let said = String::from_utf8_lossy(&output.stderr);
+            let said = said
+                .lines()
+                .rev()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or("")
+                .trim();
+            Err(if said.is_empty() {
+                format!("the package manager failed ({})", output.status)
+            } else {
+                format!("the package manager failed: {said}")
+            })
         }
     }
 }
@@ -534,7 +623,12 @@ fn replace_from_dmg(dmg: &Path) -> Result<Installed, String> {
         ])
         .arg(&mount)
         .arg(dmg))?;
-    let swapped = swap_bundle(&mount, &bundle);
+    let swapped = swap_bundle(&mount, &bundle).or_else(|error| {
+        // /Applications is often an administrator's to write, not the
+        // person's: ask for the password and do the same as root.
+        log::info!("update: replacing the app needs an administrator: {error}");
+        swap_bundle_as_admin(&mount, &bundle)
+    });
     let _ = run(Command::new("hdiutil")
         .arg("detach")
         .arg(&mount)
@@ -580,6 +674,49 @@ fn swap_bundle(mount: &Path, bundle: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// [`swap_bundle`], as a shell script run with an administrator's rights
+/// behind macOS's own password prompt.
+fn swap_bundle_as_admin(mount: &Path, bundle: &Path) -> Result<(), String> {
+    let fresh = std::fs::read_dir(mount)
+        .map_err(|error| format!("could not read the disk image: {error}"))?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|extension| extension == "app"))
+        .ok_or_else(|| "the disk image holds no app".to_owned())?;
+    let script = admin_swap_script(&fresh, bundle);
+    run(Command::new("osascript").args([
+        "-e",
+        &format!(
+            "do shell script \"{}\" with administrator privileges",
+            applescript_escaped(&script)
+        ),
+    ]))
+}
+
+/// The shell script that swaps `fresh` in for `bundle`, putting the old one
+/// back if the swap fails halfway.
+fn admin_swap_script(fresh: &Path, bundle: &Path) -> String {
+    let staged = shell_quoted(&bundle.with_extension("app.new"));
+    let retired = shell_quoted(&bundle.with_extension("app.old"));
+    let fresh = shell_quoted(fresh);
+    let bundle = shell_quoted(bundle);
+    format!(
+        "rm -rf {staged} {retired} && ditto {fresh} {staged} && mv {bundle} {retired} || exit 1; \
+         if ! mv {staged} {bundle}; then mv {retired} {bundle}; rm -rf {staged}; exit 1; fi; \
+         rm -rf {retired}; xattr -dr com.apple.quarantine {bundle}; exit 0"
+    )
+}
+
+/// `path` in single quotes for a POSIX shell.
+fn shell_quoted(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+}
+
+/// `text` inside an AppleScript string literal.
+fn applescript_escaped(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 /// Writes the new AppImage over the file this one was started from, which
 /// the environment names; the launcher entries that point at it keep
 /// working.
@@ -617,7 +754,7 @@ pub fn relaunch() -> Result<(), String> {
     } else if cfg!(target_os = "linux") {
         let target = std::env::var_os("APPIMAGE")
             .map(PathBuf::from)
-            .or_else(|| std::env::current_exe().ok())
+            .or_else(|| std::env::current_exe().ok().map(|exe| undeleted(&exe)))
             .ok_or_else(|| "could not tell what to start".to_owned())?;
         detach(
             Command::new("sh")
@@ -626,6 +763,17 @@ pub fn relaunch() -> Result<(), String> {
         )
     } else {
         Ok(())
+    }
+}
+
+/// The path of a program a package manager has just replaced: Linux names
+/// the running one "<path> (deleted)" once its file is gone, and the new
+/// file is at the path without that.
+fn undeleted(exe: &Path) -> PathBuf {
+    let text = exe.to_string_lossy();
+    match text.strip_suffix(" (deleted)") {
+        Some(path) => PathBuf::from(path),
+        None => exe.to_path_buf(),
     }
 }
 
@@ -914,5 +1062,115 @@ mod tests {
             folder(&dirs),
             Path::new("/tmp/meatika-updates-test/updates")
         );
+    }
+
+    #[test]
+    fn a_linux_package_goes_in_over_any_installed_version() {
+        let deb = Path::new("/tmp/Meatika-1.0.9-linux-x86_64.deb");
+        let apt = linux_install_command(PackageKind::Deb, deb, true);
+        assert_eq!(
+            apt,
+            [
+                "env",
+                "DEBIAN_FRONTEND=noninteractive",
+                "apt-get",
+                "install",
+                "-y",
+                "--reinstall",
+                "--allow-downgrades",
+                "/tmp/Meatika-1.0.9-linux-x86_64.deb"
+            ]
+            .map(std::ffi::OsString::from)
+        );
+        let dpkg = linux_install_command(PackageKind::Deb, deb, false);
+        assert_eq!(dpkg[..2], ["dpkg", "-i"].map(std::ffi::OsString::from));
+        let rpm = linux_install_command(PackageKind::Rpm, Path::new("/tmp/m.rpm"), true);
+        assert!(rpm.iter().any(|arg| arg == "--replacepkgs"));
+        assert!(rpm.iter().any(|arg| arg == "--oldpackage"));
+        let pacman = linux_install_command(PackageKind::Pacman, Path::new("/tmp/m.pkg"), true);
+        assert_eq!(
+            pacman[..3],
+            ["pacman", "-U", "--noconfirm"].map(std::ffi::OsString::from)
+        );
+    }
+
+    #[test]
+    fn a_replaced_program_is_started_from_its_path() {
+        assert_eq!(
+            undeleted(Path::new("/usr/lib/meatika/meatika (deleted)")),
+            Path::new("/usr/lib/meatika/meatika")
+        );
+        assert_eq!(
+            undeleted(Path::new("/opt/m/meatika")),
+            Path::new("/opt/m/meatika")
+        );
+    }
+
+    #[test]
+    fn the_windows_update_runs_quietly_and_starts_the_new_build() {
+        assert!(SETUP_ARGS.contains(&"/SILENT"));
+        assert!(SETUP_ARGS.contains(&"/CLOSEAPPLICATIONS"));
+        assert!(SETUP_ARGS.contains(&"/UPDATE=1"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_administrators_swap_puts_the_new_app_in_place() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("meatika-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let tools = root.join("tools");
+        let apps = root.join("Apps it's in");
+        let image = root.join("image");
+        for dir in [&tools, &apps, &image.join("Meatika.app")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        // Stand-ins for macOS's own ditto and xattr.
+        for (name, body) in [("ditto", "cp -R \"$1\" \"$2\""), ("xattr", "true")] {
+            let tool = tools.join(name);
+            std::fs::write(&tool, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let bundle = apps.join("Meatika.app");
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::write(bundle.join("version"), "old").unwrap();
+        std::fs::write(image.join("Meatika.app/version"), "new").unwrap();
+        let script = admin_swap_script(&image.join("Meatika.app"), &bundle);
+        let path = format!(
+            "{}:{}",
+            tools.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let status = Command::new("sh")
+            .args(["-c", &script])
+            .env("PATH", &path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(
+            std::fs::read_to_string(bundle.join("version")).unwrap(),
+            "new"
+        );
+        assert!(!bundle.with_extension("app.old").exists());
+        assert!(!bundle.with_extension("app.new").exists());
+
+        // A copy that fails leaves the old app where it was, and says so.
+        std::fs::write(tools.join("ditto"), "#!/bin/sh\nexit 1\n").unwrap();
+        let status = Command::new("sh")
+            .args(["-c", &script])
+            .env("PATH", &path)
+            .status()
+            .unwrap();
+        assert!(!status.success());
+        assert_eq!(
+            std::fs::read_to_string(bundle.join("version")).unwrap(),
+            "new"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_applescript_string_keeps_quotes_and_backslashes() {
+        assert_eq!(applescript_escaped(r#"a "b" \c"#), r#"a \"b\" \\c"#);
     }
 }

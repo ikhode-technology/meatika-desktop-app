@@ -21,10 +21,13 @@
   <Package Name="Meatika"
            Manufacturer="Meatika contributors"
            Version="$(var.Version)"
-           UpgradeCode="6C4D5D8E-9B2A-4F3B-8E1C-5A7D2B9F0C11"
+           UpgradeCode="5E9C9D33-C10C-4406-9B01-A0046F67226B"
            Scope="perMachine"
            Language="1033">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Meatika is already installed." />
+    <!-- AllowSameVersionUpgrades: a rebuilt release of the same version
+         goes in over the one installed instead of being refused. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Meatika is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="meatika.ico" SourceFile="$(var.Root)\assets\icons\meatika.ico" />
@@ -48,7 +51,7 @@
       <Files Include="$(var.Stage)\**" />
     </ComponentGroup>
 
-    <Component Id="StartMenu" Directory="ShortcutFolder" Guid="2F0B7C51-6E4D-4A1B-9C3E-8D5F1A2B3C44">
+    <Component Id="StartMenu" Directory="ShortcutFolder" Guid="C369396B-9CDA-45A9-A330-8A38B5EA759D">
       <Shortcut Id="StartMenuShortcut"
                 Name="Meatika"
                 Description="Video editor"

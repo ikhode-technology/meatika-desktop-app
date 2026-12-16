@@ -32,7 +32,7 @@
 [Setup]
 ; One id for the life of the product, so an install over an older one is
 ; an upgrade and not a second copy.
-AppId={{7B1E5C3A-3B9E-4F0B-9C6D-2F1D0C0A0C47}
+AppId={{D046E77B-156D-424B-93F7-9A83724AE6A4}
 AppName=Meatika
 AppVersion={#Version}
 AppVerName=Meatika {#Version}
@@ -117,6 +117,9 @@ Name: "{autodesktop}\Meatika"; Filename: "{app}\meatika.exe"; IconFilename: "{ap
 
 [Run]
 Filename: "{app}\meatika.exe"; Description: "{cm:LaunchProgram,Meatika}"; Flags: nowait postinstall skipifsilent
+; An update from inside the app runs this setup with /SILENT /UPDATE=1
+; (meatika-host's updates.rs): start the new build once it is in place.
+Filename: "{app}\meatika.exe"; Flags: nowait runasoriginaluser; Check: IsAppUpdate
 
 [CustomMessages]
 ; In English for every language: the vendored translations stay verbatim.
@@ -124,6 +127,12 @@ RemoveLocalData=Remove Meatika's downloaded models, caches and logs as well?%n%n
 RemoveLocalDataFailed=Could not remove all of Meatika's local data:%n%n%1%n%nSome files may be in use. You can delete this folder manually.
 
 [Code]
+// Started by the app's own updater, which passes /UPDATE=1.
+function IsAppUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
 // The models, caches and logs live in %LOCALAPPDATA%\app.meatika.editor
 // (IDENTIFIER in meatika-host's dirs.rs), apart from the program, and can
 // run to gigabytes (#850). Offer to take them out too, No by default, and
