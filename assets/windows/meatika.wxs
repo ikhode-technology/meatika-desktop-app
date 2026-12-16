@@ -8,9 +8,9 @@
   Group Policy, Intune, winget - and it installs for the machine, into
   Program Files, with a Start menu entry and a clean uninstall. Handed in:
 
-    wix build -arch x64 -d Version=1.0.9 -d Root=C:\...\Meatika
-              -d Stage=C:\...\stage\Meatika-1.0.9-windows-x86_64
-              -o stage\Meatika-1.0.9-windows-x86_64.msi assets\windows\meatika.wxs
+    wix build -arch x64 -d Version=1.0.10 -d Root=C:\...\Meatika
+              -d Stage=C:\...\stage\Meatika-1.0.10-windows-x86_64
+              -o stage\Meatika-1.0.10-windows-x86_64.msi assets\windows\meatika.wxs
 
   Root is the repository: WiX resolves a source path against where it is
   run from, not against this file.
