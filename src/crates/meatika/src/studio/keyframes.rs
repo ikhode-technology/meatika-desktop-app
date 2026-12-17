@@ -2022,6 +2022,13 @@ impl Studio {
             if list.get_translating() != self.captions.translating {
                 list.set_translating(self.captions.translating);
             }
+            if let Some(tab) = self.captions.tab_request.take() {
+                list.set_tab(tab);
+            }
+            let upper = crate::panes::captions::captions_upper(self);
+            if list.get_upper() != upper {
+                list.set_upper(upper);
+            }
         }
         // The captions' look: the caption styles as cards, built-in and
         // installed, the same list the phone offers.
@@ -2062,6 +2069,62 @@ impl Studio {
         }
         if styles_global.get_has_captions() != has_captions {
             styles_global.set_has_captions(has_captions);
+        }
+        // The captions' menu, on a caption track's header and the bar.
+        {
+            let featured: Vec<crate::ui::CaptionPresetRow> = styles
+                .iter()
+                .filter(|style| style.featured)
+                .map(|style| {
+                    let look = &style.look;
+                    crate::ui::CaptionPresetRow {
+                        id: style.id.as_str().into(),
+                        name: style.name(&language).into(),
+                        fill: doc_view::to_slint(look.color),
+                        plate: look
+                            .plate
+                            .map_or(slint::Color::from_argb_u8(0, 0, 0, 0), doc_view::to_slint),
+                        outline: if look.stroke_width > 0.0 {
+                            doc_view::to_slint(look.stroke_color)
+                        } else {
+                            slint::Color::from_argb_u8(0, 0, 0, 0)
+                        },
+                    }
+                })
+                .collect();
+            sync(&models.caption_featured, featured);
+            let sound = crate::panes::captions::sound_lanes(self);
+            sync(
+                &models.caption_sources,
+                sound
+                    .iter()
+                    .map(|lane| crate::ui::CaptionSourceRow {
+                        tag: lane.tag.as_str().into(),
+                        name: lane.name.as_str().into(),
+                    })
+                    .collect(),
+            );
+            let menu = app.global::<crate::ui::CaptionMenu>();
+            let first = caption_lanes.first().copied();
+            let source = first
+                .and_then(|lane| crate::panes::captions::heard_lane(self, lane))
+                .and_then(|heard| sound.iter().position(|lane| lane.id == heard))
+                .map_or(-1, |row| row as i32);
+            if menu.get_any() != has_captions {
+                menu.set_any(has_captions);
+            }
+            if menu.get_shown() != captions_shown {
+                menu.set_shown(captions_shown);
+            }
+            if menu.get_working() != self.captions.running {
+                menu.set_working(self.captions.running);
+            }
+            if menu.get_style().as_str() != picked {
+                menu.set_style(picked.into());
+            }
+            if menu.get_source() != source {
+                menu.set_source(source);
+            }
         }
         // The selected caption's spoken word, for the Text tab.
         let highlight = app.global::<crate::ui::CaptionHighlight>();

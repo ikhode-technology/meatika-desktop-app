@@ -902,6 +902,9 @@ pub struct Models {
     pub font_matches: Rc<VecModel<SharedString>>,
     /// The caption styles' cards.
     pub caption_cards: Rc<VecModel<crate::ui::CaptionStyleCard>>,
+    /// The captions' menu: its featured styles and the lanes with sound.
+    pub caption_featured: Rc<VecModel<crate::ui::CaptionPresetRow>>,
+    pub caption_sources: Rc<VecModel<crate::ui::CaptionSourceRow>>,
     /// The caption list's rows.
     pub caption_rows: Rc<VecModel<crate::ui::CaptionRowData>>,
 }
@@ -985,6 +988,8 @@ impl Models {
             font_families: Rc::new(VecModel::default()),
             font_matches: Rc::new(VecModel::default()),
             caption_cards: Rc::new(VecModel::default()),
+            caption_featured: Rc::new(VecModel::default()),
+            caption_sources: Rc::new(VecModel::default()),
             caption_rows: Rc::new(VecModel::default()),
         }
     }

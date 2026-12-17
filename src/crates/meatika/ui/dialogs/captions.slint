@@ -281,6 +281,9 @@ export component CaptionsButton inherits HorizontalLayout {
 /// One caption in the caption list.
 export struct CaptionRowData {
     id: string,
+    /// Its row in the whole list, which the list's edits name it by: the
+    /// list may show fewer while it is searched.
+    index: int,
     /// Where it starts, as the timeline's clock reads it.
     time: string,
     text: string,
@@ -298,6 +301,13 @@ export global CaptionList {
     in property <bool> inspecting;
     /// The one clip selected is a caption.
     in property <bool> on-caption;
+    /// The captions' inspector tab: 0 Content, 1 Style, 2 Preset.
+    in-out property <int> tab;
+    /// What the list is searched for; the rows are those that hold it.
+    in-out property <string> query;
+    callback query-changed(text: string);
+    /// The captions are shown in upper case.
+    in property <bool> upper;
     /// What the find and replace bar holds.
     in-out property <string> find;
     in-out property <string> with;
@@ -314,6 +324,8 @@ export global CaptionList {
     callback row-focused(index: int);
     /// A caption's words, once its row's field is let go.
     callback text-committed(id: string, text: string);
+    /// One caption taken away, from its row's bin.
+    callback row-deleted(id: string);
     callback replace-all(find: string, with: string, match-case: bool, whole-word: bool);
     /// The row holding the caret cut before the word the caret is in.
     callback split(row: int, caret: int);
@@ -325,6 +337,12 @@ export global CaptionList {
     callback nudge(seconds: float);
     /// The word at the caret marked as a keyword, or not.
     callback keyword(row: int, caret: int);
+    /// Every caption cut again: 0 auto, 1 a phrase, 2 a word each.
+    callback segment(mode: int);
+    /// Every caption's punctuation taken out.
+    callback strip-punctuation();
+    /// Upper case, or as written.
+    callback upper-changed(upper: bool);
     /// The languages captions can be translated into, each in its own
     /// words, and the one chosen.
     in property <[string]> languages;
@@ -336,84 +354,202 @@ export global CaptionList {
     callback translate(language: int);
 }
 
-/// One row: where the caption starts, and its words to edit.
+/// One row: its number, its words to edit, and a bin.
 component CaptionListRow inherits Rectangle {
     in property <CaptionRowData> caption;
-    in property <int> index;
 
     property <bool> lit: touch.has-hover;
     background: root.caption.selected ? Theme.accent-soft
         : root.lit ? Theme.field-hover
         : transparent;
     border-radius: Theme.r;
-    min-height: words.preferred-height + 12px;
+    min-height: Math.max(30px, words.preferred-height + 12px);
 
     touch := TouchArea {
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                CaptionList.row-clicked(root.index, event.modifiers.shift,
+                CaptionList.row-clicked(root.caption.index, event.modifiers.shift,
                     event.modifiers.control || event.modifiers.meta);
             }
         }
     }
 
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
+        padding-left: 6px;
+        padding-right: 4px;
         padding-top: 6px;
         padding-bottom: 6px;
-        spacing: 10px;
+        spacing: 8px;
 
+        // The number: a click on it goes to the caption.
         Text {
-            text: root.caption.time;
+            text: root.caption.index + 1;
             color: Theme.fg-muted;
-            font-family: Theme.font-technical;
-            font-size: Theme.fs;
+            font-size: Theme.fs-sm;
             vertical-alignment: top;
-            min-width: 64px;
+            horizontal-alignment: right;
+            width: 22px;
         }
 
-        words := TextInput {
+        Rectangle {
             horizontal-stretch: 1;
-            color: Theme.fg;
-            font-size: Theme.fs;
-            single-line: false;
-            wrap: word-wrap;
-            selection-background-color: Theme.accent;
-            selection-foreground-color: Theme.on-accent;
-            // Seeded from the caption, and never while it is typed in: an
-            // edit elsewhere must not yank the caret.
-            property <string> said: root.caption.text;
-            init => { self.text = self.said; }
-            changed said => {
-                if (!self.has-focus) {
-                    self.text = self.said;
+            border-radius: Theme.r-sm;
+            border-width: words.has-focus ? 1px : 0px;
+            border-color: Theme.accent;
+            background: words.has-focus ? Theme.field : transparent;
+            words := TextInput {
+                x: words.has-focus ? 6px : 0px;
+                width: parent.width - self.x * 2;
+                color: Theme.fg;
+                font-size: Theme.fs;
+                single-line: false;
+                wrap: word-wrap;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: Theme.on-accent;
+                // Seeded from the caption, and never while it is typed in: an
+                // edit elsewhere must not yank the caret.
+                property <string> said: root.caption.text;
+                init => { self.text = self.said; }
+                changed said => {
+                    if (!self.has-focus) {
+                        self.text = self.said;
+                    }
+                }
+                changed has-focus => {
+                    if (self.has-focus) {
+                        CaptionList.caret-row = root.caption.index;
+                        CaptionList.caret = self.cursor-position-byte-offset;
+                        CaptionList.row-focused(root.caption.index);
+                    } else if (self.text != root.caption.text) {
+                        CaptionList.text-committed(root.caption.id, self.text);
+                    }
+                }
+                changed cursor-position-byte-offset => {
+                    if (self.has-focus) {
+                        CaptionList.caret = self.cursor-position-byte-offset;
+                    }
                 }
             }
-            changed has-focus => {
-                if (self.has-focus) {
-                    CaptionList.caret-row = root.index;
-                    CaptionList.caret = self.cursor-position-byte-offset;
-                    CaptionList.row-focused(root.index);
-                } else if (self.text != root.caption.text) {
-                    CaptionList.text-committed(root.caption.id, self.text);
-                }
-            }
-            changed cursor-position-byte-offset => {
-                if (self.has-focus) {
-                    CaptionList.caret = self.cursor-position-byte-offset;
-                }
+        }
+
+        VerticalLayout {
+            alignment: start;
+            bin := IconButton {
+                glyph: Glyph.trash;
+                label: I18n.t("captionContent.deleteCaption");
+                icon-size: 12px;
+                opacity: root.lit || root.caption.selected ? 1.0 : 0.35;
+                danger: true;
+                clicked => { CaptionList.row-deleted(root.caption.id); }
             }
         }
     }
 }
 
-/// The caption list with its find and replace bar and the edits on the
-/// rows selected, or on the one holding the caret.
+/// One choice in a toolbar button's list.
+component ChoiceRow inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    height: 28px;
+    border-radius: Theme.r-sm;
+    background: hit.has-hover ? Theme.field-hover : transparent;
+    Text {
+        x: 10px;
+        text: root.text;
+        color: Theme.fg;
+        font-size: Theme.fs;
+        vertical-alignment: center;
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ChoiceList inherits Rectangle {
+    background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    border-radius: Theme.r;
+}
+
+/// The caption list as ChatCut's Content tab has it: a bar to cut the
+/// captions again, take out their punctuation, set their case, search them
+/// and find and replace in them; then every caption numbered, its words
+/// edited in place, a bin on each.
 export component CaptionListSection inherits DialogSection {
-    title: I18n.t("captions.captionList");
+    property <bool> replacing;
 
     HorizontalLayout {
+        spacing: 2px;
+        seg := IconButton {
+            glyph: Glyph.rows;
+            label: I18n.t("captionContent.segmentation");
+            icon-size: 14px;
+            clicked => { seg-menu.show(); }
+        }
+        punct := IconButton {
+            text: "¶";
+            label: I18n.t("captionContent.punctuation");
+            clicked => { punct-menu.show(); }
+        }
+        case := IconButton {
+            text: CaptionList.upper ? "AA" : "Aa";
+            text-weight: 600;
+            label: I18n.t("captionContent.capitalization");
+            checked: CaptionList.upper;
+            clicked => { CaptionList.upper-changed(!CaptionList.upper); }
+        }
+        Rectangle { width: 4px; }
+        Field {
+            horizontal-stretch: 1;
+            value: CaptionList.query;
+            placeholder: I18n.t("captionContent.search");
+            edited(text) => {
+                CaptionList.query = text;
+                CaptionList.query-changed(text);
+            }
+        }
+        IconButton {
+            glyph: Glyph.search;
+            label: I18n.t("captionContent.findReplace");
+            icon-size: 14px;
+            checked: root.replacing;
+            clicked => { root.replacing = !root.replacing; }
+        }
+
+        seg-menu := PopupWindow {
+            x: seg.x;
+            y: seg.y + seg.height + 4px;
+            width: 150px;
+            height: 3 * 28px + 8px;
+            close-policy: close-on-click-outside;
+            ChoiceList {
+                VerticalLayout {
+                    padding: 4px;
+                    ChoiceRow { text: I18n.t("captionContent.segAuto"); clicked => { seg-menu.close(); CaptionList.segment(0); } }
+                    ChoiceRow { text: I18n.t("captionContent.segPhrase"); clicked => { seg-menu.close(); CaptionList.segment(1); } }
+                    ChoiceRow { text: I18n.t("captionContent.segWord"); clicked => { seg-menu.close(); CaptionList.segment(2); } }
+                }
+            }
+        }
+        punct-menu := PopupWindow {
+            x: punct.x;
+            y: punct.y + punct.height + 4px;
+            width: 170px;
+            height: 2 * 28px + 8px;
+            close-policy: close-on-click-outside;
+            ChoiceList {
+                VerticalLayout {
+                    padding: 4px;
+                    ChoiceRow { text: I18n.t("captionContent.punctDefault"); clicked => { punct-menu.close(); } }
+                    ChoiceRow { text: I18n.t("captionContent.punctNone"); clicked => { punct-menu.close(); CaptionList.strip-punctuation(); } }
+                }
+            }
+        }
+    }
+
+    if root.replacing: VerticalLayout {
         spacing: 6px;
         Field {
             value: CaptionList.find;
@@ -425,136 +561,84 @@ export component CaptionListSection inherits DialogSection {
             placeholder: I18n.t("captions.replaceWith");
             edited(text) => { CaptionList.with = text; }
         }
-    }
-
-    HorizontalLayout {
-        spacing: 6px;
-        alignment: start;
-        Button {
-            label: I18n.t("captions.matchCase");
-            ghost: !CaptionList.match-case;
-            clicked => { CaptionList.match-case = !CaptionList.match-case; }
+        HorizontalLayout {
+            spacing: 6px;
+            Button {
+                label: I18n.t("captions.matchCase");
+                ghost: !CaptionList.match-case;
+                clicked => { CaptionList.match-case = !CaptionList.match-case; }
+            }
+            Button {
+                label: I18n.t("captions.wholeWord");
+                ghost: !CaptionList.whole-word;
+                clicked => { CaptionList.whole-word = !CaptionList.whole-word; }
+            }
+            Rectangle { horizontal-stretch: 1; }
         }
-        Button {
-            label: I18n.t("captions.wholeWord");
-            ghost: !CaptionList.whole-word;
-            clicked => { CaptionList.whole-word = !CaptionList.whole-word; }
-        }
-        Rectangle { horizontal-stretch: 1; }
-        Button {
-            label: I18n.t("captions.replaceAll");
-            glyph: Glyph.search;
-            enabled: CaptionList.find != "";
-            clicked => { CaptionList.replace-all(CaptionList.find, CaptionList.with, CaptionList.match-case, CaptionList.whole-word); }
-        }
-    }
-
-    Rectangle {
-        border-width: 1px;
-        border-color: Theme.line;
-        border-radius: Theme.r;
-        clip: true;
-        height: Math.min(list.preferred-height + 8px, 320px);
-
-        flick := Flickable {
-            x: 4px;
-            y: 4px;
-            width: parent.width - 8px;
-            height: parent.height - 8px;
-            content-height: list.preferred-height;
-
-            list := VerticalLayout {
-                width: flick.width;
-                spacing: 2px;
-                for row[index] in CaptionList.rows: CaptionListRow {
-                    caption: row;
-                    index: index;
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            Button {
+                label: I18n.t("common.cancel");
+                ghost: true;
+                clicked => { root.replacing = false; }
+            }
+            Button {
+                label: I18n.t("captions.replaceAll");
+                enabled: CaptionList.find != "";
+                clicked => {
+                    CaptionList.replace-all(CaptionList.find, CaptionList.with, CaptionList.match-case, CaptionList.whole-word);
+                    root.replacing = false;
                 }
             }
         }
     }
 
-    // Two to a row, each half the panel: a narrow inspector keeps every
-    // button whole.
+    VerticalLayout {
+        spacing: 1px;
+        for row in CaptionList.rows: CaptionListRow {
+            caption: row;
+        }
+    }
+
+    if CaptionList.rows.length == 0 && CaptionList.query != "": Text {
+        text: I18n.t("captionContent.noMatch");
+        color: Theme.fg-muted;
+        font-size: Theme.fs;
+        horizontal-alignment: center;
+    }
+
+    // What a caption's words can still have done to them: cut at the
+    // caret, joined, moved, a keyword.
     HorizontalLayout {
-        spacing: 6px;
-        Button {
-            horizontal-stretch: 1;
-            block: true;
-            label: I18n.t("captions.splitAtCursor");
+        spacing: 2px;
+        alignment: start;
+        IconButton {
             glyph: Glyph.split;
-            ghost: true;
+            label: I18n.t("captions.splitAtCursor");
             enabled: CaptionList.caret-row >= 0;
             clicked => { CaptionList.split(CaptionList.caret-row, CaptionList.caret); }
         }
-        Button {
-            horizontal-stretch: 1;
-            block: true;
-            label: I18n.t("captions.mergeWithNext");
+        IconButton {
             glyph: Glyph.merge;
-            ghost: true;
+            label: I18n.t("captions.mergeWithNext");
             clicked => { CaptionList.merge(CaptionList.caret-row); }
         }
-    }
-
-    HorizontalLayout {
-        spacing: 6px;
-        Button {
-            horizontal-stretch: 1;
-            block: true;
-            label: I18n.t("captions.earlier");
+        IconButton {
             glyph: Glyph.chevron-left;
-            ghost: true;
+            label: I18n.t("captions.earlier");
             clicked => { CaptionList.nudge(-0.1); }
         }
-        Button {
-            horizontal-stretch: 1;
-            block: true;
-            label: I18n.t("captions.later");
+        IconButton {
             glyph: Glyph.chevron-right;
-            ghost: true;
+            label: I18n.t("captions.later");
             clicked => { CaptionList.nudge(0.1); }
         }
-    }
-
-    HorizontalLayout {
-        spacing: 6px;
-        Button {
-            horizontal-stretch: 1;
-            block: true;
-            label: I18n.t("captions.keyword");
+        IconButton {
             glyph: Glyph.sparkle;
-            ghost: true;
+            label: I18n.t("captions.keyword");
             enabled: CaptionList.caret-row >= 0;
             clicked => { CaptionList.keyword(CaptionList.caret-row, CaptionList.caret); }
-        }
-        Button {
-            horizontal-stretch: 1;
-            block: true;
-            label: I18n.t("common.delete");
-            glyph: Glyph.trash;
-            ghost: true;
-            danger: true;
-            clicked => { CaptionList.delete(); }
-        }
-    }
-
-    // The captions in another language, on a lane of their own over these:
-    // both show, or either is hidden from its lane.
-    HorizontalLayout {
-        spacing: 6px;
-        alignment: start;
-        Select {
-            horizontal-stretch: 1;
-            options: CaptionList.languages;
-            current <=> CaptionList.language;
-            enabled: !CaptionList.translating;
-        }
-        Button {
-            label: CaptionList.translating ? I18n.t("captions.translating") : I18n.t("captions.translate");
-            glyph: Glyph.text-mark;
-            enabled: !CaptionList.translating;
-            clicked => { CaptionList.translate(CaptionList.language); }
         }
     }
 }

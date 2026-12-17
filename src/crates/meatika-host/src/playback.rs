@@ -827,6 +827,16 @@ pub struct Playback {
 /// A playback failure the user would otherwise experience as unexplained
 /// silence. Logged for the console, reported for the window's toast - the
 /// difference between "audio is broken" and a bug report that names a file.
+/// Whether the output stream is still alive after an error of this kind:
+/// an underrun the driver already recovered from, a route cpal followed, or
+/// a refused real-time priority, which only costs scheduling headroom.
+fn stream_survives(kind: cpal::ErrorKind) -> bool {
+    matches!(
+        kind,
+        cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied
+    )
+}
+
 fn report(events: &dyn PlaybackEvents, message: String) {
     log::warn!("{message}");
     events.error(message);
@@ -1577,10 +1587,11 @@ fn supervise_stream(
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(1000));
                     if failed.load(Ordering::Relaxed) {
-                        report(
-                            events.as_ref(),
-                            "audio stream failed; rebuilding".to_owned(),
-                        );
+                        // Rebuilt quietly: the sound is back within a second
+                        // and there is nothing for a person to do about it.
+                        // A device that stays gone is reported by the
+                        // retry path below.
+                        log::warn!("audio stream failed; rebuilding");
                         break;
                     }
                     let current = cpal::default_host()
@@ -1682,7 +1693,7 @@ fn stream_for<T>(
     config: &cpal::StreamConfig,
     rx: &Arc<Mutex<mpsc::Receiver<Msg>>>,
     shared: &Arc<Shared>,
-    events: &Arc<dyn PlaybackEvents>,
+    _events: &Arc<dyn PlaybackEvents>,
     last_active: &Arc<Mutex<Vec<ActiveClip>>>,
 ) -> Result<BuiltStream, String>
 where
@@ -1822,13 +1833,21 @@ where
                 shared.stamp_heard(begun - ahead.as_secs_f64(), floor);
             },
             {
-                let events = Arc::clone(events);
                 let failed = Arc::clone(&failed);
                 let shared = Arc::clone(&unheard);
-                move |error| {
-                    // The supervisor rebuilds on this flag; the report says
+                move |error: cpal::Error| {
+                    // An underrun is the driver saying one buffer came late;
+                    // cpal has already re-armed the device and the stream
+                    // plays on. A route change is followed by cpal itself.
+                    // Neither is a dead stream, and rebuilding on them (with
+                    // a toast) turned every busy moment into an error.
+                    if stream_survives(error.kind()) {
+                        log::debug!("audio stream hiccup, carrying on: {error}");
+                        return;
+                    }
+                    // The supervisor rebuilds on this flag; the log says
                     // why the sound hiccuped.
-                    report(events.as_ref(), format!("audio stream error: {error}"));
+                    log::warn!("audio stream error: {error}");
                     failed.store(true, Ordering::Relaxed);
                     // At once, not at the supervisor's next look: the
                     // clock goes on by the wall from the device's last

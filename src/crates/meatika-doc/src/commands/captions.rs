@@ -44,7 +44,8 @@ pub enum CaptionEdit {
         item: ItemId,
     },
     /// Captions moved along their lanes by as much each, none before
-    /// zero. A caption moved is placed by hand, and is heard in nothing.
+    /// zero. A caption moved is placed by hand: it keeps following its clip
+    /// from where it was put, while it still sits over it.
     Shift {
         /// The captions.
         items: Vec<ItemId>,

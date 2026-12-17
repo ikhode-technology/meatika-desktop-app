@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Meatika contributors
 
+import { CaptionSwitch, CaptionMenu } from "caption-menu.slint";
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph, Icon } from "../icons.slint";
@@ -251,7 +252,9 @@ export component TimelineTray inherits Rectangle {
     /// beside them: the count of a multiple selection after 8 (16px), the
     /// voiceover's level meter after 18 (56px).
     pure function fits(k: int) -> bool {
-        root.width >= root.need[k]
+        // The captions' switch, which is always on the bar: its 72px and
+        // the divider before it.
+        root.width >= root.need[k] + 85px
             + (root.selected-count > 1 && k >= 8 ? 20px : 0px)
             + (root.recording && k >= 18 ? 60px : 0px)
     }
@@ -608,6 +611,21 @@ export component TimelineTray inherits Rectangle {
             icon-size: 16px;
             checked: root.meters-shown;
             clicked => { root.meters-shown-changed(!root.meters-shown); }
+        }
+
+        Divider { }
+
+        // The captions' switch and menu, at the bar's end as ChatCut has
+        // them: always on the bar, never in More.
+        VerticalLayout {
+            alignment: center;
+            CaptionSwitch {
+                on: CaptionMenu.any && CaptionMenu.shown;
+                style: CaptionMenu.style;
+                source: CaptionMenu.source;
+                opens-up: true;
+                toggled => { CaptionMenu.toggle(); }
+            }
         }
 
         // What did not fit, behind one button at the row's end.

@@ -507,25 +507,35 @@ fn editing_the_words_keeps_the_caption_heard() {
 }
 
 #[test]
-fn a_caption_moved_or_trimmed_by_hand_is_heard_in_nothing() {
+fn a_caption_moved_or_trimmed_by_hand_keeps_following_its_clip_from_there() {
     let (mut h, clip, lane) = captioned();
     let (moved, _) = saying(&h, lane, "five six");
     move_to(&mut h, moved, 6.5);
     let (trimmed, _) = saying(&h, lane, "nine ten");
     trim(&mut h, trimmed, Edge::Tail, -0.5);
-    assert_eq!(item(&h, moved).heard, None);
-    assert_eq!(item(&h, trimmed).heard, None);
-    // The clip moves on without them.
+    assert_eq!(item(&h, moved).heard.map(|h| h.clip), Some(clip));
+    assert_eq!(item(&h, trimmed).heard.map(|h| h.clip), Some(clip));
+    // The clip moves on and takes them along, each where it was put.
     move_to(&mut h, clip, 2.5);
     assert_eq!(
         captions(&h, lane),
         [
             seen(2.5, 3.5, "one two", Some(clip)),
             seen(3.5, 4.5, "three four", Some(clip)),
-            seen(6.5, 7.5, "five six", None),
-            seen(9.0, 9.5, "nine ten", None),
+            seen(7.0, 8.0, "five six", Some(clip)),
+            seen(9.5, 10.0, "nine ten", Some(clip)),
         ]
     );
+}
+
+#[test]
+fn a_caption_moved_off_its_clip_is_heard_in_nothing() {
+    let (mut h, clip, lane) = captioned();
+    let (moved, _) = saying(&h, lane, "one two");
+    move_to(&mut h, moved, 0.0);
+    assert_eq!(item(&h, moved).heard, None);
+    move_to(&mut h, clip, 2.5);
+    assert_eq!(captions(&h, lane)[0], seen(0.0, 1.0, "one two", None));
 }
 
 #[test]

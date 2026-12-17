@@ -165,6 +165,34 @@ pub enum CaptionsMsg {
     /// Every caption of a lane translated into the language at this row
     /// of [`TRANSLATE_LANGUAGES`].
     Translate(i32),
+    /// The captions' switch, on a caption header or the timeline's bar:
+    /// every caption lane shown or hidden, or with none yet, captions
+    /// heard in every clip with sound.
+    MenuToggle,
+    /// The captions' menu, by the caption lane's row (-1 for every caption
+    /// lane): a featured style picked.
+    MenuPick(i32, String),
+    /// "Browse all presets": the styles, in the inspector's Preset tab.
+    MenuBrowse(i32),
+    /// "Edit caption text": the lane's captions, in the Content tab.
+    MenuEditText(i32),
+    /// The lane's captions translated into the language at this row.
+    MenuTranslate(i32, i32),
+    /// "Emphasize keywords": each caption's word that carries it marked.
+    MenuEmphasize(i32),
+    /// The lane's captions heard again, in the lane with sound at this row
+    /// of [`sound_lanes`].
+    MenuSource(i32, i32),
+    /// The caption list searched.
+    Query(String),
+    /// One caption taken away from its row's bin.
+    RowDelete(ItemId),
+    /// The Content tab's Segmentation: 0 auto, 1 phrase, 2 word.
+    Segment(i32),
+    /// The Content tab's Punctuation: false keeps it, true takes it out.
+    StripPunctuation,
+    /// The Content tab's Capitalization: upper case, or as written.
+    Upper(bool),
     /// The translation back: the lane, the language, and each caption's
     /// words in it, in the lane's order.
     Translated(LaneId, i32, Result<Vec<String>, String>),
@@ -225,6 +253,70 @@ fn translate_all(api: &meatika_host::cloud::Api, code: &str, texts: &[String]) -
         }
     }
     lines.iter().map(|line| ask(line)).collect()
+}
+
+/// A lane with sound, as the captions' menu offers it to be heard in.
+pub struct SoundLane {
+    pub id: LaneId,
+    /// "A1", or "V1" for a lane whose clips have pictures too.
+    pub tag: String,
+    /// What is on it: its first clip's file.
+    pub name: String,
+}
+
+/// Every lane's tag, top lane first, as the headers show them: caption
+/// lanes "C1", "C2"; lanes with pictures "V1"; lanes of sound alone "A1";
+/// an empty lane none. Each kind counted down the stack.
+pub fn lane_tags(studio: &Studio) -> Vec<(LaneId, String)> {
+    let doc = studio.doc();
+    let (mut c, mut v, mut a) = (0, 0, 0);
+    doc_view::lanes(doc)
+        .into_iter()
+        .rev()
+        .filter_map(|id| Some((id, doc_view::lane(doc, id)?)))
+        .map(|(id, lane)| {
+            let tag = if lane.captions.is_some() {
+                c += 1;
+                format!("C{c}")
+            } else {
+                let mut on = doc_view::on_lane(doc, id).peekable();
+                if on.peek().is_none() {
+                    String::new()
+                } else if on.any(|(_, clip)| !matches!(studio.kind(clip), Kind::Audio | Kind::SoundLayer)) {
+                    v += 1;
+                    format!("V{v}")
+                } else {
+                    a += 1;
+                    format!("A{a}")
+                }
+            };
+            (id, tag)
+        })
+        .collect()
+}
+
+/// The lanes that hold a clip with sound, top first, with their tags.
+pub fn sound_lanes(studio: &Studio) -> Vec<SoundLane> {
+    let doc = studio.doc();
+    lane_tags(studio)
+        .into_iter()
+        .filter(|(_, tag)| !tag.is_empty() && !tag.starts_with('C'))
+        .filter_map(|(id, tag)| {
+            let (_, clip) = doc_view::on_lane(doc, id).find(|(_, clip)| studio.clip_has_sound(clip))?;
+            let name = doc_view::media_of(doc, clip).map_or(clip.name.clone(), |media| media.name.clone());
+            Some(SoundLane { id, tag, name })
+        })
+        .collect()
+}
+
+/// The lane a caption lane's captions were heard in: its first caption
+/// heard in a clip, that clip's lane.
+pub fn heard_lane(studio: &Studio, captions: LaneId) -> Option<LaneId> {
+    let doc = studio.doc();
+    doc_view::on_lane(doc, captions)
+        .find_map(|(_, item)| item.heard.as_ref())
+        .and_then(|heard| doc.items.get(heard.clip))
+        .map(|clip| clip.lane)
 }
 
 /// The timeline's caption lanes, and whether every one of them is shown.
@@ -333,6 +425,11 @@ const KHMER_WINDOW_SECONDS: f32 = 4.0;
 pub struct CaptionsPane {
     /// The sheet is up: a phone's, or a window too narrow for the library.
     pub open: bool,
+    /// What the caption list is searched for.
+    pub query: String,
+    /// The captions' inspector tab the menu asked for (0 Content, 1 Style,
+    /// 2 Preset), taken on the next publish.
+    pub tab_request: std::cell::Cell<Option<i32>>,
     /// The library's Captions page is up, on a desk.
     pub shown: bool,
     /// "Use Sample Voice": the words come from [`Self::clip`]'s sound
@@ -858,6 +955,128 @@ impl CaptionsPane {
                     studio.notify(&tf("captions.translatedInto", &[&name]), false);
                 }
             }
+            CaptionsMsg::MenuToggle => {
+                if caption_lanes(studio).0.is_empty() {
+                    let all: Vec<String> = sources(studio).into_iter().map(|source| source.id).collect();
+                    if all.is_empty() {
+                        // Nothing to hear: the Captions page, for a script.
+                        let selected = studio.sole_selection();
+                        self.open_on(studio, selected, false);
+                        self.show_in_library(studio);
+                    } else {
+                        self.hear(studio, all);
+                    }
+                } else {
+                    self.update(CaptionsMsg::ToggleShown, studio);
+                }
+            }
+            CaptionsMsg::MenuPick(row, id) => match menu_lane(studio, row) {
+                Some(lane) => {
+                    studio.prefs.caption_look = Some(id.clone());
+                    studio.prefs.save(&studio.host.dirs);
+                    self.restyle_lanes(studio, &id, vec![lane]);
+                }
+                None => {
+                    let selected_only = std::mem::replace(&mut self.selected_only, false);
+                    self.update(CaptionsMsg::StylePicked(id), studio);
+                    self.selected_only = selected_only;
+                }
+            },
+            CaptionsMsg::MenuBrowse(row) => {
+                self.focus_lane(studio, row);
+                self.tab_request.set(Some(2));
+                self.show_in_library(studio);
+            }
+            CaptionsMsg::MenuEditText(row) => {
+                self.focus_lane(studio, row);
+                self.tab_request.set(Some(0));
+                self.show_in_library(studio);
+            }
+            CaptionsMsg::MenuTranslate(row, language) => {
+                self.focus_lane(studio, row);
+                self.update(CaptionsMsg::Translate(language), studio);
+            }
+            CaptionsMsg::MenuEmphasize(row) => {
+                let lane = menu_lane(studio, row);
+                let edits: Vec<CaptionEdit> = list_rows(studio)
+                    .into_iter()
+                    .filter(|r| lane.is_none_or(|lane| r.lane == lane))
+                    .filter_map(|r| {
+                        let word = keyword_of(&r.text)?;
+                        (!r.words.get(word).is_some_and(|w| w.keyword)).then_some(CaptionEdit::SetKeyword {
+                            item: r.id,
+                            word,
+                            on: true,
+                        })
+                    })
+                    .collect();
+                let count = edits.len();
+                if count == 0 {
+                    studio.notify(&t("captionMenu.noKeywords"), false);
+                } else {
+                    edit_captions(studio, edits);
+                    studio.notify(&tf("captionMenu.emphasized", &[&count]), false);
+                }
+            }
+            CaptionsMsg::MenuSource(row, index) => {
+                let Some(lane) = menu_lane(studio, row).or_else(|| caption_lanes(studio).0.first().copied()) else {
+                    return;
+                };
+                let Some(sound) = sound_lanes(studio).into_iter().nth(index.max(0) as usize) else {
+                    return;
+                };
+                if heard_lane(studio, lane) == Some(sound.id) {
+                    return;
+                }
+                let doc = studio.doc();
+                let ids: Vec<String> = doc_view::on_lane(doc, sound.id)
+                    .filter(|(_, clip)| studio.clip_has_sound(clip))
+                    .map(|(id, _)| id.to_string())
+                    .collect();
+                let items: Vec<ItemId> = doc_view::on_lane(doc, lane).map(|(id, _)| id).collect();
+                if !items.is_empty() {
+                    edit_captions(studio, vec![CaptionEdit::Delete { items }]);
+                }
+                self.hear(studio, ids);
+            }
+            CaptionsMsg::Query(text) => self.query = text,
+            CaptionsMsg::RowDelete(item) => {
+                self.list_selected.retain(|id| *id != item);
+                edit_captions(studio, vec![CaptionEdit::Delete { items: vec![item] }]);
+            }
+            CaptionsMsg::Segment(mode) => self.segment(studio, mode),
+            CaptionsMsg::StripPunctuation => {
+                let edits: Vec<CaptionEdit> = list_rows(studio)
+                    .into_iter()
+                    .filter_map(|row| {
+                        let text = unpunctuated(&row.text);
+                        (!text.trim().is_empty() && text != row.text)
+                            .then_some(CaptionEdit::SetText { item: row.id, text })
+                    })
+                    .collect();
+                if !edits.is_empty() {
+                    edit_captions(studio, edits);
+                }
+            }
+            CaptionsMsg::Upper(upper) => {
+                let doc = studio.doc();
+                let commands: Vec<Command> = caption_lanes(studio)
+                    .0
+                    .into_iter()
+                    .filter_map(|lane| {
+                        let mut look = doc.lanes.get(lane)?.captions.clone()?;
+                        look.title.case = if upper {
+                            meatika_doc::model::TextCase::Upper
+                        } else {
+                            meatika_doc::model::TextCase::Original
+                        };
+                        Some(Command::SetCaptionLook { lane, look: Some(look) })
+                    })
+                    .collect();
+                if !commands.is_empty() {
+                    studio.apply(Command::Batch { commands });
+                }
+            }
             CaptionsMsg::ToggleShown => {
                 let (lanes, shown) = caption_lanes(studio);
                 let commands: Vec<Command> = lanes
@@ -984,6 +1203,90 @@ impl CaptionsPane {
         }
     }
 
+    /// The captions of the lane at a header's row (-1: the first caption
+    /// lane) chosen, in the list and on the timeline.
+    fn focus_lane(&mut self, studio: &mut Studio, row: i32) {
+        let Some(lane) = menu_lane(studio, row).or_else(|| caption_lanes(studio).0.first().copied())
+        else {
+            return;
+        };
+        let items: Vec<ItemId> = doc_view::on_lane(studio.doc(), lane).map(|(id, _)| id).collect();
+        studio.selection = items.iter().map(ToString::to_string).collect();
+        self.list_selected = items;
+    }
+
+    /// These caption lanes' looks set in the style `id`, as one step.
+    fn restyle_lanes(&mut self, studio: &mut Studio, id: &str, lanes: Vec<LaneId>) {
+        let Some(style) = meatika_host::caption_styles::find(&studio.host.dirs, id) else {
+            return;
+        };
+        let title = style.title(self.look().1);
+        let doc = studio.doc();
+        let commands: Vec<Command> = lanes
+            .into_iter()
+            .filter_map(|lane| {
+                let offset_y = doc.lanes.get(lane)?.captions.as_ref()?.offset_y;
+                Some(Command::SetCaptionLook {
+                    lane,
+                    look: Some(CaptionLook::of(&title, offset_y).with_motion(style.motion.clone())),
+                })
+            })
+            .collect();
+        if !commands.is_empty() {
+            studio.apply(Command::Batch { commands });
+        }
+    }
+
+    /// Every caption lane cut again: each run of captions that reads as
+    /// one sentence joined, then cut into captions of at most so many
+    /// words, evenly - `mode` 0 a few (auto), 1 a phrase, 2 one word.
+    /// One step, so one undo puts them back.
+    fn segment(&mut self, studio: &mut Studio, mode: i32) {
+        let most = match mode {
+            2 => 1,
+            1 => 8,
+            _ => 4,
+        };
+        let rows = list_rows(studio);
+        let mut edits: Vec<CaptionEdit> = Vec::new();
+        for lane in caption_lanes(studio).0 {
+            let lane_rows: Vec<&CaptionRow> = rows.iter().filter(|row| row.lane == lane).collect();
+            let mut blocks: Vec<Vec<&CaptionRow>> = Vec::new();
+            for row in lane_rows {
+                let joins = blocks.last().and_then(|block| block.last()).is_some_and(|last| {
+                    !ends_sentence(&last.text) && row.start - last.end < 0.6
+                });
+                if joins && let Some(block) = blocks.last_mut() {
+                    block.push(row);
+                } else {
+                    blocks.push(vec![row]);
+                }
+            }
+            for block in blocks {
+                let first = block[0].id;
+                for _ in 1..block.len() {
+                    edits.push(CaptionEdit::Merge { item: first });
+                }
+                let words: usize = block.iter().map(|row| row.text.split_whitespace().count()).sum();
+                if words <= most {
+                    continue;
+                }
+                let pieces = words.div_ceil(most);
+                let size = words.div_ceil(pieces);
+                let mut cut = (size..words).step_by(size).collect::<Vec<_>>();
+                cut.reverse();
+                for at_word in cut {
+                    edits.push(CaptionEdit::Split { item: first, at_word });
+                }
+            }
+        }
+        // Merges that change nothing are left out only when nothing
+        // changes at all.
+        if !edits.is_empty() {
+            edit_captions(studio, edits);
+        }
+    }
+
     fn chosen(&self, studio: &Studio) -> Vec<ItemId> {
         list_rows(studio)
             .into_iter()
@@ -1018,10 +1321,14 @@ impl CaptionsPane {
 
     /// The caption list's rows as the window draws them.
     pub fn list_data(&self, studio: &Studio) -> Vec<CaptionRowData> {
+        let query = self.query.trim().to_lowercase();
         list_rows(studio)
             .into_iter()
-            .map(|row| CaptionRowData {
+            .enumerate()
+            .filter(|(_, row)| query.is_empty() || row.text.to_lowercase().contains(&query))
+            .map(|(index, row)| CaptionRowData {
                 id: row.id.to_string().into(),
+                index: index as i32,
                 time: caption_time(row.start).into(),
                 text: row.text.as_str().into(),
                 selected: self.list_selected.contains(&row.id),
@@ -1315,6 +1622,27 @@ impl CaptionsPane {
             // The clip the panel shows, and no other: see `subject_clip`.
             self.subject_clip(studio, &sources).into_iter().collect()
         };
+        self.run_queue(studio, queue);
+    }
+
+    /// Captions heard in these clips, one after another, from the
+    /// captions' switch or menu rather than the Captions page: nothing is
+    /// opened unless the run cannot start, when the page says why.
+    fn hear(&mut self, studio: &mut Studio, clips: Vec<String>) {
+        if self.running {
+            self.show_in_library(studio);
+            return;
+        }
+        let first = clips.first().cloned();
+        self.open_on(studio, first, true);
+        self.open = false;
+        self.run_queue(studio, clips.into_iter().collect());
+        if !self.running {
+            self.show_in_library(studio);
+        }
+    }
+
+    fn run_queue(&mut self, studio: &mut Studio, queue: VecDeque<String>) {
         if queue.is_empty() {
             self.message = t("captions.clipNoLongerTimeline");
             return;
@@ -1947,6 +2275,68 @@ fn list_rows(studio: &Studio) -> Vec<CaptionRow> {
 }
 
 /// The caption list's edits as one step.
+/// Whether the captions are shown in upper case: the first caption
+/// lane's look says.
+pub fn captions_upper(studio: &Studio) -> bool {
+    let doc = studio.doc();
+    caption_lanes(studio)
+        .0
+        .first()
+        .and_then(|lane| doc.lanes.get(*lane)?.captions.as_ref())
+        .is_some_and(|look| look.title.case == meatika_doc::model::TextCase::Upper)
+}
+
+/// The caption lane at a header's row; none for -1, the bar's menu, or a
+/// row that is not a caption lane.
+fn menu_lane(studio: &Studio, row: i32) -> Option<LaneId> {
+    let lane = studio.row_track(row)?;
+    studio.doc().lanes.get(lane)?.captions.as_ref()?;
+    Some(lane)
+}
+
+/// Whether a caption's words end a sentence.
+fn ends_sentence(text: &str) -> bool {
+    text.trim_end()
+        .ends_with(['.', '!', '?', '…', '。', '！', '？', '។', '៕'])
+}
+
+/// Words a caption is not carried by, in the languages captions are most
+/// often heard in: the keyword is never one of them.
+const SMALL_WORDS: &[&str] = &[
+    "the", "and", "that", "this", "with", "from", "have", "will", "your", "about", "what",
+    "when", "they", "them", "then", "there", "their", "were", "been", "just", "into", "than",
+    "also", "very", "some", "here", "would", "could", "should", "which", "where", "while",
+    "because", "these", "those", "other", "only", "really", "being", "does", "doing",
+];
+
+/// The word that carries a caption, by its place among the caption's
+/// words: the longest that is not a small word, of four letters or more;
+/// none for a caption with no such word.
+fn keyword_of(text: &str) -> Option<usize> {
+    text.split_whitespace()
+        .enumerate()
+        .map(|(index, word)| {
+            let bare: String = word.chars().filter(|c| c.is_alphanumeric()).collect();
+            (index, bare)
+        })
+        .filter(|(_, bare)| {
+            bare.chars().count() >= 4 && !SMALL_WORDS.contains(&bare.to_lowercase().as_str())
+        })
+        .max_by_key(|(index, bare)| (bare.chars().count(), std::cmp::Reverse(*index)))
+        .map(|(index, _)| index)
+}
+
+/// A caption's words with their punctuation taken out: what sits at a
+/// word's ends, and a word that is nothing else. An apostrophe or hyphen
+/// inside a word stays.
+fn unpunctuated(text: &str) -> String {
+    text.split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn edit_captions(studio: &mut Studio, edits: Vec<CaptionEdit>) {
     studio.apply(Command::EditCaptions { edits });
 }
@@ -1979,6 +2369,28 @@ fn caption_time(seconds: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_keyword_is_the_longest_word_that_is_not_a_small_one() {
+        assert_eq!(super::keyword_of("then add captions with one click"), Some(2));
+        assert_eq!(super::keyword_of("and the of it"), None);
+        // A tie goes to the earlier word.
+        assert_eq!(super::keyword_of("pick color, shape"), Some(1));
+        assert_eq!(super::keyword_of("Hello, everyone."), Some(1));
+    }
+
+    #[test]
+    fn punctuation_comes_off_the_ends_of_words_only() {
+        assert_eq!(super::unpunctuated("Hello, everyone — don't stop!"), "Hello everyone don't stop");
+        assert_eq!(super::unpunctuated("well-known, right?"), "well-known right");
+    }
+
+    #[test]
+    fn a_sentence_ends_at_its_mark_in_any_script() {
+        assert!(super::ends_sentence("Welcome to the new video. "));
+        assert!(super::ends_sentence("សួស្តី។"));
+        assert!(!super::ends_sentence("Today, we will talk"));
+    }
+
     use super::{every_row, newly_selected, script_captions, source_label, within};
 
     /// A file's cues land as one edit, a short one and a two-line one

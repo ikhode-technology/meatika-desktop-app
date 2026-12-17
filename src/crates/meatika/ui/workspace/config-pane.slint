@@ -157,7 +157,7 @@ export component ConfigPane inherits Rectangle {
     /// The captions' tabs, as ChatCut has them: 0 Content (the caption
     /// list, find and replace, split and merge), 1 Style (the look), 2
     /// Preset (the style gallery).
-    property <int> caption-tab: 0;
+    property <int> caption-tab <=> CaptionList.tab;
     property <bool> caption-list-shown: root.caption-mode && (root.caption-tab == 0 || !root.has-selection);
     property <bool> caption-preset-shown: root.caption-mode && root.has-selection && root.caption-tab == 2;
     in property <string> project-name: I18n.t("common.untitledProject");

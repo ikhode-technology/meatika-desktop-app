@@ -42,6 +42,9 @@ export global AiChat {
     callback provider-changed(index: int);
     callback model-edited(text: string);
     callback key-edited(text: string);
+    /// Meatika added to one of the AI apps Settings lists (0 Claude
+    /// Desktop, 1 Claude Code), which then edits the project on screen.
+    callback connect(index: int);
 }
 
 component Bubble inherits HorizontalLayout {
@@ -116,6 +119,36 @@ export component ChatPage inherits VerticalLayout {
             enabled: !AiChat.busy;
             clicked => { AiChat.clear(); }
         }
+    }
+
+    // Or the person's own Claude app, which edits the project on screen
+    // through Meatika's tools, with no key here.
+    if AiChat.settings-open || !AiChat.has-key: VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: I18n.t("aiChat.connectHint");
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Button {
+                horizontal-stretch: 1;
+                label: "Claude Desktop";
+                glyph: Glyph.link;
+                ghost: true;
+                clicked => { AiChat.connect(0); }
+            }
+            Button {
+                horizontal-stretch: 1;
+                label: "Claude Code";
+                glyph: Glyph.link;
+                ghost: true;
+                clicked => { AiChat.connect(1); }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.line; }
     }
 
     if AiChat.settings-open || !AiChat.has-key: VerticalLayout {

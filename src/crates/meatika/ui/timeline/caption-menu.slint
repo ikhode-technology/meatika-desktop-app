@@ -1,0 +1,401 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+// The captions' menu and switch, as a caption track's header and the
+// timeline's own bar both offer them.
+//
+// The switch shows or hides every caption on the timeline; with none yet,
+// it hears the timeline's sound and lays them down. The menu beside it is
+// the captions' one place for what is done to all of them at once: a
+// featured style to put them in, the whole catalogue, their words to edit,
+// a translation, the keywords picked out, and which sound they were heard
+// in.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+
+/// A featured caption style, as the menu lists it: its id, its name, and
+/// the colours of its "Aa" swatch.
+export struct CaptionPresetRow {
+    id: string,
+    name: string,
+    /// The words' colour.
+    fill: color,
+    /// What is behind them; transparent for none.
+    plate: color,
+    /// Their outline; transparent for none.
+    outline: color,
+}
+
+/// A lane with sound captions can be heard in: its tag ("A1") and what is
+/// on it.
+export struct CaptionSourceRow {
+    tag: string,
+    name: string,
+}
+
+export global CaptionMenu {
+    in property <[CaptionPresetRow]> featured;
+    in property <[CaptionSourceRow]> sources;
+    /// The languages captions translate into, each in its own words.
+    in property <[string]> languages;
+    /// Captions are on the timeline.
+    in property <bool> any;
+    /// Every caption lane is shown.
+    in property <bool> shown;
+    /// Captions are being heard.
+    in property <bool> working;
+    /// The first caption lane's style and the row in `sources` it was
+    /// heard in: what the bar's menu ticks.
+    in property <string> style;
+    in property <int> source: -1;
+
+    /// The switch: every caption lane shown or hidden; with none, captions
+    /// heard in the timeline's sound.
+    callback toggle();
+    /// A lane's captions (by its row; -1 for every caption lane) put in a
+    /// style.
+    callback pick(lane: int, id: string);
+    /// The whole catalogue, in the inspector.
+    callback browse(lane: int);
+    /// The captions' words, in the inspector's list.
+    callback edit-text(lane: int);
+    callback translate(lane: int, language: int);
+    /// The words that carry each caption marked as keywords.
+    callback emphasize(lane: int);
+    /// The captions heard again in the sound at this row of `sources`.
+    callback source-picked(lane: int, index: int);
+}
+
+component MenuLabel inherits Rectangle {
+    in property <string> text;
+    height: 24px;
+    Text {
+        x: 8px;
+        text: root.text;
+        color: Theme.fg-muted;
+        font-size: Theme.fs-sm;
+        vertical-alignment: center;
+    }
+}
+
+component MenuRow inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <string> text;
+    in property <bool> more;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 28px;
+    border-radius: Theme.r-sm;
+    background: hit.has-hover && root.enabled ? Theme.field-hover : transparent;
+    opacity: root.enabled ? 1.0 : 0.45;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Icon { glyph: root.glyph; size: 13px; tint: Theme.fg; }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Theme.fg;
+            font-size: Theme.fs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.more: VerticalLayout {
+            alignment: center;
+            Icon { glyph: Glyph.chevron-right; size: 11px; tint: Theme.fg-muted; }
+        }
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// "Aa" in a style's colours.
+component Swatch inherits Rectangle {
+    in property <CaptionPresetRow> preset;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    background: root.preset.plate.alpha > 0 ? root.preset.plate : Theme.field;
+    border-width: 1px;
+    border-color: Theme.line;
+    Text {
+        text: "Aa";
+        color: root.preset.fill;
+        font-size: 10px;
+        font-weight: 800;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        stroke: root.preset.outline;
+        stroke-width: root.preset.outline.alpha > 0 ? 0.8px : 0px;
+    }
+}
+
+component PresetRow inherits Rectangle {
+    in property <CaptionPresetRow> preset;
+    in property <bool> picked;
+    callback clicked();
+    height: 28px;
+    border-radius: Theme.r-sm;
+    background: hit.has-hover ? Theme.field-hover : root.picked ? Theme.accent-soft : transparent;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Swatch { preset: root.preset; }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.preset.name;
+            color: Theme.fg;
+            font-size: Theme.fs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.picked: VerticalLayout {
+            alignment: center;
+            Icon { glyph: Glyph.check; size: 12px; tint: Theme.accent; }
+        }
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Rule inherits Rectangle {
+    height: 9px;
+    Rectangle { y: 4px; height: 1px; background: Theme.line; }
+}
+
+/// The menu's body: in a popup the header or the bar opens.
+export component CaptionMenuBody inherits Rectangle {
+    /// The caption lane's row; -1 for every caption lane.
+    in property <int> lane: -1;
+    /// Its style's id, and the row of `CaptionMenu.sources` it was heard in.
+    in property <string> style;
+    in property <int> source: -1;
+    callback done();
+
+    /// The languages, in place of the menu.
+    property <bool> translating;
+    property <length> presets-h: Math.min(CaptionMenu.featured.length, 7) * 28px;
+    property <length> menu-h: 8px + 24px + root.presets-h + 28px + 9px + 3 * 28px
+        + (CaptionMenu.sources.length > 0 ? 9px + 24px + CaptionMenu.sources.length * 28px : 0px);
+    property <length> languages-h: 8px + 28px + 9px + Math.min(CaptionMenu.languages.length, 10) * 28px;
+    out property <length> wanted-height: root.translating ? root.languages-h : root.menu-h;
+
+    background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    border-radius: Theme.r;
+    clip: true;
+
+    if !root.translating: VerticalLayout {
+        padding: 4px;
+        alignment: start;
+
+        MenuLabel { text: I18n.t("captionMenu.featured"); }
+        presets := Flickable {
+            height: root.presets-h;
+            content-height: CaptionMenu.featured.length * 28px;
+            VerticalLayout {
+                for item in CaptionMenu.featured: PresetRow {
+                    preset: item;
+                    picked: item.id == root.style;
+                    clicked => { root.done(); CaptionMenu.pick(root.lane, item.id); }
+                }
+            }
+        }
+        MenuRow {
+            glyph: Glyph.rows;
+            text: I18n.t("captionMenu.browseAll");
+            clicked => { root.done(); CaptionMenu.browse(root.lane); }
+        }
+        Rule { }
+        MenuRow {
+            glyph: Glyph.text-mark;
+            text: I18n.t("captionMenu.editText");
+            enabled: CaptionMenu.any;
+            clicked => { root.done(); CaptionMenu.edit-text(root.lane); }
+        }
+        MenuRow {
+            glyph: Glyph.captions;
+            text: I18n.t("captionMenu.translate");
+            more: true;
+            enabled: CaptionMenu.any;
+            clicked => { root.translating = true; }
+        }
+        MenuRow {
+            glyph: Glyph.sparkle;
+            text: I18n.t("captionMenu.emphasize");
+            enabled: CaptionMenu.any;
+            clicked => { root.done(); CaptionMenu.emphasize(root.lane); }
+        }
+        if CaptionMenu.sources.length > 0: Rule { }
+        if CaptionMenu.sources.length > 0: MenuLabel { text: I18n.t("captionMenu.source"); }
+        for source[index] in CaptionMenu.sources: Rectangle {
+            height: 28px;
+            border-radius: Theme.r-sm;
+            background: source-hit.has-hover ? Theme.field-hover : transparent;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 8px;
+                Rectangle {
+                    width: 16px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 16px;
+                            height: 16px;
+                            border-radius: 3px;
+                            border-width: 1px;
+                            border-color: Theme.line-strong;
+                            if index == root.source: Icon {
+                                glyph: Glyph.check;
+                                size: 11px;
+                                tint: Theme.fg;
+                            }
+                        }
+                    }
+                }
+                Text {
+                    text: source.tag;
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs;
+                    font-weight: 600;
+                    width: 26px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: source.name;
+                    color: Theme.fg;
+                    font-size: Theme.fs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            source-hit := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.done(); CaptionMenu.source-picked(root.lane, index); }
+            }
+        }
+    }
+
+    if root.translating: VerticalLayout {
+        padding: 4px;
+        alignment: start;
+        MenuRow {
+            glyph: Glyph.chevron-left;
+            text: I18n.t("captionMenu.translate");
+            clicked => { root.translating = false; }
+        }
+        Rule { }
+        Flickable {
+            height: Math.min(CaptionMenu.languages.length, 10) * 28px;
+            content-height: CaptionMenu.languages.length * 28px;
+            VerticalLayout {
+                for language[index] in CaptionMenu.languages: MenuRow {
+                    glyph: Glyph.none;
+                    text: language;
+                    clicked => {
+                        root.translating = false;
+                        root.done();
+                        CaptionMenu.translate(root.lane, index);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The switch and its menu, as one control in two halves: "CC On" shows
+/// or hides the captions, the chevron opens the menu. `opens-up` for the
+/// bar under the lanes' tops, where the menu has room above it.
+export component CaptionSwitch inherits Rectangle {
+    in property <int> lane: -1;
+    in property <bool> on;
+    in property <string> style;
+    in property <int> source: -1;
+    in property <bool> opens-up;
+    /// With the words "On" and "Off", as the bar has it; without, the
+    /// header's narrow column.
+    in property <bool> worded: true;
+    callback toggled();
+
+    height: 24px;
+    width: lay.preferred-width;
+    border-radius: Theme.r-sm;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    lay := HorizontalLayout {
+        Rectangle {
+            width: toggle-row.preferred-width;
+            border-radius: Theme.r-sm;
+            background: toggle-hit.has-hover ? Theme.field-hover : transparent;
+            toggle-row := HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 4px;
+                VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        glyph: Glyph.captions;
+                        size: 14px;
+                        tint: root.on ? Theme.fg : Theme.fg-muted;
+                    }
+                }
+                if root.worded: Text {
+                    text: CaptionMenu.working ? "…"
+                        : root.on ? I18n.t("captionMenu.on") : I18n.t("captionMenu.off");
+                    color: root.on ? Theme.fg : Theme.danger;
+                    font-size: Theme.fs-sm;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+            toggle-hit := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggled(); }
+            }
+        }
+        Rectangle { width: 1px; background: Theme.line; }
+        Rectangle {
+            width: 20px;
+            border-radius: Theme.r-sm;
+            background: menu-hit.has-hover ? Theme.field-hover : transparent;
+            Icon { glyph: Glyph.chevron-down; size: 11px; tint: Theme.fg-muted; }
+            menu-hit := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { menu.show(); }
+            }
+        }
+    }
+
+    menu := PopupWindow {
+        width: 240px;
+        height: body.wanted-height;
+        x: root.opens-up ? root.width - self.width : 0;
+        y: root.opens-up ? -self.height - 4px : root.height + 4px;
+        close-policy: close-on-click-outside;
+        body := CaptionMenuBody {
+            lane: root.lane;
+            style: root.style;
+            source: root.source;
+            done => { menu.close(); }
+        }
+    }
+}

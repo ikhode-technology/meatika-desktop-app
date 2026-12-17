@@ -251,6 +251,14 @@ impl Studio {
 
         let mut top = 0.0;
         let mut caption_lanes = 0;
+        let tags = crate::panes::captions::lane_tags(self);
+        let tag_of = |lane: meatika_doc::model::LaneId| {
+            tags.iter()
+                .find(|(id, _)| *id == lane)
+                .map_or(String::new(), |(_, tag)| tag.clone())
+        };
+        let sound = crate::panes::captions::sound_lanes(self);
+        let style = crate::panes::captions::caption_style_id(self).to_owned();
         sync(
             &models.tracks,
             doc_view::lanes(doc)
@@ -282,8 +290,26 @@ impl Studio {
                     } else {
                         String::new()
                     };
+                    let heard = captions
+                        .then(|| crate::panes::captions::heard_lane(self, id))
+                        .flatten();
+                    let sub = if captions {
+                        match heard {
+                            Some(heard) => format!("{} · {}", crate::i18n::t("captionMenu.caption"), tag_of(heard)),
+                            None => crate::i18n::t("captionMenu.caption"),
+                        }
+                    } else {
+                        String::new()
+                    };
+                    let source = heard
+                        .and_then(|heard| sound.iter().position(|lane| lane.id == heard))
+                        .map_or(-1, |row| row as i32);
                     let row = TrackData {
                         captions,
+                        tag: tag_of(id).into(),
+                        sub: sub.into(),
+                        style: if captions { style.as_str().into() } else { Default::default() },
+                        source,
                         label: label.into(),
                         id: key.as_str().into(),
                         visible: lane.visible,

@@ -726,6 +726,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             .set_matches(ModelRc::from(models.font_matches.clone()));
         let styles = app.global::<crate::ui::CaptionStyles>();
         styles.set_cards(ModelRc::from(models.caption_cards.clone()));
+        let menu = app.global::<crate::ui::CaptionMenu>();
+        menu.set_featured(ModelRc::from(models.caption_featured.clone()));
+        menu.set_sources(ModelRc::from(models.caption_sources.clone()));
         app.global::<crate::ui::CaptionList>()
             .set_rows(ModelRc::from(models.caption_rows.clone()));
     }
@@ -1790,6 +1793,51 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 }
             }
         ));
+        list.on_query_changed(on_window!(|state, text: SharedString| {
+            state.handle(Msg::Captions(M::Query(text.to_string())));
+        }));
+        list.on_row_deleted(on_window!(|state, id: SharedString| {
+            if let Ok(item) = id.parse() {
+                state.handle(Msg::Captions(M::RowDelete(item)));
+            }
+        }));
+        list.on_segment(on_window!(|state, mode: i32| {
+            state.handle(Msg::Captions(M::Segment(mode)));
+        }));
+        list.on_strip_punctuation(on_window!(|state| {
+            state.handle(Msg::Captions(M::StripPunctuation));
+        }));
+        list.on_upper_changed(on_window!(|state, upper: bool| {
+            state.handle(Msg::Captions(M::Upper(upper)));
+        }));
+        let menu = app.global::<crate::ui::CaptionMenu>();
+        menu.set_languages(slint::ModelRc::new(slint::VecModel::from(
+            crate::panes::captions::TRANSLATE_LANGUAGES
+                .iter()
+                .map(|(_, name)| SharedString::from(*name))
+                .collect::<Vec<_>>(),
+        )));
+        menu.on_toggle(on_window!(|state| {
+            state.handle(Msg::Captions(M::MenuToggle));
+        }));
+        menu.on_pick(on_window!(|state, lane: i32, id: SharedString| {
+            state.handle(Msg::Captions(M::MenuPick(lane, id.to_string())));
+        }));
+        menu.on_browse(on_window!(|state, lane: i32| {
+            state.handle(Msg::Captions(M::MenuBrowse(lane)));
+        }));
+        menu.on_edit_text(on_window!(|state, lane: i32| {
+            state.handle(Msg::Captions(M::MenuEditText(lane)));
+        }));
+        menu.on_translate(on_window!(|state, lane: i32, language: i32| {
+            state.handle(Msg::Captions(M::MenuTranslate(lane, language)));
+        }));
+        menu.on_emphasize(on_window!(|state, lane: i32| {
+            state.handle(Msg::Captions(M::MenuEmphasize(lane)));
+        }));
+        menu.on_source_picked(on_window!(|state, lane: i32, index: i32| {
+            state.handle(Msg::Captions(M::MenuSource(lane, index)));
+        }));
         list.on_row_focused(on_window!(|state, index: i32| {
             if let Ok(index) = usize::try_from(index) {
                 state.handle(Msg::Captions(M::ListFocused(index)));
@@ -2749,6 +2797,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         }));
         chat.on_key_edited(on_window!(|state, text: SharedString| {
             state.handle(Msg::AiChat(C::Key(text.to_string())));
+        }));
+        chat.on_connect(on_window!(|state, index: i32| {
+            state.handle(Msg::Settings(crate::panes::settings::SettingsMsg::ConnectAi(index)));
         }));
     }
     app.on_settings_connect_ai(on_window!(|state, index: i32| {

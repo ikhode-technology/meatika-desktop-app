@@ -21,9 +21,11 @@
 //! - The clip taken away: its captions go in the same step.
 //!
 //! A caption the command itself moved or trimmed while its clip stayed
-//! where it was has been placed by hand: it is heard in nothing from
-//! then on, and stays where it was put. Its text can change and it stays
-//! heard.
+//! where it was has been placed by hand: it stays where it was put, and
+//! is heard from then on at the moments it now sits over, so moving the
+//! clip still takes it along at its new distance. Moved or trimmed off
+//! the clip's window, it is heard in nothing. Its text can change and it
+//! stays heard.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -526,7 +528,8 @@ impl Ed<'_> {
                             })
                             .is_some_and(|at| at_home(&caption, at));
                     if by_hand {
-                        self.d.items.update(id, |caption| caption.heard = None)?;
+                        let anchored = self.anchored(&caption);
+                        self.d.items.update(id, |caption| caption.heard = anchored)?;
                         continue;
                     }
                 }
@@ -555,7 +558,8 @@ impl Ed<'_> {
                 .get(heard.clip)
                 .and_then(|clip| placed_on(self.d, heard.clip, clip, &heard));
             if !where_heard.is_some_and(|at| at_home(&caption, at)) {
-                self.d.items.update(id, |caption| caption.heard = None)?;
+                let anchored = self.anchored(&caption);
+                self.d.items.update(id, |caption| caption.heard = anchored)?;
             }
         }
 
@@ -563,6 +567,18 @@ impl Ed<'_> {
             return Ok(());
         }
         self.lay(plans, holders)
+    }
+
+    /// Where a caption placed by hand is heard from now on: the same clip,
+    /// at the moments it now sits over, so it keeps following the clip
+    /// from where it was put. `None` once it sits outside what the clip
+    /// shows, or shows only part of its words.
+    fn anchored(&self, caption: &Item) -> Option<Heard> {
+        let heard = caption.heard?;
+        if caption.offset.get() != 0 {
+            return None;
+        }
+        heard_at(self.d, heard.clip, caption.lane, caption.start, caption.len)
     }
 
     /// Lays the planned captions: each on its lane where its clip plays
