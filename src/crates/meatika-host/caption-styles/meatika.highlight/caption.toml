@@ -1,11 +1,11 @@
-# The word being said in yellow; keywords in yellow too.
+# Bold words; the spoken word on a pink box.
 format = 1
 
 [caption]
 id = "meatika.highlight"
-name_key = "captionStyle.highlight"
+featured = true
 [caption.names]
-en = "Highlight"
+en = "TikTok Pop"
 
 # The line its card shows, saying what the style does, by language.
 [caption.samples]
@@ -38,20 +38,20 @@ vi = "Từ đang nói\nsáng lên"
 "zh-TW" = "正在說的詞\n亮起來"
 
 [layout]
-chars_per_line = 28
-lines = 1
-max_seconds = 3.0
+chars_per_line = 20
+lines = 2
+words_per_line = 4
+max_seconds = 1.8
 
 [look]
-font_family = "Hanken Grotesk"
-font_weight = 800
-color = "#ffffff"
-outline = "#000000"
-outline_width = 0.005
+font_family = "Montserrat"
+font_weight = 900
+size = 1.05
+color = "#fffdf7"
+outline = "#2b2118"
+outline_width = 0.006
 shadow = true
 
 [words.spoken]
-color = "#ffd60a"
-
-[words.keyword]
-color = "#ffd60a"
+color = "#ffffff"
+plate = "#ff2e63"

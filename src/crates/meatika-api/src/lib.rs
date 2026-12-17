@@ -1313,6 +1313,7 @@ impl Api {
                 .as_ref()
                 .ok_or_else(|| ApiError::invalid(format!("clip {clip_id} has no file to hear")))?;
             let request = meatika_speech::transcribe::TranscribeRequest {
+                prompt: None,
                 path: media.path.clone(),
                 audio_stream: clip.stream,
                 source_start: clip.source_start,
@@ -3550,7 +3551,7 @@ mod tests {
             "method": "captions.place", "path": path, "clipId": clip_id,
             "segments": [segment("one two three four")],
             "style": "meatika.highlight",
-            "layout": { "wordsPerLine": 1 }
+            "layout": { "wordsPerLine": 1, "linesPerScreen": 1 }
         }))
         .expect("parses");
         ok(api.dispatch(request));
@@ -3566,8 +3567,8 @@ mod tests {
         );
         assert!(two.words[0].keyword, "the keyword is kept");
         assert_eq!(
-            two.word_looks.as_ref().and_then(|looks| looks.spoken.color),
-            Some(dm::Color::rgb(0xff, 0xd6, 0x0a))
+            two.word_looks.as_ref().and_then(|looks| looks.spoken.plate),
+            Some(dm::Color::rgb(0xff, 0x2e, 0x63))
         );
         ok(api.dispatch(Request::EditUndo { path: path.clone() }));
 
@@ -3599,7 +3600,7 @@ mod tests {
         let times: Vec<(f64, u32)> = caption.words.iter().map(|w| (w.start, w.from)).collect();
         assert_eq!(times, [(0.0, 0), (0.625, 4), (1.125, 8), (1.875, 13)]);
         assert!(caption.word_looks.is_none(), "classic has none");
-        assert!(caption.stroke_width > 0.0, "classic is outlined");
+        assert!(caption.shadow, "plain stands off the picture by its shadow");
 
         let layouts = [
             (Some("neon"), None),
@@ -3657,16 +3658,16 @@ mod tests {
             .find(|s| s["id"] == "meatika.slide-up")
             .expect("a style whose captions slide in");
         assert_eq!(slide["cardIn"], "slide-up");
-        assert_eq!(slide["cardOut"], "fade");
+        assert_eq!(slide["cardOut"], "slide-up");
         assert_eq!(slide["featured"], true);
-        assert_eq!(styles[1]["name"], "Highlight");
-        assert_eq!(styles[1]["nameKey"], "captionStyle.highlight");
-        assert_eq!(styles[1]["look"]["wordLooks"]["spoken"]["color"], "#ffd60a");
+        assert_eq!(styles[1]["name"], "TikTok Pop");
+        assert!(styles[1].get("nameKey").is_none_or(serde_json::Value::is_null));
+        assert_eq!(styles[1]["look"]["wordLooks"]["spoken"]["plate"], "#ff2e63");
         assert!(styles[0]["look"].get("wordLooks").is_none());
         assert_eq!(styles[3]["look"]["wordLooks"]["motion"]["kind"], "pop");
         assert_eq!(styles[3]["layout"]["wordsPerLine"], 3);
         assert_eq!(styles[3]["motion"], "pop");
-        assert_eq!(styles[4]["layout"]["wordsPerLine"], 1);
+        assert_eq!(styles[4]["layout"]["wordsPerLine"], 3);
         assert_eq!(styles[6]["layout"]["linesPerScreen"], 2);
         assert_eq!(styles[0]["look"]["content"], "");
         assert_eq!(styles[3]["sample"], "Every word\npops in");

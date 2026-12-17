@@ -1,12 +1,10 @@
-# A green box jumps from word to word.
+# Big stacked words; the spoken one on green.
 format = 1
 
 [caption]
 id = "meatika.green-box"
-name_key = "captionStyle.greenBox"
-featured = true
 [caption.names]
-en = "Green Box"
+en = "Green Stack"
 
 # The line its card shows, saying what the style does, by language.
 [caption.samples]
@@ -39,21 +37,22 @@ vi = "Một khung chạy\ntheo giọng nói"
 "zh-TW" = "方框跟著\n聲音走"
 
 [layout]
-chars_per_line = 22
-lines = 1
-words_per_line = 3
-max_seconds = 1.8
+chars_per_line = 14
+lines = 2
+words_per_line = 2
+max_seconds = 1.3
 
 [look]
 font_family = "Montserrat"
 font_weight = 900
+size = 1.55
 case = "upper"
 color = "#ffffff"
-outline = "#000000"
-outline_width = 0.004
+shadow = true
 
 [words.spoken]
-plate = "#22c55e"
+color = "#0a0a0a"
+plate = "#00e83c"
 
 [motion]
 kind = "pop"

@@ -885,6 +885,11 @@ pub struct TranscribeRequest {
     /// English-only model hears English whatever this says.
     #[serde(default)]
     pub language: Option<String>,
+    /// Words the person confirmed the spelling of - names, brands,
+    /// numbers - given to whisper as what was said before, so it leans
+    /// toward writing them that way. Empty or none is nothing.
+    #[serde(default)]
+    pub prompt: Option<String>,
 }
 
 struct LoadedModel {
@@ -1304,6 +1309,9 @@ impl Transcriber {
         let mut params = FullParams::new(strategy);
         params.set_n_threads(threads as i32);
         params.set_language(Some(language));
+        if let Some(prompt) = request.prompt.as_deref().filter(|p| !p.trim().is_empty()) {
+            params.set_initial_prompt(prompt.trim());
+        }
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);
@@ -2070,6 +2078,7 @@ mod tests {
             .transcribe(
                 &dirs,
                 &TranscribeRequest {
+                    prompt: None,
                     path,
                     audio_stream: None,
                     source_start: 0.0,
@@ -2175,6 +2184,7 @@ mod tests {
         )
         .expect("the stand-in");
         let request = TranscribeRequest {
+            prompt: None,
             path: scratch
                 .join("cancelled")
                 .join("take.wav")
@@ -2637,6 +2647,7 @@ mod accuracy {
                 for (name, recipe, language) in runs {
                     eprintln!("{model} / {} / {name}", if gpu { "GPU" } else { "CPU" });
                     let request = TranscribeRequest {
+                        prompt: None,
                         path: audio.clone(),
                         audio_stream: None,
                         source_start: 0.0,
@@ -2732,6 +2743,7 @@ mod real_audio {
         let dirs = AppDirs::locate().expect("the app's directories");
         let transcriber = Transcriber::new();
         let request = TranscribeRequest {
+            prompt: None,
             path: audio,
             audio_stream: None,
             source_start: 0.0,

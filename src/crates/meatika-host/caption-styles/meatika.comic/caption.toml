@@ -1,11 +1,10 @@
-# Comic lettering: yellow capitals, a black edge.
+# Comic letters in black on white, two lines.
 format = 1
 
 [caption]
 id = "meatika.comic"
-name_key = "captionStyle.comic"
 [caption.names]
-en = "Comic"
+en = "Off the Wall"
 
 # The line its card shows, saying what the style does, by language.
 [caption.samples]
@@ -38,16 +37,15 @@ vi = "To, đậm\nvà nổi bật"
 "zh-TW" = "大字醒目\n氣勢十足"
 
 [layout]
-chars_per_line = 24
+chars_per_line = 14
 lines = 2
-words_per_line = 4
-max_seconds = 2.5
+words_per_line = 2
+max_seconds = 1.4
 
 [look]
 font_family = "Bangers"
 font_weight = 400
-size = 1.3
-case = "upper"
-color = "#ffd60a"
-outline = "#000000"
-outline_width = 0.01
+size = 1.5
+color = "#000000"
+plate = "#ffffff"
+plate_radius = 0.05

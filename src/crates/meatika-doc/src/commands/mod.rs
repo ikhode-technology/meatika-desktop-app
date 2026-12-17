@@ -299,6 +299,42 @@ pub struct ItemPatch {
     pub volume: Option<f64>,
 }
 
+/// What one part of a motion graphic is.
+#[derive(Clone, PartialEq, Debug)]
+pub enum GraphicContent {
+    /// Words.
+    Title(Title),
+    /// A figure.
+    Shape(ShapeStyle),
+}
+
+/// One part of a motion graphic: a title or a figure, where it sits, when
+/// it comes and goes, and how it moves. Each is a clip of its own, on a
+/// lane above the parts before it, so every part stays editable.
+#[derive(Clone, PartialEq, Debug)]
+pub struct GraphicPart {
+    /// What the lane calls it.
+    pub name: String,
+    /// The words or the figure.
+    pub content: GraphicContent,
+    /// How long after the graphic's start it comes on.
+    pub delay: TickLen,
+    /// How long it stays up.
+    pub len: TickLen,
+    /// Across from centred, a share of the frame's width.
+    pub offset_x: f64,
+    /// Down from centred, a share of the frame's height.
+    pub offset_y: f64,
+    /// A factor on its size.
+    pub scale: f64,
+    /// Clockwise degrees.
+    pub rotation: f64,
+    /// How strongly it covers what is beneath, 0 to 1.
+    pub opacity: f64,
+    /// How it comes on, goes off and moves in between.
+    pub motion: Motion,
+}
+
 /// One edit. Each is one transaction, and so one step of undo.
 // A command is made once per edit and dropped after it; its size is no
 // cost worth a box in every field that holds a file or a patch.
@@ -443,6 +479,15 @@ pub enum Command {
         lane: Option<LaneId>,
         /// As [`Command::AddTextClip`]'s.
         above: bool,
+    },
+    /// `addGraphic`: a motion graphic - a lower third, a title card, a
+    /// callout - as its parts, each a clip on a lane over the last, all
+    /// in one step. Answers with the first part.
+    AddGraphic {
+        /// Where it starts.
+        start: Tick,
+        /// Its parts, the lowest first.
+        parts: Vec<GraphicPart>,
     },
     /// `addLayerClip`: a treatment of everything beneath for its span,
     /// its chain one package at its defaults. With `sound`, of the mix.
@@ -971,6 +1016,7 @@ impl Command {
             Command::AddClipsInSequence { .. } => "Add clips",
             Command::AddTextClip { .. } => "Add title",
             Command::AddShapeClip { .. } => "Add shape",
+            Command::AddGraphic { .. } => "Add motion graphic",
             Command::AddLayerClip { .. } => "Add layer",
             Command::AddTransitionClip { .. } => "Add transition",
             Command::PlaceCaptions { .. } => "Add captions",
@@ -1278,6 +1324,17 @@ impl Ed<'_> {
             } => {
                 let id = self.add_shape(*start, *len, name, style.as_ref(), *lane, *above)?;
                 self.created_item(id);
+                Ok(())
+            }
+            C::AddGraphic { start, parts } => {
+                let mut first = None;
+                for part in parts {
+                    let id = self.add_graphic_part(*start, part)?;
+                    first = first.or(Some(id));
+                }
+                if let Some(id) = first {
+                    self.created_item(id);
+                }
                 Ok(())
             }
             C::AddLayerClip {

@@ -88,6 +88,8 @@ const BUILTIN_SOURCES: &[&str] = &[
     include_str!("../caption-styles/meatika.yellow/caption.toml"),
     include_str!("../caption-styles/meatika.black-bar/caption.toml"),
     include_str!("../caption-styles/meatika.white-card/caption.toml"),
+    include_str!("../caption-styles/meatika.noir/caption.toml"),
+    include_str!("../caption-styles/meatika.atelier/caption.toml"),
     include_str!("../caption-styles/meatika.heavy/caption.toml"),
     include_str!("../caption-styles/meatika.serif/caption.toml"),
     include_str!("../caption-styles/meatika.typewriter/caption.toml"),
@@ -764,13 +766,16 @@ mod tests {
     #[test]
     fn every_built_in_loads_and_classic_is_first_and_plain() {
         let builtins = builtins();
-        assert_eq!(builtins.len(), 48);
+        assert_eq!(builtins.len(), 50);
         assert_eq!(builtins[0].id, CLASSIC);
         assert!(builtins[0].look.word_looks.is_none(), "classic is plain");
         for package in builtins {
             assert!(package.builtin);
-            let key = package.name_key.as_deref().unwrap_or_default();
-            assert!(key.starts_with("captionStyle."), "{}", package.id);
+            // A style named in English everywhere, as ChatCut names its
+            // presets, has no key; one that is translated has one.
+            if let Some(key) = package.name_key.as_deref() {
+                assert!(key.starts_with("captionStyle."), "{}", package.id);
+            }
             assert!(!package.name("en").is_empty());
             assert_eq!(package.name("xx"), package.name("en"));
         }

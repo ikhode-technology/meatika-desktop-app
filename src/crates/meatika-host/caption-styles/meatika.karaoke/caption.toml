@@ -1,10 +1,8 @@
-# The line fills in as it is sung: what is still to come is dimmed, and
-# each word brightens as it is said and stays so.
+# Words fill in yellow as they are sung.
 format = 1
 
 [caption]
 id = "meatika.karaoke"
-name_key = "captionStyle.karaoke"
 [caption.names]
 en = "Karaoke"
 
@@ -39,17 +37,19 @@ vi = "Chữ được tô dần\nkhi hát"
 "zh-TW" = "隨著歌聲\n文字填滿"
 
 [layout]
-chars_per_line = 32
-lines = 1
-max_seconds = 4.0
+chars_per_line = 26
+lines = 2
+max_seconds = 2.6
 
 [look]
 font_family = "Hanken Grotesk"
 font_weight = 800
 color = "#ffffff"
 outline = "#000000"
-outline_width = 0.004
-shadow = true
+outline_width = 0.006
 
 [words.upcoming]
-opacity = 0.45
+opacity = 0.55
+
+[words.spoken]
+color = "#ffd60a"

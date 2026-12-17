@@ -1,9 +1,8 @@
-# A script that swings into place.
+# Script words that swing in on a hinge.
 format = 1
 
 [caption]
 id = "meatika.swing"
-name_key = "captionStyle.swing"
 [caption.names]
 en = "Swing"
 
@@ -38,19 +37,22 @@ vi = "Mỗi dòng\ntrượt vào"
 "zh-TW" = "每一行\n滑入畫面"
 
 [layout]
-chars_per_line = 24
-lines = 2
-max_seconds = 3.0
+chars_per_line = 20
+lines = 1
+words_per_line = 3
+max_seconds = 1.8
 
 [look]
 font_family = "Pacifico"
 font_weight = 400
-size = 1.05
+size = 1.3
 color = "#ffffff"
-outline = "#7c3aed"
-outline_width = 0.006
+shadow = true
+
+[words.spoken]
+color = "#f9a8d4"
 
 [card]
 in = "swing"
 out = "fade"
-seconds = 0.35
+seconds = 0.3

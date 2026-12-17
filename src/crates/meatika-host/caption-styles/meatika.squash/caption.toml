@@ -1,11 +1,11 @@
-# Chunky letters that squash and pop in.
+# Huge comic words, two at a time, that bounce.
 format = 1
 
 [caption]
 id = "meatika.squash"
-name_key = "captionStyle.squash"
+featured = true
 [caption.names]
-en = "Squash"
+en = "Bubble Pop"
 
 # The line its card shows, saying what the style does, by language.
 [caption.samples]
@@ -38,21 +38,28 @@ vi = "Mỗi từ\nbật lên"
 "zh-TW" = "每個詞\n跳出來"
 
 [layout]
-chars_per_line = 20
+chars_per_line = 12
 lines = 1
-words_per_line = 3
-max_seconds = 1.8
+words_per_line = 2
+max_seconds = 1.0
 
 [look]
-font_family = "Londrina Solid"
-font_weight = 900
-size = 1.25
+font_family = "Bangers"
+font_weight = 400
+size = 2.2
 case = "upper"
-color = "#ffe14d"
-outline = "#000000"
-outline_width = 0.01
+color = "#ffffff"
+outline = "#0a0a0a"
+outline_width = 0.014
+
+[words.spoken]
+color = "#ffec1a"
+
+[motion]
+kind = "bounce"
+seconds = 0.22
 
 [card]
 in = "squash"
-out = "pop"
-seconds = 0.25
+out = "fade"
+seconds = 0.2

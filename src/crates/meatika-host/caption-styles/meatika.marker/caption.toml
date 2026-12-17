@@ -1,11 +1,10 @@
-# A thick felt-tip hand.
+# Hand-scribbled words in ember orange.
 format = 1
 
 [caption]
 id = "meatika.marker"
-name_key = "captionStyle.marker"
 [caption.names]
-en = "Marker"
+en = "Ember Scribble"
 
 # The line its card shows, saying what the style does, by language.
 [caption.samples]
@@ -38,14 +37,19 @@ vi = "Viết\nbằng tay"
 "zh-TW" = "像是\n親手寫的"
 
 [layout]
-chars_per_line = 26
+chars_per_line = 20
 lines = 2
-max_seconds = 3.0
+words_per_line = 3
+max_seconds = 1.8
 
 [look]
 font_family = "Permanent Marker"
 font_weight = 400
-size = 1.1
+size = 1.2
+color = "#ff8a3d"
+outline = "#1a0b00"
+outline_width = 0.006
+shadow = true
+
+[words.spoken]
 color = "#ffffff"
-outline = "#000000"
-outline_width = 0.005

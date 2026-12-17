@@ -177,6 +177,35 @@ impl Ed<'_> {
         self.insert_item(item)
     }
 
+    /// One part of `addGraphic`, on the first free lane above everything
+    /// over its span: the parts before it are under it.
+    pub(crate) fn add_graphic_part(
+        &mut self,
+        start: Tick,
+        part: &super::GraphicPart,
+    ) -> Result<ItemId, CommandError> {
+        let start = floor_zero(start + part.delay);
+        let lane = self.lane_for(None, true, start, part.len)?;
+        let content = match &part.content {
+            super::GraphicContent::Title(title) => {
+                let mut title = title.clone();
+                title.words = crate::model::tidy_words(&title.content, &title.words);
+                Content::Title(title)
+            }
+            super::GraphicContent::Shape(style) => Content::Shape(style.clone()),
+        };
+        let mut item = Item::new(lane, start, part.len, content);
+        item.name = part.name.clone();
+        let finite = |value: f64, or: f64| if value.is_finite() { value } else { or };
+        item.picture.offset_x.value = finite(part.offset_x, 0.0).clamp(-3.0, 3.0);
+        item.picture.offset_y.value = finite(part.offset_y, 0.0).clamp(-3.0, 3.0);
+        item.picture.scale.value = finite(part.scale, 1.0).clamp(0.01, 20.0);
+        item.picture.rotation.value = finite(part.rotation, 0.0);
+        item.picture.opacity.value = finite(part.opacity, 1.0).clamp(0.0, 1.0);
+        item.picture.motion = part.motion.clone();
+        self.insert_item(item)
+    }
+
     /// `addLayerClip`.
     pub(crate) fn add_layer(
         &mut self,

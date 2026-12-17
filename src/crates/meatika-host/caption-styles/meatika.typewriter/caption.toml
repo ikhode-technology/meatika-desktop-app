@@ -1,9 +1,8 @@
-# Monospaced letters on a dark strip, like a typed note.
+# Monospace words on a dark strip.
 format = 1
 
 [caption]
 id = "meatika.typewriter"
-name_key = "captionStyle.typewriter"
 [caption.names]
 en = "Typewriter"
 
@@ -38,14 +37,14 @@ vi = "Rõ ràng, đậm nét,\ntừng dòng một"
 "zh-TW" = "清晰醒目，\n一行一行"
 
 [layout]
-chars_per_line = 32
+chars_per_line = 30
 lines = 2
-max_seconds = 3.5
+max_seconds = 2.6
 
 [look]
 font_family = "Google Sans Code"
 font_weight = 500
 size = 0.9
-color = "#f5f5f5"
-plate = "#000000a0"
+color = "#f5f5f4"
+plate = "#111111d9"
 plate_radius = 0.05

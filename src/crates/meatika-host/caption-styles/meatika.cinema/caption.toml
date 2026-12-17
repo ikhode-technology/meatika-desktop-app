@@ -1,12 +1,11 @@
-# Film subtitles: two calm lines, white with a soft shadow.
+# Film subtitles: light white words with a soft shadow.
 format = 1
 
 [caption]
 id = "meatika.cinema"
-name_key = "captionStyle.cinema"
 featured = true
 [caption.names]
-en = "Cinema"
+en = "Netflix"
 
 # The line its card shows, saying what the style does, by language.
 [caption.samples]
@@ -39,13 +38,13 @@ vi = "Y như\ntrong rạp phim"
 "zh-TW" = "就像\n在電影院"
 
 [layout]
-chars_per_line = 42
+chars_per_line = 38
 lines = 2
-max_seconds = 4.0
+max_seconds = 3.5
 
 [look]
 font_family = "Inter"
-font_weight = 600
-size = 0.9
+font_weight = 400
+size = 0.95
 color = "#ffffff"
 shadow = true

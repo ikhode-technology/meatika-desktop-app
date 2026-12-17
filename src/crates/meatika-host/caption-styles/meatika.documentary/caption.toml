@@ -1,11 +1,10 @@
-# Small, calm and low: for interviews and documentaries.
+# White words with a black outline, readable on anything.
 format = 1
 
 [caption]
 id = "meatika.documentary"
-name_key = "captionStyle.documentary"
 [caption.names]
-en = "Documentary"
+en = "White Outline"
 
 # The line its card shows, saying what the style does, by language.
 [caption.samples]
@@ -38,13 +37,13 @@ vi = "Nhẹ nhàng, tinh tế\nvà dễ đọc"
 "zh-TW" = "安靜低調\n易於閱讀"
 
 [layout]
-chars_per_line = 48
+chars_per_line = 30
 lines = 2
-max_seconds = 5.0
+max_seconds = 3.0
 
 [look]
 font_family = "Inter"
-font_weight = 500
-size = 0.75
-color = "#f0f0f0"
-shadow = true
+font_weight = 700
+color = "#ffffff"
+outline = "#000000"
+outline_width = 0.01

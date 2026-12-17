@@ -1,9 +1,8 @@
-# Three words at a time; each drops in and bounces, in cyan.
+# Three words at a time; each drops in and bounces.
 format = 1
 
 [caption]
 id = "meatika.bounce"
-name_key = "captionStyle.bounce"
 [caption.names]
 en = "Bounce"
 
@@ -46,6 +45,7 @@ max_seconds = 1.6
 [look]
 font_family = "Montserrat"
 font_weight = 900
+size = 1.0
 case = "upper"
 color = "#ffffff"
 outline = "#000000"

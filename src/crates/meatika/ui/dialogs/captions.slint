@@ -62,6 +62,10 @@ export global CaptionStyles {
     callback picked(id: string);
     callback group-changed(group: int);
     callback apply-all-changed(on: bool);
+    /// "Confirmed spelling": names, brands and numbers as they are to be
+    /// written, up to 500 characters.
+    in property <string> spelling;
+    callback spelling-edited(text: string);
 }
 
 
@@ -198,9 +202,11 @@ export component CaptionStylePicker inherits VerticalLayout {
 
     SegmentedControl {
         tabs: true;
-        options: [I18n.t("captions.groupAll"), I18n.t("captions.groupFeatured"), I18n.t("captions.groupPlain"), I18n.t("captions.groupAnimated"), I18n.t("captions.groupMine")];
-        current: CaptionStyles.group;
-        changed(index) => { CaptionStyles.group-changed(index); }
+        // ChatCut's tabs: Featured, Regular, Dynamic and your own. The
+        // groups count from 1; 0, every style at once, is not a tab.
+        options: [I18n.t("captions.groupFeatured"), I18n.t("captions.groupPlain"), I18n.t("captions.groupAnimated"), I18n.t("captions.groupMine")];
+        current: Math.max(0, CaptionStyles.group - 1);
+        changed(index) => { CaptionStyles.group-changed(index + 1); }
     }
 
     if CaptionStyles.has-captions: SwitchRow {
@@ -468,10 +474,13 @@ export component CaptionListSection inherits DialogSection {
         }
     }
 
+    // Two to a row, each half the panel: a narrow inspector keeps every
+    // button whole.
     HorizontalLayout {
         spacing: 6px;
-        alignment: start;
         Button {
+            horizontal-stretch: 1;
+            block: true;
             label: I18n.t("captions.splitAtCursor");
             glyph: Glyph.split;
             ghost: true;
@@ -479,36 +488,49 @@ export component CaptionListSection inherits DialogSection {
             clicked => { CaptionList.split(CaptionList.caret-row, CaptionList.caret); }
         }
         Button {
+            horizontal-stretch: 1;
+            block: true;
             label: I18n.t("captions.mergeWithNext");
             glyph: Glyph.merge;
             ghost: true;
             clicked => { CaptionList.merge(CaptionList.caret-row); }
         }
-        Button {
-            label: I18n.t("captions.keyword");
-            ghost: true;
-            enabled: CaptionList.caret-row >= 0;
-            clicked => { CaptionList.keyword(CaptionList.caret-row, CaptionList.caret); }
-        }
     }
 
     HorizontalLayout {
         spacing: 6px;
-        alignment: start;
         Button {
+            horizontal-stretch: 1;
+            block: true;
             label: I18n.t("captions.earlier");
             glyph: Glyph.chevron-left;
             ghost: true;
             clicked => { CaptionList.nudge(-0.1); }
         }
         Button {
+            horizontal-stretch: 1;
+            block: true;
             label: I18n.t("captions.later");
             glyph: Glyph.chevron-right;
             ghost: true;
             clicked => { CaptionList.nudge(0.1); }
         }
-        Rectangle { horizontal-stretch: 1; }
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
         Button {
+            horizontal-stretch: 1;
+            block: true;
+            label: I18n.t("captions.keyword");
+            glyph: Glyph.sparkle;
+            ghost: true;
+            enabled: CaptionList.caret-row >= 0;
+            clicked => { CaptionList.keyword(CaptionList.caret-row, CaptionList.caret); }
+        }
+        Button {
+            horizontal-stretch: 1;
+            block: true;
             label: I18n.t("common.delete");
             glyph: Glyph.trash;
             ghost: true;
@@ -523,7 +545,7 @@ export component CaptionListSection inherits DialogSection {
         spacing: 6px;
         alignment: start;
         Select {
-            width: 170px;
+            horizontal-stretch: 1;
             options: CaptionList.languages;
             current <=> CaptionList.language;
             enabled: !CaptionList.translating;
@@ -640,114 +662,155 @@ export component CaptionsForm inherits VerticalLayout {
 
         // The words typed, first; the switch under it takes them from a
         // voice instead, and the script folds away while it is on.
-        if !root.data.running && !root.from-voice: DialogSection {
+        // Where the words come from, as ChatCut asks it: what is said in
+        // the video, or a script typed here.
+        if !root.data.running: DialogSection {
             first: true;
-            title: I18n.t("common.script");
-            // The switch's heading sits right under the box, as close to
-            // it as this title is above it.
-            foot: 4px;
+            title: I18n.t("captions.wordsFrom");
 
-            // Scrolls past its bottom and is drawn taller by its corner.
-            script-box := ResizeBox {
-                content-height: script.preferred-height;
-                focused: script.has-focus;
+            SegmentedControl {
+                options: [I18n.t("captions.fromSpeech"), I18n.t("captions.fromScript")];
+                current: root.from-voice ? 0 : 1;
+                changed(index) => { root.voice-toggled(index == 0); }
+            }
 
-                script := TextInput {
+            if root.from-voice: VerticalLayout {
+                spacing: 6px;
+                DialogRow {
+                    label: I18n.t("common.audio");
+                    Select {
+                        options: root.data.sources;
+                        current: root.data.source;
+                        placeholder: I18n.t("captions.noVoiceOnTimeline");
+                        enabled: root.data.sources.length > 0;
+                        changed(index) => { root.source-changed(index); }
+                    }
+                }
+
+                DialogRow {
+                    label: I18n.t("common.model");
+                    Select {
+                        options: root.models;
+                        current: root.data.model;
+                        placeholder: I18n.t("common.noneInstalled");
+                        enabled: root.models.length > 0;
+                        changed(index) => { root.model-changed(index); }
+                    }
+                }
+
+                DialogRow {
+                    label: I18n.t("captions.language");
+                    Select {
+                        options: root.languages;
+                        current: root.data.language;
+                        enabled: !root.data.language-fixed && root.languages.length > 1;
+                        changed(index) => { root.language-changed(index); }
+                    }
+                }
+
+                if !root.data.ready: Text {
+                    text: I18n.t("captions.downloadTranscriberModelFirst");
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-prose;
+                    wrap: word-wrap;
+                }
+            }
+
+            if !root.from-voice: VerticalLayout {
+                script-box := ResizeBox {
+                    content-height: script.preferred-height;
+                    focused: script.has-focus;
+
+                    script := TextInput {
+                        x: 0;
+                        y: script-box.pad-y;
+                        width: script-box.view-width;
+                        height: Math.max(self.preferred-height, script-box.view-height);
+                        cursor-position-changed(at) => { script-box.reveal(at.y, self.font-size * 1.4); }
+                        text <=> root.draft;
+                        color: Theme.fg;
+                        font-size: Theme.fs-lg;
+                        single-line: false;
+                        wrap: word-wrap;
+                        selection-background-color: Theme.accent;
+                        selection-foreground-color: Theme.on-accent;
+                        changed has-focus => { root.typing = self.has-focus; }
+                        edited => { root.text-edited(self.text); }
+                        // Home and End are unbound in Slint on macOS and would
+                        // walk up to the window's playhead shortcuts.
+                        key-pressed(event) => {
+                            if (event.text == Key.Home) {
+                                self.set-selection-offsets(0, 0);
+                                return accept;
+                            }
+                            if (event.text == Key.End) {
+                                self.set-selection-offsets(1000000000, 1000000000);
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+
+                    if root.draft == "" && !script.has-focus: Text {
+                        x: 0;
+                        y: script-box.pad-y;
+                        text: I18n.t("captions.typeWordsPutScreen");
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-lg;
+                    }
+                }
+            }
+        }
+
+        // Names, brands and numbers as they are to be written.
+        if !root.data.running && root.from-voice: DialogSection {
+            title: I18n.t("captions.confirmedSpelling");
+
+            Text {
+                text: I18n.t("captions.confirmedSpellingHint");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                wrap: word-wrap;
+            }
+
+            spelling-box := ResizeBox {
+                content-height: spelling.preferred-height;
+                focused: spelling.has-focus;
+
+                spelling := TextInput {
                     x: 0;
-                    y: script-box.pad-y;
-                    width: script-box.view-width;
-                    height: Math.max(self.preferred-height, script-box.view-height);
-                    cursor-position-changed(at) => { script-box.reveal(at.y, self.font-size * 1.4); }
-                    text <=> root.draft;
+                    y: spelling-box.pad-y;
+                    width: spelling-box.view-width;
+                    height: Math.max(self.preferred-height, spelling-box.view-height);
+                    text: CaptionStyles.spelling;
                     color: Theme.fg;
-                    font-size: Theme.fs-lg;
+                    font-size: Theme.fs;
                     single-line: false;
                     wrap: word-wrap;
                     selection-background-color: Theme.accent;
                     selection-foreground-color: Theme.on-accent;
-                    changed has-focus => { root.typing = self.has-focus; }
-                    edited => { root.text-edited(self.text); }
-                    // Home and End are unbound in Slint on macOS and would
-                    // walk up to the window's playhead shortcuts.
-                    key-pressed(event) => {
-                        if (event.text == Key.Home) {
-                            self.set-selection-offsets(0, 0);
-                            return accept;
-                        }
-                        if (event.text == Key.End) {
-                            self.set-selection-offsets(1000000000, 1000000000);
-                            return accept;
-                        }
-                        return reject;
-                    }
+                    edited => { CaptionStyles.spelling-edited(self.text); }
                 }
 
-                if root.draft == "" && !script.has-focus: Text {
+                if spelling.text == "" && !spelling.has-focus: Text {
                     x: 0;
-                    y: script-box.pad-y;
-                    text: I18n.t("captions.typeWordsPutScreen");
+                    y: spelling-box.pad-y;
+                    text: I18n.t("captions.confirmedSpellingPlaceholder");
                     color: Theme.fg-dim;
-                    font-size: Theme.fs-lg;
+                    font-size: Theme.fs;
                 }
+            }
+
+            Text {
+                horizontal-alignment: right;
+                text: "\{spelling.text.character-count}/500";
+                color: spelling.text.character-count > 500 ? Theme.danger : Theme.fg-dim;
+                font-size: Theme.fs-sm;
             }
         }
 
-        // Or the words from a voice: on, the clip and the transcriber are
-        // under its switch, with no rule between it and the script above.
         if !root.data.running: DialogSection {
-            // No rule and no gap of its own: the script's short foot is
-            // all the room between the two.
-            first: true;
-            title: I18n.t("captions.transcribeClipVoice");
-            switchable: true;
-            on: root.from-voice;
-            open: root.from-voice;
-            switched(on) => { root.voice-toggled(on); }
-
-            DialogRow {
-                label: I18n.t("common.audio");
-                Select {
-                    options: root.data.sources;
-                    current: root.data.source;
-                    placeholder: I18n.t("captions.noVoiceOnTimeline");
-                    enabled: root.data.sources.length > 0;
-                    changed(index) => { root.source-changed(index); }
-                }
-            }
-
-            DialogRow {
-                label: I18n.t("common.model");
-                Select {
-                    options: root.models;
-                    current: root.data.model;
-                    placeholder: I18n.t("common.noneInstalled");
-                    enabled: root.models.length > 0;
-                    changed(index) => { root.model-changed(index); }
-                }
-            }
-
-            DialogRow {
-                label: I18n.t("captions.language");
-                Select {
-                    options: root.languages;
-                    current: root.data.language;
-                    enabled: !root.data.language-fixed && root.languages.length > 1;
-                    changed(index) => { root.language-changed(index); }
-                }
-            }
-
-            if !root.data.ready: Text {
-                text: I18n.t("captions.downloadTranscriberModelFirst");
-                color: Theme.fg-muted;
-                font-size: Theme.fs-prose;
-                wrap: word-wrap;
-            }
-        }
-
-        // The look first, by sight: every caption style drawn as it will
-        // be, the spoken word lit.
-        if !root.data.running: DialogSection {
-            title: I18n.t("textPanel.style");
+            title: I18n.t("captions.captionStyle");
 
             CaptionStylePicker {}
         }
@@ -874,7 +937,7 @@ export component CaptionsForm inherits VerticalLayout {
                     block: true;
                     ghost: true;
                     glyph: Glyph.import;
-                    label: I18n.t("captions.importSrt");
+                    label: I18n.t("captionTrack.import");
                     clicked => { root.import-srt(); }
                 }
 

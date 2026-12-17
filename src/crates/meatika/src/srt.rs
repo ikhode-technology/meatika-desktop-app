@@ -8,7 +8,7 @@ use meatika_doc::model::{LaneId, Model};
 
 use crate::doc_view::{self, Kind};
 
-pub use meatika_host::srt::{Cue, parse, write, write_vtt};
+pub use meatika_host::srt::{Cue, write, write_vtt};
 
 /// The titles of the sequence showing as cues, in the order they come up:
 /// those on `lane`, or on every lane with none named.

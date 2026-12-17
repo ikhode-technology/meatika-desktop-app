@@ -250,6 +250,7 @@ impl Studio {
         );
 
         let mut top = 0.0;
+        let mut caption_lanes = 0;
         sync(
             &models.tracks,
             doc_view::lanes(doc)
@@ -270,7 +271,20 @@ impl Studio {
                         !matches!(self.kind(clip), Kind::Audio | Kind::SoundLayer)
                     });
                     let shows_eye = !lane.visible || pictured || empty;
+                    let captions = lane.captions.is_some();
+                    let label = if captions {
+                        caption_lanes += 1;
+                        if caption_lanes == 1 {
+                            crate::i18n::t("captions.captions")
+                        } else {
+                            format!("{} {caption_lanes}", crate::i18n::t("captions.captions"))
+                        }
+                    } else {
+                        String::new()
+                    };
                     let row = TrackData {
+                        captions,
+                        label: label.into(),
                         id: key.as_str().into(),
                         visible: lane.visible,
                         muted: lane.muted,
@@ -343,6 +357,8 @@ impl Studio {
                         bars: marks.1,
                         has_audio: self.clip_has_sound(clip),
                         strip: self.strip_of(clip),
+                        caption: doc_view::lane(doc, clip.lane)
+                            .is_some_and(|lane| lane.captions.is_some()),
                     }
                 })
                 .collect(),

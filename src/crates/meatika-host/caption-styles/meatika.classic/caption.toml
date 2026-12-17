@@ -1,11 +1,10 @@
-# The plain caption: white, bold, outlined, one short line at a time.
+# White words, no box: the plain caption for talking heads.
 format = 1
 
 [caption]
 id = "meatika.classic"
-name_key = "captionStyle.classic"
 [caption.names]
-en = "Classic"
+en = "Plain"
 
 # The line its card shows, saying what the style does, by language.
 [caption.samples]
@@ -39,13 +38,11 @@ vi = "Rõ ràng, đậm nét,\ntừng dòng một"
 
 [layout]
 chars_per_line = 32
-lines = 1
+lines = 2
 max_seconds = 3.0
 
 [look]
-font_family = "Hanken Grotesk"
-font_weight = 700
+font_family = "Inter"
+font_weight = 500
 color = "#ffffff"
-outline = "#000000"
-outline_width = 0.005
 shadow = true

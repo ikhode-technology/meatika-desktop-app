@@ -1,11 +1,10 @@
-# Tall poster capitals, one short line.
+# Huge capitals; the spoken word in yellow.
 format = 1
 
 [caption]
 id = "meatika.poster"
-name_key = "captionStyle.poster"
 [caption.names]
-en = "Poster"
+en = "Big Yellow"
 
 # The line its card shows, saying what the style does, by language.
 [caption.samples]
@@ -38,17 +37,20 @@ vi = "To, đậm\nvà nổi bật"
 "zh-TW" = "大字醒目\n氣勢十足"
 
 [layout]
-chars_per_line = 20
-lines = 1
-words_per_line = 3
-max_seconds = 2.0
+chars_per_line = 14
+lines = 2
+words_per_line = 2
+max_seconds = 1.2
 
 [look]
 font_family = "Anton"
 font_weight = 400
-size = 1.4
+size = 2.0
 case = "upper"
 color = "#ffffff"
 outline = "#000000"
-outline_width = 0.006
+outline_width = 0.012
 shadow = true
+
+[words.spoken]
+color = "#fff200"

@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+// The Motion graphics shelf on the Text page: lower thirds, title cards,
+// social stickers, callouts, quotes and figures, each a card that plays
+// its parts in as the pointer rests on it, and a click to lay it on the
+// timeline at the playhead.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+
+/// One part of a card's picture: where it sits, what it is, and when it
+/// comes in. Places and sizes are shares of the card: across from its
+/// centre of its width, down from its centre of its height.
+export struct GraphicPartView {
+    /// 0 a box, 1 a round, 2 words, 3 a glyph standing for a figure.
+    kind: int,
+    x: float,
+    y: float,
+    /// A figure's width and height as shares of the card's height.
+    w: float,
+    h: float,
+    fill: color,
+    fill-to: color,
+    blended: bool,
+    filled: bool,
+    stroke: color,
+    stroke-w: float,
+    /// How round a box's corners are, 0 to 1.
+    radius: float,
+    text: string,
+    font: string,
+    /// The words' size as a share of the card's height.
+    size: float,
+    weight: int,
+    plate: color,
+    plated: bool,
+    /// When it comes in and how long it takes, shares of the play-in.
+    delay: float,
+    len: float,
+    /// Which way it arrives from: 0 in place, 1 from the left, 2 from
+    /// the right, 3 from below, 4 from above.
+    from: int,
+    rotation: float,
+}
+
+export struct GraphicCardData {
+    id: string,
+    name: string,
+    group: int,
+    parts: [GraphicPartView],
+}
+
+export global Graphics {
+    in property <[GraphicCardData]> cards;
+    /// The shelves' names, "All" first.
+    in property <[string]> groups;
+    /// The cards of the shelf picked, past "All".
+    in property <[GraphicCardData]> filtered;
+    /// A card clicked: laid at the playhead.
+    callback add(id: string);
+    /// A shelf picked: Rust fills `filtered` with its cards.
+    callback group-changed(group: int);
+}
+
+component GraphicCard inherits Rectangle {
+    in property <GraphicCardData> card;
+    callback clicked();
+
+    /// How far its parts have come in, 0 to 1: replayed from 0 each time
+    /// the pointer arrives, and whole while it is away.
+    property <float> t: 1;
+    property <length> card-w: self.width;
+    property <length> card-h: self.width * 9 / 16;
+
+    height: self.card-h + 24px;
+    border-radius: Theme.r;
+
+    changed hovered => {
+        if (self.hovered) {
+            self.t = 0;
+        }
+    }
+    property <bool> hovered: hit.has-hover;
+    Timer {
+        interval: 16ms;
+        running: root.hovered && root.t < 1;
+        triggered => { root.t = Math.min(1, root.t + 0.016 / 1.1); }
+    }
+
+    stage := Rectangle {
+        x: 0;
+        y: 0;
+        width: root.card-w;
+        height: root.card-h;
+        border-radius: Theme.r;
+        clip: true;
+        background: @linear-gradient(160deg, #2b3040 0%, #151821 100%);
+        border-width: 1px;
+        border-color: hit.has-hover ? Theme.accent : Theme.line;
+
+        for part in root.card.parts: Rectangle {
+            property <float> come: Math.clamp((root.t - part.delay) / Math.max(0.05, part.len), 0, 1);
+            // Eased out: quick at first, settling.
+            property <float> eased: 1 - (1 - self.come) * (1 - self.come) * (1 - self.come);
+            property <length> shift: (1 - self.eased) * root.card-h * 0.35;
+            property <length> pw: part.kind == 2 ? root.card-w : part.w * root.card-h;
+            property <length> ph: part.kind == 2 ? part.size * root.card-h * 1.6
+                : (part.h > 0 ? part.h * root.card-h : self.pw);
+            width: self.pw;
+            height: self.ph;
+            x: (0.5 + part.x) * root.card-w - self.pw / 2
+                + (part.from == 1 ? -self.shift : part.from == 2 ? self.shift : 0px);
+            y: (0.5 + part.y) * root.card-h - self.ph / 2
+                + (part.from == 3 ? self.shift : part.from == 4 ? -self.shift : 0px);
+            opacity: self.eased;
+
+            if part.kind == 0 || part.kind == 1: Rectangle {
+                border-radius: part.kind == 1 ? Math.min(self.width, self.height) / 2
+                    : part.radius * Math.min(self.width, self.height) / 2;
+                background: !part.filled ? transparent
+                    : part.blended ? @linear-gradient(90deg, part.fill 0%, part.fill-to 100%)
+                    : part.fill;
+                border-width: part.stroke-w * root.card-h;
+                border-color: part.stroke;
+            }
+            if part.kind == 2: Rectangle {
+                if part.plated: Rectangle {
+                    width: Math.min(parent.width, words.preferred-width + part.size * root.card-h * 0.8);
+                    height: part.size * root.card-h * 1.3;
+                    border-radius: part.size * root.card-h * 0.25;
+                    background: part.plate;
+                }
+                words := Text {
+                    text: part.text;
+                    font-family: part.font;
+                    font-size: Math.max(4px, part.size * root.card-h);
+                    font-weight: part.weight;
+                    color: part.fill;
+                    stroke: part.stroke;
+                    stroke-width: part.stroke-w * root.card-h;
+                    stroke-style: outside;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    transform-rotation: part.rotation * 1deg;
+                }
+            }
+            if part.kind == 3: Text {
+                width: parent.pw;
+                height: parent.ph;
+                text: part.text;
+                font-size: Math.max(4px, parent.ph * 0.9);
+                color: part.fill;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                transform-rotation: part.rotation * 1deg;
+            }
+        }
+    }
+
+    Text {
+        x: 2px;
+        y: root.card-h + 5px;
+        width: root.width - 4px;
+        text: root.card.name;
+        color: hit.has-hover ? Theme.fg : Theme.fg-muted;
+        font-size: Theme.fs-sm;
+        overflow: elide;
+    }
+
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component GroupChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> current;
+    callback clicked();
+    height: 24px;
+    width: chip-text.preferred-width + 20px;
+    border-radius: 12px;
+    background: root.current ? Theme.accent : (chip-hit.has-hover ? Theme.field-hover : Theme.field);
+    chip-text := Text {
+        text: root.label;
+        color: root.current ? Theme.on-accent : Theme.fg;
+        font-size: Theme.fs-sm;
+        font-weight: root.current ? 600 : 400;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    chip-hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component GraphicShelf inherits VerticalLayout {
+    in property <length> fill-height;
+    /// The shelf shown: 0 all, then each group in turn.
+    property <int> group: 0;
+    property <length> gap: 8px;
+    property <length> card-w: (self.width - 16px - self.gap) / 2;
+    padding: 8px;
+    spacing: 8px;
+
+    chips := Flickable {
+        height: 26px;
+        content-width: row.preferred-width;
+        row := HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for label[index] in Graphics.groups: GroupChip {
+                label: label;
+                current: index == root.group;
+                clicked => { root.group = index; }
+            }
+        }
+    }
+
+    Flickable {
+        vertical-stretch: 1;
+        min-height: 120px;
+        content-height: grid.preferred-height;
+        grid := VerticalLayout {
+            spacing: root.gap;
+            // Two to a row: even places on the left.
+            Rectangle {
+                height: (Math.ceil(root.shown-count / 2)) * (root.card-w * 9 / 16 + 24px + root.gap);
+                for card[index] in root.shown-cards: GraphicCard {
+                    width: root.card-w;
+                    x: Math.mod(index, 2) * (root.card-w + root.gap);
+                    y: Math.floor(index / 2) * (root.card-w * 9 / 16 + 24px + root.gap);
+                    card: card;
+                    clicked => { Graphics.add(card.id); }
+                }
+            }
+        }
+    }
+
+    property <[GraphicCardData]> shown-cards: root.group == 0 ? Graphics.cards : Graphics.filtered;
+    property <int> shown-count: root.shown-cards.length;
+    changed group => { Graphics.group-changed(root.group); }
+}

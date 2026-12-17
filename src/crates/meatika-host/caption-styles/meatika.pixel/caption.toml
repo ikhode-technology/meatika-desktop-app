@@ -1,9 +1,8 @@
-# Pixel letters, like an old game.
+# Pixel letters, like a game.
 format = 1
 
 [caption]
 id = "meatika.pixel"
-name_key = "captionStyle.pixel"
 [caption.names]
 en = "Pixel"
 
@@ -38,13 +37,14 @@ vi = "Rõ ràng, đậm nét,\ntừng dòng một"
 "zh-TW" = "清晰醒目，\n一行一行"
 
 [layout]
-chars_per_line = 26
+chars_per_line = 20
 lines = 2
-max_seconds = 3.0
+max_seconds = 2.0
 
 [look]
 font_family = "Pixelify Sans"
-font_weight = 600
+font_weight = 700
+size = 1.1
 color = "#ffffff"
 outline = "#000000"
-outline_width = 0.006
+outline_width = 0.008

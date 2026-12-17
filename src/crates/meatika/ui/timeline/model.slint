@@ -75,6 +75,12 @@ export struct TrackData {
     /// the header (so columns do not shift) but is dimmed. Empty lanes,
     /// hidden lanes, and any lane with picture keep it enabled.
     shows-eye: bool,
+    /// A caption lane: its header is the captions' own, with an on/off
+    /// switch for whether they show and are exported, and a menu.
+    captions: bool,
+    /// What a caption lane's header calls it: "Captions", or the language
+    /// a translation lane is in.
+    label: string,
 }
 
 /// A media item's filmstrip and the window of it one clip shows.
@@ -146,6 +152,8 @@ export struct ClipData {
     /// The frames a picture clip tiles along its body; `frames` is 0 when
     /// there are none yet.
     strip: StripData,
+    /// A caption on a caption lane: drawn as a caption card with its words.
+    caption: bool,
 }
 
 

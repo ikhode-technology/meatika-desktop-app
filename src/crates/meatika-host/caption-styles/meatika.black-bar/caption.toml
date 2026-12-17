@@ -1,12 +1,11 @@
-# White words on a dark bar, readable over anything.
+# The classic subtitle: whole lines on a black bar.
 format = 1
 
 [caption]
 id = "meatika.black-bar"
-name_key = "captionStyle.blackBar"
 featured = true
 [caption.names]
-en = "Black Bar"
+en = "Subtitle Bar"
 
 # The line its card shows, saying what the style does, by language.
 [caption.samples]
@@ -39,13 +38,14 @@ vi = "Nhẹ nhàng, tinh tế\nvà dễ đọc"
 "zh-TW" = "安靜低調\n易於閱讀"
 
 [layout]
-chars_per_line = 36
+chars_per_line = 34
 lines = 2
-max_seconds = 4.0
+max_seconds = 3.5
 
 [look]
 font_family = "Hanken Grotesk"
-font_weight = 600
+font_weight = 700
+size = 0.95
 color = "#ffffff"
-plate = "#000000c0"
+plate = "#000000c9"
 plate_radius = 0.12

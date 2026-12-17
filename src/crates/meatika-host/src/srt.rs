@@ -60,7 +60,10 @@ pub fn parse(text: &str) -> Vec<Cue> {
         let Some((start, end)) = timing(block[at]) else {
             continue;
         };
-        let words: Vec<&str> = block[at + 1..].iter().map(|line| line.trim_end()).collect();
+        let words: Vec<String> = block[at + 1..]
+            .iter()
+            .map(|line| untagged(line.trim_end()))
+            .collect();
         cues.push(Cue {
             start,
             end,
@@ -68,6 +71,125 @@ pub fn parse(text: &str) -> Vec<Cue> {
         });
     }
     cues
+}
+
+/// A line without the markup subtitle files put in it: `<i>`, `<b>`,
+/// WebVTT's `<c.yellow>` and word times `<00:01.500>`, and the `{...}`
+/// overrides of ASS.
+fn untagged(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut depth: Option<char> = None;
+    for c in line.chars() {
+        match (depth, c) {
+            (None, '<') => depth = Some('>'),
+            (None, '{') => depth = Some('}'),
+            (Some(close), c) if c == close => depth = None,
+            (Some(_), _) => {}
+            (None, c) => out.push(c),
+        }
+    }
+    out.trim().to_owned()
+}
+
+/// The subtitle formats read, by the extension a file is named with.
+pub const EXTENSIONS: [&str; 6] = ["srt", "vtt", "ass", "ssa", "lrc", "sbv"];
+
+/// Every cue in a subtitle file's text, read as the format its extension
+/// names: SubRip and WebVTT, ASS and SSA, LRC lyrics and YouTube's SBV.
+/// An extension not known is read as SubRip.
+pub fn parse_as(extension: &str, text: &str) -> Vec<Cue> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    match extension.to_ascii_lowercase().as_str() {
+        "ass" | "ssa" => parse_ass(text),
+        "lrc" => parse_lrc(text),
+        "sbv" => parse_sbv(text),
+        _ => parse(text),
+    }
+}
+
+/// ASS and SSA: each `Dialogue:` line of the events, its start and end
+/// the second and third fields and its words the last, `\N` a line break.
+fn parse_ass(text: &str) -> Vec<Cue> {
+    let mut fields = 10;
+    let mut cues = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(format) = line.strip_prefix("Format:") {
+            fields = format.split(',').count().max(3);
+            continue;
+        }
+        let Some(rest) = line.strip_prefix("Dialogue:") else {
+            continue;
+        };
+        let parts: Vec<&str> = rest.splitn(fields, ',').collect();
+        if parts.len() < fields {
+            continue;
+        }
+        let (Some(start), Some(end)) = (time(parts[1].trim()), time(parts[2].trim())) else {
+            continue;
+        };
+        let words = parts[fields - 1].replace("\\N", "\n").replace("\\n", "\n");
+        let lines: Vec<String> = words.lines().map(untagged).collect();
+        cues.push(Cue { start, end, text: lines.join("\n") });
+    }
+    cues.sort_by_key(|cue| cue.start);
+    cues
+}
+
+/// LRC lyrics: `[mm:ss.xx]` before each line, which lasts until the next
+/// one starts; the last, three seconds. Enhanced LRC's word times
+/// `<mm:ss.xx>` are left out.
+fn parse_lrc(text: &str) -> Vec<Cue> {
+    let mut timed: Vec<(Tick, String)> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        let mut rest = line;
+        let mut starts = Vec::new();
+        while let Some(inner) = rest.strip_prefix('[') {
+            let Some((stamp, after)) = inner.split_once(']') else {
+                break;
+            };
+            match time(stamp.trim()) {
+                Some(at) => starts.push(at),
+                None => break,
+            }
+            rest = after;
+        }
+        let words = untagged(rest);
+        for at in starts {
+            timed.push((at, words.clone()));
+        }
+    }
+    timed.sort_by_key(|(at, _)| *at);
+    let mut cues = Vec::new();
+    for (index, (start, words)) in timed.iter().enumerate() {
+        if words.is_empty() {
+            continue;
+        }
+        let end = timed
+            .get(index + 1)
+            .map(|(next, _)| *next)
+            .unwrap_or_else(|| Tick::new(start.get() + 3 * TICKS_PER_SECOND));
+        cues.push(Cue { start: *start, end, text: words.clone() });
+    }
+    cues
+}
+
+/// YouTube's SBV: a `0:00:01.000,0:00:03.000` line, then the words, then
+/// a blank line.
+fn parse_sbv(text: &str) -> Vec<Cue> {
+    let arrowed: String = text
+        .lines()
+        .map(|line| {
+            let line = line.trim_end_matches('\r');
+            match line.split_once(',') {
+                Some((from, to)) if time(from.trim()).is_some() && time(to.trim()).is_some() => {
+                    format!("{} --> {}", from.trim(), to.trim())
+                }
+                _ => line.to_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    parse(&arrowed)
 }
 
 /// The two times of a timing line, if it is one.
@@ -81,11 +203,13 @@ fn timing(line: &str) -> Option<(Tick, Tick)> {
 /// any number of digits, and the fraction fewer than three.
 fn time(text: &str) -> Option<Tick> {
     let (clock, fraction) = text.split_once([',', '.']).unwrap_or((text, "0"));
-    let mut parts = clock.split(':');
-    let (hours, minutes, seconds) = (parts.next()?, parts.next()?, parts.next()?);
-    if parts.next().is_some() {
-        return None;
-    }
+    let parts: Vec<&str> = clock.split(':').collect();
+    // WebVTT leaves the hours off a time under an hour: `01:02.345`.
+    let (hours, minutes, seconds) = match parts.as_slice() {
+        [h, m, s] => (*h, *m, *s),
+        [m, s] => ("0", *m, *s),
+        _ => return None,
+    };
     let number = |digits: &str| -> Option<i64> {
         (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
             .then(|| digits.parse().ok())
@@ -172,6 +296,25 @@ pub fn to_captions(cues: Vec<Cue>) -> Vec<meatika_doc::commands::Cue> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_subtitle_format_reads() {
+        let s = |ms: i64| Tick::new(ms * TICKS_PER_MS);
+        let vtt = "WEBVTT\n\n00:01.000 --> 00:02.500 align:start\n<c.yellow>Hello</c> <i>there</i>\n";
+        assert_eq!(parse_as("vtt", vtt), vec![Cue { start: s(1000), end: s(2500), text: "Hello there".into() }]);
+        let ass = "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.50,0:00:03.00,Default,,0,0,0,,{\\b1}Hi, you\\Nthere\n";
+        assert_eq!(parse_as("ass", ass), vec![Cue { start: s(1500), end: s(3000), text: "Hi, you\nthere".into() }]);
+        let lrc = "[ar:Someone]\n[00:01.00]First <00:01.50>line\n[00:04.00]Second\n";
+        assert_eq!(
+            parse_as("lrc", lrc),
+            vec![
+                Cue { start: s(1000), end: s(4000), text: "First line".into() },
+                Cue { start: s(4000), end: s(7000), text: "Second".into() },
+            ]
+        );
+        let sbv = "0:00:01.000,0:00:02.000\nOne\n\n0:00:02.000,0:00:03.000\nTwo\n";
+        assert_eq!(parse_as("sbv", sbv).len(), 2);
+    }
+
     use super::*;
 
     fn ms(millis: i64) -> Tick {

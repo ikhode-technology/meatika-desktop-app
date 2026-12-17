@@ -1,10 +1,8 @@
-# Three words at a time in capitals; each word pops in as it is said, in a
-# colour that changes from one caption to the next.
+# Each word pops in as it is said.
 format = 1
 
 [caption]
 id = "meatika.pop"
-name_key = "captionStyle.pop"
 [caption.names]
 en = "Pop"
 
@@ -39,30 +37,30 @@ vi = "Mỗi từ\nbật lên"
 "zh-TW" = "每個詞\n跳出來"
 
 [layout]
-chars_per_line = 24
+chars_per_line = 20
 lines = 1
 words_per_line = 3
-max_seconds = 2.5
+max_seconds = 1.5
 
 [look]
 font_family = "Hanken Grotesk"
-font_weight = 900
+font_weight = 800
 size = 1.15
-case = "upper"
 color = "#ffffff"
 outline = "#000000"
-outline_width = 0.007
-shadow = true
+outline_width = 0.008
 
 [words.spoken]
-color = "#36e26b"
-
-[words.keyword]
-color = "#ffd60a"
+color = "#22d3ee"
 
 [motion]
 kind = "pop"
-seconds = 0.18
+seconds = 0.14
+
+[card]
+in = "pop"
+out = "fade"
+seconds = 0.16
 
 [variety]
 spoken_colors = ["#36e26b", "#ffd60a", "#5ee0ff", "#ff5ca8"]

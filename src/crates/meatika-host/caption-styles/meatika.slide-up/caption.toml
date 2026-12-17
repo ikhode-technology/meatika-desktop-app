@@ -1,9 +1,8 @@
-# Each caption slides up into place and fades away.
+# Each line slides up into place.
 format = 1
 
 [caption]
 id = "meatika.slide-up"
-name_key = "captionStyle.slideUp"
 featured = true
 [caption.names]
 en = "Slide Up"
@@ -39,19 +38,22 @@ vi = "Mỗi dòng\ntrượt vào"
 "zh-TW" = "每一行\n滑入畫面"
 
 [layout]
-chars_per_line = 30
-lines = 1
-max_seconds = 3.0
+chars_per_line = 24
+lines = 2
+max_seconds = 2.2
 
 [look]
 font_family = "Hanken Grotesk"
 font_weight = 800
+size = 1.05
 color = "#ffffff"
 outline = "#000000"
 outline_width = 0.005
-shadow = true
+
+[words.spoken]
+color = "#a3e635"
 
 [card]
 in = "slide-up"
-out = "fade"
-seconds = 0.25
+out = "slide-up"
+seconds = 0.22

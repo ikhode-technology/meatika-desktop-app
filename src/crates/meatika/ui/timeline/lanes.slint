@@ -181,8 +181,8 @@ component Clip inherits Rectangle {
     callback hovered(x: length);
     callback hover-ended();
 
-    property <color> mark: Paint.mark(root.item.kind);
-    property <color> well: Paint.well(root.item.kind);
+    property <color> mark: root.item.caption ? Theme.kind-caption : Paint.mark(root.item.kind);
+    property <color> well: root.item.caption ? Theme.kind-caption-well : Paint.well(root.item.kind);
     property <Glyph> badge: Paint.badge(root.item.kind);
 
     /// The coloured name strip; the rest of the clip is its body. A title
@@ -200,7 +200,7 @@ component Clip inherits Rectangle {
     property <length> header-h: root.all-strip ? root.height : 17px;
     /// An all-strip clip wears its kind's mark before its name, the way a
     /// look or a title is told from a sound on the lanes at a glance.
-    property <bool> marked: root.all-strip;
+    property <bool> marked: root.all-strip && !root.item.caption;
     property <length> text-x: root.marked ? 22px : 7px;
     /// The `fx` chip: a square sized to the strip it sits in, capped so a
     /// tall filter bar wears a rounded square and not a tall pill. A video
@@ -517,13 +517,15 @@ component Clip inherits Rectangle {
             tint: Theme.clip-ink;
         }
 
-        if root.width > 30px: Text {
-            x: root.text-x;
+        if root.width > (root.item.caption ? 14px : 30px): Text {
+            x: root.item.caption ? 5px : root.text-x;
             y: 0;
-            width: parent.width - root.text-x - 7px
+            width: parent.width - (root.item.caption ? 10px : root.text-x + 7px)
                 - (root.item.fx && root.width > 60px ? root.chip-w + 6px : 0px);
             height: parent.height;
-            text: root.item.name;
+            // A caption card reads as its words, the way a caption track does.
+            text: root.item.caption && root.item.text-body != "" ? root.item.text-body : root.item.name;
+            font-weight: root.item.caption ? 600 : 400;
             color: Theme.clip-ink;
             font-size: Theme.fs-sm;
             vertical-alignment: center;

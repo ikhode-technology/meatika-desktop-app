@@ -22,3 +22,10 @@ on WebGPU. The original copyright lines are kept as the licence requires.
 Code under src/patches and any third_party folder is kept as upstream ships
 it apart from comments; it carries its own licences, listed in
 THIRD_PARTY_NOTICES.md.
+
+The caption style presets (colours, fonts and how their words are
+highlighted) and the kinds of motion-graphic templates on the Text page
+follow OpenChatCut (https://github.com/0xsline/OpenChatCut), licensed
+under the GNU Affero General Public License v3.0. No OpenChatCut code is
+included; the templates were redrawn as the editor's own titles and
+shapes.

@@ -1,10 +1,8 @@
-# Words fade in one by one as they are said.
+# Words appear as they are said.
 format = 1
 
 [caption]
 id = "meatika.reveal"
-name_key = "captionStyle.reveal"
-featured = true
 [caption.names]
 en = "Reveal"
 
@@ -39,16 +37,16 @@ vi = "Chữ hiện ra\nkhi được nói"
 "zh-TW" = "說到哪個字\n就出現哪個字"
 
 [layout]
-chars_per_line = 30
+chars_per_line = 22
 lines = 2
-max_seconds = 3.5
+words_per_line = 4
+max_seconds = 2.0
 
 [look]
 font_family = "Hanken Grotesk"
 font_weight = 800
+size = 1.05
 color = "#ffffff"
-outline = "#000000"
-outline_width = 0.004
 shadow = true
 
 [words.upcoming]
@@ -56,4 +54,4 @@ opacity = 0.0
 
 [motion]
 kind = "fade"
-seconds = 0.2
+seconds = 0.12

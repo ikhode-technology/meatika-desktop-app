@@ -12,6 +12,7 @@ import { Avatar, AvatarData } from "../primitives/avatar.slint";
 import { Rail } from "../inspector/controls.slint";
 import { Wave } from "../primitives/wave.slint";
 import { Fmt } from "../util.slint";
+import { Sounds } from "../workspace/audio-page.slint";
 
 // Text to speech: what the tray's Speak tool and File › Text to speech open.
 //
@@ -280,6 +281,8 @@ export global Speech {
     /// its own. Rust does the writing: the expression language has no way
     /// to cut a string at an offset.
     pure callback insert-tag(text: string, tag: string, at: int) -> string;
+    /// A voice's name holds the search, case aside.
+    pure callback voice-matches(name: string, query: string) -> bool;
     callback begin();
     callback cancel();
     /// The sample kept as a voice of the user's own: its name typed, a
@@ -534,6 +537,90 @@ component ResultRow inherits Rectangle {
 /// What the sheet and the pane both hold: the script, the voice, the
 /// sample, and the button - or, while a read runs, its progress. Read off
 /// the Speech global, so the two are one tool wherever it is shown.
+/// The voices as the website lists them: a search over a scrolling list,
+/// one row each with its avatar, its name and what it is, the chosen one
+/// ticked. A click picks.
+component VoiceList inherits VerticalLayout {
+    in property <[string]> names;
+    in property <[string]> details;
+    in property <[AvatarData]> avatars;
+    in property <int> current;
+    callback picked(index: int);
+
+    property <string> query;
+    property <length> row-h: 44px;
+    spacing: 6px;
+
+    if root.names.length > 6: Field {
+        value: root.query;
+        placeholder: I18n.t("speech.searchVoices");
+        edited(text) => { root.query = text; }
+    }
+
+    Rectangle {
+        height: Math.min(6.5 * root.row-h, root.names.length * root.row-h + 8px);
+        border-radius: Theme.r;
+        border-width: 1px;
+        border-color: Theme.line;
+        clip: true;
+
+        Flickable {
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                padding: 4px;
+                for name[index] in root.names: Rectangle {
+                    property <bool> shown: root.query == ""
+                        || Speech.voice-matches(name, root.query);
+                    property <bool> chosen: index == root.current;
+                    height: self.shown ? root.row-h : 0px;
+                    visible: self.shown;
+                    border-radius: Theme.r-sm;
+                    background: self.chosen ? Theme.accent.transparentize(0.85)
+                        : hit.has-hover ? Theme.field-hover : Colors.transparent;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 10px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            Avatar {
+                                size: 30px;
+                                data: index < root.avatars.length ? root.avatars[index] : { letter: "♪", hue: -1 };
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: name;
+                                color: Theme.fg;
+                                font-size: Theme.fs;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            if index < root.details.length && root.details[index] != "": Text {
+                                text: root.details[index];
+                                color: Theme.fg-muted;
+                                font-size: Theme.fs-sm;
+                                overflow: elide;
+                            }
+                        }
+                        if parent.chosen: VerticalLayout {
+                            alignment: center;
+                            Icon { glyph: Glyph.check; size: 14px; tint: Theme.accent; }
+                        }
+                    }
+                    hit := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.picked(index); }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component SpeechForm inherits VerticalLayout {
     /// The height to fill, so the composer sits at the bottom as the
     /// website's does: the pane's or the page's; zero fits the content.
@@ -618,6 +705,13 @@ export component SpeechForm inherits VerticalLayout {
     StepHeading {
         n: 1;
         title: I18n.t("speech.chooseVoice");
+        // Clone a voice from a recording, as the website's Add voice does.
+        if !root.running: Button {
+            glyph: Glyph.plus;
+            square: true;
+            ghost: true;
+            clicked => { Sounds.voice-import(); }
+        }
         if root.has-voice && root.data.ready && !root.running: Button {
             label: root.picking ? I18n.t("speech.done") : I18n.t("speech.change");
             ghost: true;
@@ -672,16 +766,14 @@ export component SpeechForm inherits VerticalLayout {
         // each with its avatar; and last, for a model that reads in a
         // recording, the way to read in one's own - the sample switch
         // below, found from where a voice is chosen.
-        if !root.data.use-sample: DialogRow {
-            label: I18n.t("speech.voice");
-            Select {
-                options: root.voices;
-                details: root.voice-details;
-                avatars: root.voice-avatars;
-                current: root.data.voice-count > 0 ? root.data.voice : -1;
-                placeholder: I18n.t("speech.none");
-                enabled: root.voices.length > 0;
-                changed(index) => { Speech.voice-changed(index); }
+        if !root.data.use-sample && root.voices.length > 0: VoiceList {
+            names: root.voices;
+            details: root.voice-details;
+            avatars: root.voice-avatars;
+            current: root.data.voice-count > 0 ? root.data.voice : -1;
+            picked(index) => {
+                Speech.voice-changed(index);
+                root.picking = false;
             }
         }
 

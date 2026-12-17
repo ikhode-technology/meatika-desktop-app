@@ -272,6 +272,20 @@ impl Studio {
         }
     }
 
+    /// A motion graphic from the Text page's Motion graphics shelf, at the
+    /// playhead: its parts on lanes over everything there, as one step,
+    /// the first of them selected.
+    pub fn place_graphic(&mut self, id: &str) {
+        let Some(template) = meatika_host::graphics::find(id) else {
+            log::warn!("graphics: no template is called {id}; nothing was placed");
+            return;
+        };
+        let start = doc_view::tick(f64::from(self.playhead.max(0.0)));
+        if let Some(created) = self.apply_making(meatika_host::graphics::command(&template, start)) {
+            self.selection = vec![created];
+        }
+    }
+
     /// Places a title in the look a preset names - "default" for the plain
     /// title - and, when the preset brings a font, registers the font on
     /// the project in the same step, so the painter finds it the first

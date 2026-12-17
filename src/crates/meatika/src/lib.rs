@@ -39,6 +39,7 @@ mod fonts;
 mod format;
 mod gpu;
 mod grading;
+mod graphics_shelf;
 mod host;
 mod i18n;
 mod keymap;
@@ -358,11 +359,29 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         && paths
                             .iter()
                             .all(|path| meatika_host::sounds::is_sound(path));
+                    // A subtitle file dropped in becomes captions, as
+                    // ChatCut's "Import as Captions" makes it.
+                    let subtitles = !paths.is_empty()
+                        && paths.iter().all(|path| {
+                            path.extension()
+                                .and_then(|ext| ext.to_str())
+                                .is_some_and(|ext| {
+                                    meatika_host::srt::EXTENSIONS
+                                        .iter()
+                                        .any(|known| ext.eq_ignore_ascii_case(known))
+                                })
+                        });
                     if studio.on_start {
                         // On the launch screen there is no project to
                         // import into: a dropped project opens, and media
                         // starts one.
                         studio.handle(Msg::Start(StartMsg::Dropped(paths)));
+                    } else if subtitles {
+                        for path in paths {
+                            studio.handle(Msg::Captions(
+                                crate::panes::captions::CaptionsMsg::ImportSrtFrom(path),
+                            ));
+                        }
                     } else if to_library {
                         studio.handle(Msg::Sounds(SoundsMsg::Import(paths)));
                     } else {
@@ -1387,6 +1406,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_track_removed(on_window!(|state, row: i32| {
         state.ask_remove_track(row);
     }));
+    editor.on_track_caption_action(on_window!(|state, row: i32, action: SharedString| {
+        state.handle(Msg::Captions(crate::panes::captions::CaptionsMsg::TrackAction(
+            row,
+            action.to_string(),
+        )));
+    }));
 
     // ── the gestures ──
     editor.on_clip_pressed(on_lanes!(|state,
@@ -1833,6 +1858,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         styles.on_apply_all_changed(on_window!(|state, on: bool| {
             state.handle(Msg::Captions(M::ApplyAllToggled(on)));
         }));
+        styles.on_spelling_edited(on_window!(|state, text: SharedString| {
+            state.handle(Msg::Captions(M::SpellingEdited(text.to_string())));
+        }));
         use crate::panes::captions::HighlightEdit as H;
         let colour = |c: slint::Color| meatika_doc::model::Color {
             r: c.red(),
@@ -1876,6 +1904,26 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<SourcePreview>().on_closed(on_window!(|state| {
         state.close_source();
     }));
+
+    // ── the Text page's Motion graphics ──
+    {
+        let shelf = app.global::<crate::ui::Graphics>();
+        let all = graphics_shelf::cards();
+        shelf.set_groups(ModelRc::new(VecModel::from(graphics_shelf::groups())));
+        shelf.set_cards(ModelRc::new(VecModel::from(all.clone())));
+        let weak = app.as_weak();
+        shelf.on_group_changed(move |group: i32| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let picked: Vec<_> = all.iter().filter(|card| card.group == group).cloned().collect();
+            app.global::<crate::ui::Graphics>()
+                .set_filtered(ModelRc::new(VecModel::from(picked)));
+        });
+        shelf.on_add(on_window!(|state, id: SharedString| {
+            state.place_graphic(id.as_str());
+        }));
+    }
 
     // ── the library's Audio page ──
     {
@@ -2931,6 +2979,10 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<Speech>()
         .on_insert_tag(|text: SharedString, tag: SharedString, at: i32| {
             panes::speech::insert_tag(text.as_str(), tag.as_str(), at.max(0) as usize).into()
+        });
+    app.global::<Speech>()
+        .on_voice_matches(|name: SharedString, query: SharedString| {
+            name.to_lowercase().contains(query.trim().to_lowercase().as_str())
         });
     app.global::<Speech>().on_begin(on_window!(|state| {
         state.handle(Msg::Speech(SpeechMsg::Begin));

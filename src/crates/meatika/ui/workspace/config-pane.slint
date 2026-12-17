@@ -20,7 +20,7 @@ import {
 } from "../inspector/grading.slint";
 import { TextPanel } from "../inspector/text-panel.slint";
 import { ShapePanel } from "../inspector/shape-panel.slint";
-import { CaptionList, CaptionListSection } from "../dialogs/captions.slint";
+import { CaptionList, CaptionListSection, CaptionStylePicker } from "../dialogs/captions.slint";
 import {
     ClipField, ClipKind, ClipTextField, SelectedClipData, SelectedTransitionData,
 } from "../timeline/model.slint";
@@ -152,11 +152,14 @@ export component ConfigPane inherits Rectangle {
     property <bool> on-transition: root.transition.present && !root.has-selection;
     /// The captions' own inspector is up: the Library is on its Captions
     /// page and what is selected, if anything, is a caption.
-    property <bool> caption-mode: CaptionList.inspecting && !root.on-transition
-        && (!root.has-selection || CaptionList.on-caption);
-    /// 0 the caption list, 1 the selected caption's text.
+    property <bool> caption-mode: !root.on-transition
+        && ((CaptionList.inspecting && !root.has-selection) || CaptionList.on-caption);
+    /// The captions' tabs, as ChatCut has them: 0 Content (the caption
+    /// list, find and replace, split and merge), 1 Style (the look), 2
+    /// Preset (the style gallery).
     property <int> caption-tab: 0;
     property <bool> caption-list-shown: root.caption-mode && (root.caption-tab == 0 || !root.has-selection);
+    property <bool> caption-preset-shown: root.caption-mode && root.has-selection && root.caption-tab == 2;
     in property <string> project-name: I18n.t("common.untitledProject");
     in property <string> project-folder: "—";
     /// The active timeline, whose frame, rate and duration the rows below
@@ -749,7 +752,7 @@ export component ConfigPane inherits Rectangle {
                     alignment: center;
                     SegmentedControl {
                         tabs: true;
-                        options: [I18n.t("captions.captionList"), I18n.t("common.text")];
+                        options: [I18n.t("captions.tabContent"), I18n.t("captions.tabStyle"), I18n.t("captions.tabPreset")];
                         current <=> root.caption-tab;
                     }
                 }
@@ -847,7 +850,17 @@ export component ConfigPane inherits Rectangle {
         // tabs: on the panel itself, so it reads as a place inside the tab
         // and not a second row of tabs. One section needs no strip: the tab
         // already says where you are.
-        if root.has-selection && !root.caption-list-shown && root.sections.length > 1: Rectangle {
+        if root.caption-preset-shown: PaneBody {
+            padding: 0px;
+            PaneScroll {
+                VerticalLayout {
+                    padding: Theme.pad;
+                    CaptionStylePicker {}
+                }
+            }
+        }
+
+        if root.has-selection && !root.caption-list-shown && !root.caption-preset-shown && root.sections.length > 1: Rectangle {
             height: 40px;
             background: Theme.panel;
 
@@ -881,7 +894,7 @@ export component ConfigPane inherits Rectangle {
             }
         }
 
-        if root.has-selection && !root.caption-list-shown: PaneBody {
+        if root.has-selection && !root.caption-list-shown && !root.caption-preset-shown: PaneBody {
             // No padding: the inspector rows carry their own 14px inset, and
             // sections run edge to edge so their hairlines reach both sides.
             padding: 0px;

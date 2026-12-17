@@ -1,12 +1,11 @@
-# Bold capitals; the spoken word grows big and yellow.
+# Heavy black capitals that slam in.
 format = 1
 
 [caption]
 id = "meatika.impact"
-name_key = "captionStyle.impact"
 featured = true
 [caption.names]
-en = "Impact"
+en = "Impact II"
 
 # The line its card shows, saying what the style does, by language.
 [caption.samples]
@@ -39,24 +38,29 @@ vi = "Từ đang nói\nsáng lên"
 "zh-TW" = "正在說的詞\n亮起來"
 
 [layout]
-chars_per_line = 20
-lines = 2
-words_per_line = 3
-max_seconds = 1.8
+chars_per_line = 14
+lines = 1
+words_per_line = 2
+max_seconds = 1.1
 
 [look]
 font_family = "Archivo Black"
 font_weight = 400
-size = 1.2
+size = 1.6
 case = "upper"
 color = "#ffffff"
 outline = "#000000"
-outline_width = 0.01
+outline_width = 0.012
+shadow = true
 
 [words.spoken]
-color = "#ffd60a"
-scale = 1.25
+color = "#ff3b30"
 
 [motion]
 kind = "pop"
-seconds = 0.14
+seconds = 0.1
+
+[card]
+in = "zoom-out"
+out = "fade"
+seconds = 0.12

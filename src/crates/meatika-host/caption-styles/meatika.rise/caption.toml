@@ -1,9 +1,8 @@
-# Each word rises into place as it is said.
+# Words rise into place one by one.
 format = 1
 
 [caption]
 id = "meatika.rise"
-name_key = "captionStyle.rise"
 [caption.names]
 en = "Rise"
 
@@ -38,14 +37,15 @@ vi = "Chữ hiện ra\nkhi được nói"
 "zh-TW" = "說到哪個字\n就出現哪個字"
 
 [layout]
-chars_per_line = 26
-lines = 1
-max_seconds = 2.5
+chars_per_line = 22
+lines = 2
+words_per_line = 4
+max_seconds = 2.0
 
 [look]
 font_family = "Space Grotesk"
 font_weight = 700
-size = 1.1
+size = 1.05
 color = "#ffffff"
 shadow = true
 
@@ -54,4 +54,4 @@ opacity = 0.0
 
 [motion]
 kind = "rise"
-seconds = 0.2
+seconds = 0.22

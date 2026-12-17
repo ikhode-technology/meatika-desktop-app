@@ -1992,26 +1992,30 @@ impl Studio {
         );
         sync(&models.caption_languages, self.captions.language_rows(self));
         let captions = self.captions.data(self);
-        // The caption list, while the panel showing it is up.
-        if self.captions.shown || self.captions.open {
+        // Whether what is selected is captions, every one of it: the
+        // inspector is then the captions' own, with its Content, Style and
+        // Preset tabs, wherever the library is.
+        let on_caption = {
+            let doc = self.doc();
+            !self.selection.is_empty()
+                && self.selection.iter().all(|id| {
+                    crate::doc_view::parse::<meatika_doc::model::ItemId>(id)
+                        .and_then(|id| doc.items.get(id))
+                        .and_then(|item| doc.lanes.get(item.lane))
+                        .is_some_and(|lane| lane.captions.is_some())
+                })
+        };
+        // The caption list, while a panel showing it is up.
+        if self.captions.shown || self.captions.open || on_caption {
             sync(&models.caption_rows, self.captions.list_data(self));
         }
         // The inspector is the captions' own while the Library's Captions
-        // page is up, with nothing selected or a caption.
+        // page is up with nothing selected, or while captions are selected.
         {
             let list = app.global::<crate::ui::CaptionList>();
             if list.get_inspecting() != self.captions.shown {
                 list.set_inspecting(self.captions.shown);
             }
-            let doc = self.doc();
-            let on_caption = self
-                .sole_selection()
-                .and_then(|id| {
-                    doc.items
-                        .get(crate::doc_view::parse::<meatika_doc::model::ItemId>(&id)?)
-                })
-                .and_then(|item| doc.lanes.get(item.lane))
-                .is_some_and(|lane| lane.captions.is_some());
             if list.get_on_caption() != on_caption {
                 list.set_on_caption(on_caption);
             }
@@ -2041,6 +2045,9 @@ impl Studio {
         let styles_global = app.global::<crate::ui::CaptionStyles>();
         if styles_global.get_picked_id().as_str() != picked {
             styles_global.set_picked_id(picked.into());
+        }
+        if styles_global.get_spelling().as_str() != self.captions.spelling {
+            styles_global.set_spelling(self.captions.spelling.as_str().into());
         }
         if styles_global.get_group() != self.captions.group {
             styles_global.set_group(self.captions.group);

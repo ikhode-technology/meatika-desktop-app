@@ -68,6 +68,9 @@ pub enum CaptionsMsg {
     /// Row in the list of clips with sound.
     SourceChanged(i32),
     TextEdited(String),
+    /// The "Confirmed spelling" box: names, brands and numbers as they are
+    /// to be written.
+    SpellingEdited(String),
     ModelChanged(i32),
     /// Row in the language list: 0 is "Auto-detect", then
     /// [`meatika_speech::transcribe::LANGUAGES`] in its order.
@@ -155,6 +158,10 @@ pub enum CaptionsMsg {
     Highlight(HighlightEdit),
     /// The player's captions button: every caption lane shown, or hidden.
     ToggleShown,
+    /// A caption lane's header menu, by the lane's row: "style" and
+    /// "translate" choose its captions and turn to the Captions page,
+    /// "export" and "import" are the subtitle file's two ways.
+    TrackAction(i32, String),
     /// Every caption of a lane translated into the language at this row
     /// of [`TRANSLATE_LANGUAGES`].
     Translate(i32),
@@ -389,13 +396,74 @@ pub struct CaptionsPane {
     list_selected: Vec<ItemId>,
     /// The row last clicked in it, which a Shift-click selects from.
     list_anchor: Option<usize>,
-    /// The caption styles' group the grid shows: 0 all, 1 featured, 2
-    /// plain, 3 animated, 4 the user's own.
+    /// The caption styles' group the grid shows: 0 and 1 featured, 2
+    /// regular, 3 dynamic, 4 the user's own.
     pub group: i32,
     /// A style picked restyles only the captions selected, not all.
     pub selected_only: bool,
     /// A translation is on its way.
     pub translating: bool,
+    /// Words whose spelling the person confirmed (names, brands, numbers),
+    /// up to 500 characters: whisper is told them, and every caption
+    /// heard spells them so.
+    pub spelling: String,
+}
+
+/// The most of "Confirmed spelling" kept, as ChatCut has it.
+pub const SPELLING_MAX: usize = 500;
+
+/// The confirmed words, one per comma or line.
+fn spelling_terms(spelling: &str) -> Vec<&str> {
+    spelling
+        .split([',', '\n', ';'])
+        .map(str::trim)
+        .filter(|term| !term.is_empty())
+        .collect()
+}
+
+/// Every word heard that is a confirmed word but for its letters' case,
+/// spelled as confirmed; a confirmed phrase, in each caption's line.
+fn confirm_spelling(segments: &mut [Segment], spelling: &str) {
+    let terms = spelling_terms(spelling);
+    if terms.is_empty() {
+        return;
+    }
+    let bare = |word: &str| -> (usize, usize) {
+        let start = word.len() - word.trim_start_matches(|c: char| !c.is_alphanumeric()).len();
+        let end = word.trim_end_matches(|c: char| !c.is_alphanumeric()).len();
+        (start, end.max(start))
+    };
+    for segment in segments {
+        for word in &mut segment.words {
+            let (start, end) = bare(&word.text);
+            if let Some(term) = terms
+                .iter()
+                .find(|term| term.to_lowercase() == word.text[start..end].to_lowercase())
+            {
+                word.text = format!("{}{term}{}", &word.text[..start], &word.text[end..]);
+            }
+        }
+        for term in &terms {
+            let lower = segment.text.to_lowercase();
+            let wanted = term.to_lowercase();
+            if wanted.len() != term.len() || lower.len() != segment.text.len() {
+                continue;
+            }
+            let mut at = 0;
+            while let Some(found) = lower[at..].find(&wanted) {
+                let from = at + found;
+                let to = from + wanted.len();
+                let edge = |i: usize| -> bool {
+                    segment.text[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric())
+                };
+                let after = segment.text[to..].chars().next().is_none_or(|c| !c.is_alphanumeric());
+                if edge(from) && after {
+                    segment.text.replace_range(from..to, term);
+                }
+                at = to;
+            }
+        }
+    }
 }
 
 /// Whether `style` is in the grid's `group`.
@@ -406,12 +474,13 @@ pub fn in_group(style: &meatika_host::caption_styles::CaptionPackage, group: i32
         .as_ref()
         .is_some_and(|looks| looks.motion.is_some() || looks.variety.is_some())
         || style.motion != meatika_doc::model::Motion::default();
+    // ChatCut's tabs: Featured (where the grid opens), Regular, Dynamic
+    // and the person's own presets.
     match group {
-        1 => style.featured,
-        2 => !animated,
-        3 => animated,
+        2 => style.builtin && !animated,
+        3 => style.builtin && animated,
         4 => !style.builtin,
-        _ => true,
+        _ => style.featured,
     }
 }
 
@@ -514,11 +583,12 @@ impl CaptionsPane {
                 }
                 let windows = subject.as_ref().map_or(0.0, |subject| subject.windows);
                 match result {
-                    Ok(segments) => {
+                    Ok(mut segments) => {
                         let Some(subject) = subject else {
                             self.running = false;
                             return;
                         };
+                        confirm_spelling(&mut segments, &self.spelling);
                         // Each caption with its words timed, where they
                         // were heard.
                         let layout = caption_layout(studio, self.split);
@@ -573,7 +643,7 @@ impl CaptionsPane {
             // `host::after_dialog`.
             CaptionsMsg::ImportSrt => crate::host::pick_files_then(
                 t("captions.importSrt"),
-                Some((t("captions.subRipSubtitles"), &["srt"])),
+                Some((t("captions.subtitleFiles"), &meatika_host::srt::EXTENSIONS)),
                 |studio, _, _, paths| {
                     if let Some(path) = paths.into_iter().next() {
                         studio.handle(Msg::Captions(CaptionsMsg::ImportSrtFrom(path)));
@@ -581,6 +651,21 @@ impl CaptionsPane {
                 },
             ),
             CaptionsMsg::ImportSrtFrom(path) => self.import_srt(studio, &path),
+            CaptionsMsg::SpellingEdited(text) => {
+                self.spelling = text.chars().take(SPELLING_MAX).collect();
+            }
+            CaptionsMsg::TrackAction(row, action) => match action.as_str() {
+                "export" => self.ask_export_srt(studio),
+                "import" => self.update(CaptionsMsg::ImportSrt, studio),
+                _ => {
+                    if let Some(lane) = studio.row_track(row) {
+                        studio.selection = doc_view::on_lane(studio.doc(), lane)
+                            .map(|(id, _)| id.to_string())
+                            .collect();
+                    }
+                    self.show_in_library(studio);
+                }
+            },
             CaptionsMsg::ExportSrt => self.ask_export_srt(studio),
             CaptionsMsg::ExportSrtTo(path) => self.export_srt(studio, &path),
             CaptionsMsg::ListClicked {
@@ -950,7 +1035,10 @@ impl CaptionsPane {
     fn import_srt(&mut self, studio: &mut Studio, path: &Path) {
         let cues = std::fs::read(path)
             .map_err(|error| error.to_string())
-            .map(|bytes| srt::parse(&String::from_utf8_lossy(&bytes)));
+            .map(|bytes| {
+                let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("srt");
+                meatika_host::srt::parse_as(extension, &String::from_utf8_lossy(&bytes))
+            });
         let cues = match cues {
             Ok(cues) => cues,
             Err(error) => {
@@ -1012,11 +1100,11 @@ impl CaptionsPane {
                     &title,
                     &folder,
                     &name,
-                    (family.as_str(), &["srt", "vtt"]),
+                    (family.as_str(), &["srt", "vtt", "txt"]),
                 )?;
                 Some(
                     if chosen.extension().is_some_and(|ext| {
-                        ext.eq_ignore_ascii_case("srt") || ext.eq_ignore_ascii_case("vtt")
+                        ["srt", "vtt", "txt"].iter().any(|known| ext.eq_ignore_ascii_case(known))
                     }) {
                         chosen
                     } else {
@@ -1041,7 +1129,21 @@ impl CaptionsPane {
         let vtt = path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("vtt"));
-        let text = if vtt { srt::write_vtt(&cues) } else { srt::write(&cues) };
+        // And .txt the words alone, a caption a line, as ChatCut writes it.
+        let txt = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"));
+        let text = if vtt {
+            srt::write_vtt(&cues)
+        } else if txt {
+            cues.iter()
+                .map(|cue| cue.text.replace('\n', " "))
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n"
+        } else {
+            srt::write(&cues)
+        };
         if let Err(error) = std::fs::write(path, text) {
             log::warn!(
                 "captions: writing the subtitles to {} failed: {error}; nothing was exported",
@@ -1122,6 +1224,7 @@ impl CaptionsPane {
                 .filter(|code| language_row(Some(code)) > 0),
             timings: std::mem::take(&mut self.timings),
             shown: self.shown,
+            spelling: std::mem::take(&mut self.spelling),
             ..CaptionsPane::default()
         };
     }
@@ -1318,6 +1421,7 @@ impl CaptionsPane {
             return Err(t("captions.downloadTranscriberModelFirst"));
         };
         let request = meatika_speech::transcribe::TranscribeRequest {
+            prompt: Some(spelling_terms(&self.spelling).join(", ")),
             path: media.path.clone(),
             audio_stream: stream,
             source_start: doc_view::in_point_s(&clip),
@@ -1882,7 +1986,7 @@ mod tests {
     /// file's own cues.
     #[test]
     fn imported_srt_preserves_short_cues_and_multiline_text() {
-        let cues = crate::srt::parse(
+        let cues = meatika_host::srt::parse(
             "1\n00:00:01,000 --> 00:00:01,100\nOlá\nAção\n\n2\n00:00:02,000 --> 00:00:03,000\nFim\n",
         );
         let commands = super::srt_commands(cues.clone(), (0.35, 0.04), None);
@@ -1890,7 +1994,7 @@ mod tests {
         let mut bench = crate::doc_view::bench::Bench::new();
         bench.apply(&meatika_doc::commands::Command::Batch { commands });
         let exported = crate::srt::write(&crate::srt::title_cues(bench.doc(), None));
-        assert_eq!(crate::srt::parse(&exported), cues);
+        assert_eq!(meatika_host::srt::parse(&exported), cues);
         assert_eq!(crate::srt::title_cues(bench.doc(), None).len(), 2);
     }
 

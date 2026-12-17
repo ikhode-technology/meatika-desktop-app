@@ -1,11 +1,10 @@
-# A golden script for warm, happy moments.
+# Elegant gold serif; the spoken word on gold.
 format = 1
 
 [caption]
 id = "meatika.gold"
-name_key = "captionStyle.gold"
 [caption.names]
-en = "Gold"
+en = "Luxe Serif"
 
 # The line its card shows, saying what the style does, by language.
 [caption.samples]
@@ -38,15 +37,18 @@ vi = "Viết\nbằng tay"
 "zh-TW" = "像是\n親手寫的"
 
 [layout]
-chars_per_line = 26
+chars_per_line = 24
 lines = 2
-max_seconds = 3.0
+words_per_line = 4
+max_seconds = 2.2
 
 [look]
-font_family = "Lobster"
+font_family = "DM Serif Display"
 font_weight = 400
-size = 1.15
-color = "#ffcf5a"
-outline = "#3b2500"
-outline_width = 0.004
+size = 1.0
+color = "#f8e8c6"
 shadow = true
+
+[words.spoken]
+color = "#17110a"
+plate = "#f8e8c6eb"

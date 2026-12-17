@@ -1,10 +1,8 @@
-# One word at a time, big and in capitals: each word pops in fast as it
-# is said, and the next takes its place.
+# The spoken word flashes bright.
 format = 1
 
 [caption]
 id = "meatika.flash"
-name_key = "captionStyle.flash"
 [caption.names]
 en = "Flash"
 
@@ -39,21 +37,27 @@ vi = "Từng chữ\nmột"
 "zh-TW" = "一次\n一個詞"
 
 [layout]
-chars_per_line = 16
+chars_per_line = 20
 lines = 1
-words_per_line = 1
-max_seconds = 1.0
+words_per_line = 3
+max_seconds = 1.5
 
 [look]
 font_family = "Hanken Grotesk"
 font_weight = 900
-size = 1.4
+size = 1.15
 case = "upper"
+color = "#d4d4d8"
+
+[words.spoken]
 color = "#ffffff"
-outline = "#000000"
-outline_width = 0.008
-shadow = true
+scale = 1.15
 
 [motion]
 kind = "pop"
-seconds = 0.12
+seconds = 0.08
+
+[card]
+loop = "flicker"
+lap = 0.8
+amount = 0.3

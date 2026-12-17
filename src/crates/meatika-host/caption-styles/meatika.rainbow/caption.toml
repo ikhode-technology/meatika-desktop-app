@@ -1,9 +1,8 @@
-# Every caption's spoken word in a new bright colour.
+# Every spoken word in a new colour.
 format = 1
 
 [caption]
 id = "meatika.rainbow"
-name_key = "captionStyle.rainbow"
 [caption.names]
 en = "Rainbow"
 
@@ -38,27 +37,26 @@ vi = "Mỗi từ\nbật lên"
 "zh-TW" = "每個詞\n跳出來"
 
 [layout]
-chars_per_line = 22
+chars_per_line = 18
 lines = 1
 words_per_line = 3
-max_seconds = 1.8
+max_seconds = 1.5
 
 [look]
 font_family = "Londrina Solid"
 font_weight = 900
-size = 1.2
+size = 1.4
 case = "upper"
 color = "#ffffff"
 outline = "#000000"
-outline_width = 0.008
+outline_width = 0.01
 
 [words.spoken]
-scale = 1.12
+scale = 1.1
 
 [motion]
-kind = "pop"
-seconds = 0.15
+kind = "bounce"
+seconds = 0.18
 
 [variety]
-spoken_colors = ["#ff595e", "#ffca3a", "#8ac926", "#1982c4", "#6a4c93"]
-order = "shuffle"
+spoken_colors = ["#f43f5e", "#f59e0b", "#84cc16", "#06b6d4", "#8b5cf6"]

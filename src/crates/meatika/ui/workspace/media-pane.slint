@@ -17,6 +17,7 @@ import { ContextMenu, MenuItemData } from "../primitives/context-menu.slint";
 import { SourcePreview } from "source-preview.slint";
 import { Sounds, SoundList, VoiceList } from "audio-page.slint";
 import { GifShelf, Gifs } from "gif-shelf.slint";
+import { GraphicShelf } from "graphics-shelf.slint";
 import { CaptionsForm, CaptionsSheetData } from "../dialogs/captions.slint";
 import { SpeechForm } from "../dialogs/speech.slint";
 import { ChatPage } from "chat-page.slint";
@@ -1723,7 +1724,8 @@ export component MediaPane inherits Rectangle {
     property <bool> generated-open: true;
     property <bool> text-open: true;
     property <bool> captions-open: true;
-    /// The Text page's shelf: 0 = Styles, 1 = Languages.
+    /// The Text page's shelf: 0 = Styles, 1 = Languages, 2 = Motion
+    /// graphics.
     property <int> text-category;
     property <bool> stickers-open: true;
     /// 0 Shapes, 1 GIFs.
@@ -2172,6 +2174,14 @@ export component MediaPane inherits Rectangle {
                             label: I18n.t("mediaPane.languages");
                             current: root.text-category == 1;
                             clicked => { root.text-category = 1; }
+                        }
+                        // Lower thirds, title cards and the like: titles
+                        // and figures that move, laid down together.
+                        if root.text-open: CategoryRow {
+                            height: 24px;
+                            label: I18n.t("graphics.motionGraphics");
+                            current: root.text-category == 2;
+                            clicked => { root.text-category = 2; }
                         }
                     }
 
@@ -2691,7 +2701,10 @@ export component MediaPane inherits Rectangle {
                         fill-height: Math.max(0px, pages.height - 4px);
                     }
                 }
-                if root.tab == 1: HorizontalLayout {
+                if root.tab == 1 && root.text-category == 2: GraphicShelf {
+                    fill-height: pages.height;
+                }
+                if root.tab == 1 && root.text-category != 2: HorizontalLayout {
                     padding: 8px;
 
                     PresetGrid {

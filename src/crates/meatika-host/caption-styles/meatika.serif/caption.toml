@@ -1,11 +1,10 @@
-# An elegant serif for stories and quotes.
+# Magazine serif in black on yellow.
 format = 1
 
 [caption]
 id = "meatika.serif"
-name_key = "captionStyle.serif"
 [caption.names]
-en = "Serif"
+en = "Dispatch"
 
 # The line its card shows, saying what the style does, by language.
 [caption.samples]
@@ -38,13 +37,15 @@ vi = "Y như\ntrong rạp phim"
 "zh-TW" = "就像\n在電影院"
 
 [layout]
-chars_per_line = 34
-lines = 2
-max_seconds = 4.0
+chars_per_line = 18
+lines = 1
+words_per_line = 3
+max_seconds = 1.8
 
 [look]
 font_family = "DM Serif Display"
 font_weight = 400
-size = 1.1
-color = "#ffffff"
-shadow = true
+size = 1.2
+color = "#0f0f0f"
+plate = "#f6c239"
+plate_radius = 0.08

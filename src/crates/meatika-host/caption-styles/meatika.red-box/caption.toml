@@ -1,9 +1,8 @@
-# A red box behind the spoken word, in capitals.
+# The spoken word slams onto a red box.
 format = 1
 
 [caption]
 id = "meatika.red-box"
-name_key = "captionStyle.redBox"
 [caption.names]
 en = "Red Box"
 
@@ -38,22 +37,23 @@ vi = "Một khung chạy\ntheo giọng nói"
 "zh-TW" = "方框跟著\n聲音走"
 
 [layout]
-chars_per_line = 22
+chars_per_line = 16
 lines = 1
-words_per_line = 3
-max_seconds = 1.8
+words_per_line = 2
+max_seconds = 1.2
 
 [look]
 font_family = "Archivo Black"
 font_weight = 400
+size = 1.4
 case = "upper"
 color = "#ffffff"
-outline = "#000000"
-outline_width = 0.004
+shadow = true
 
 [words.spoken]
-plate = "#ef4444"
+color = "#ffffff"
+plate = "#e11d48"
 
 [motion]
-kind = "rise"
-seconds = 0.12
+kind = "pop"
+seconds = 0.1

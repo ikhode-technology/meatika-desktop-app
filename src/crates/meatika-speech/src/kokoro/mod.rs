@@ -1682,6 +1682,7 @@ pub(crate) mod tests {
                 return;
             }
             let request = crate::transcribe::TranscribeRequest {
+                prompt: None,
                 path: wav.to_string_lossy().into_owned(),
                 audio_stream: None,
                 source_start: 0.0,
@@ -1811,6 +1812,7 @@ pub(crate) mod tests {
             let heard = transcriber.transcribe(
                 &dirs,
                 &crate::transcribe::TranscribeRequest {
+                    prompt: None,
                     path: wav.to_string_lossy().into_owned(),
                     audio_stream: None,
                     source_start: 0.0,

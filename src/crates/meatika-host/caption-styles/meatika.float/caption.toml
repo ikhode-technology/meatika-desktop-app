@@ -1,11 +1,10 @@
-# A white card that floats gently while it is up.
+# Words drift up softly as they fade in.
 format = 1
 
 [caption]
 id = "meatika.float"
-name_key = "captionStyle.float"
 [caption.names]
-en = "Float"
+en = "Soft Focus"
 
 # The line its card shows, saying what the style does, by language.
 [caption.samples]
@@ -38,21 +37,26 @@ vi = "Mỗi dòng\ntrượt vào"
 "zh-TW" = "每一行\n滑入畫面"
 
 [layout]
-chars_per_line = 28
+chars_per_line = 22
 lines = 2
-max_seconds = 3.0
+words_per_line = 4
+max_seconds = 2.0
 
 [look]
-font_family = "Hanken Grotesk"
-font_weight = 700
-color = "#111111"
-plate = "#ffffff"
-plate_radius = 0.4
+font_family = "Inter"
+font_weight = 600
+size = 1.0
+color = "#ffffff"
+shadow = true
+
+[words.upcoming]
+opacity = 0.35
+
+[motion]
+kind = "fade"
+seconds = 0.3
 
 [card]
-in = "pop"
+in = "rise"
 out = "fade"
-seconds = 0.2
-loop = "float"
-lap = 2.0
-amount = 0.6
+seconds = 0.3

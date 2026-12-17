@@ -38,6 +38,7 @@ pub mod enhance;
 pub mod export;
 pub mod export_apart;
 pub mod gifs;
+pub mod graphics;
 pub mod jobs;
 pub mod lock;
 pub mod logs;
