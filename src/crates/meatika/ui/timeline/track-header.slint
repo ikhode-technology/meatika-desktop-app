@@ -11,8 +11,8 @@ import { CaptionSwitch } from "caption-menu.slint";
 
 // The lane switches, in a fixed column beside the lanes.
 //
-// No label on a row: the lanes are untyped, so there is no kind to name, and
-// a lane's place in the stack is the only handle anything needs on it.
+// Each row starts with its tag - C1, V1, A1 - in its kind's colour: captions
+// sit over pictures and pictures over sound, and the tag says which is which.
 //
 // Visibility and mute are separate because a track is not typed — the same
 // lane can carry a video clip and an mp3 side by side. The eye is only for
@@ -215,6 +215,27 @@ component MoreMenu inherits Rectangle {
     }
 }
 
+/// The lane's tag, on its kind's colour. Its room is kept while it has
+/// none, so every row's switches line up.
+component LaneTag inherits Rectangle {
+    in property <TrackData> track;
+    width: 26px;
+    height: 20px;
+    border-radius: 4px;
+    background: root.track.tag == "" ? Colors.transparent
+        : root.track.captions ? Theme.kind-caption
+        : root.track.sound ? Theme.kind-audio : Theme.kind-video;
+    opacity: (root.track.sound ? !root.track.muted : root.track.visible) ? 1.0 : 0.5;
+    Text {
+        text: root.track.tag;
+        color: #ffffff;
+        font-size: Theme.fs-sm;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
 component Header inherits Rectangle {
     in property <TrackData> track;
     in property <bool> removable;
@@ -250,6 +271,13 @@ component Header inherits Rectangle {
             // from the switches pressed all day, the way a form keeps
             // Delete away from Save. A narrow column takes the squeeze from
             // the gap, not from either end.
+
+            VerticalLayout {
+                alignment: start;
+                padding-top: 3px;
+                padding-right: 3px;
+                LaneTag { track: root.track; }
+            }
 
             VerticalLayout {
                 alignment: start;
@@ -324,13 +352,11 @@ component Header inherits Rectangle {
     }
 }
 
-/// A caption lane's header, as ChatCut draws it: the lane's tag and what
-/// its captions were heard in, an eye, the captions' switch and menu, and
-/// a bin for the lane.
+/// A caption lane's header, on one line: the lane's tag, an eye, the
+/// captions' switch and menu, and a bin for the lane.
 component CaptionHeader inherits Rectangle {
     in property <TrackData> track;
     in property <int> lane-row;
-    in property <bool> removable;
 
     callback flag-changed(visible: bool, muted: bool, locked: bool);
     callback action(action: string);
@@ -343,37 +369,17 @@ component CaptionHeader inherits Rectangle {
         background: Theme.line;
     }
 
-    VerticalLayout {
+    HorizontalLayout {
         padding-left: 8px;
         padding-right: 4px;
-        padding-top: Math.min(6px, Math.max(0px, (root.height - 24px) / 2));
-        spacing: 2px;
-        alignment: start;
+        spacing: 4px;
 
-        HorizontalLayout {
-            spacing: 4px;
-            height: 24px;
-
-            // The tag: the lane's mark, in the captions' colour.
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: tag.preferred-width + 12px;
-                    height: 20px;
-                    border-radius: 4px;
-                    background: Theme.kind-caption;
-                    opacity: root.track.visible ? 1.0 : 0.5;
-                    tag := Text {
-                        text: root.track.tag;
-                        color: #ffffff;
-                        font-size: Theme.fs-sm;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-            }
-            Rectangle { width: 4px; }
+        VerticalLayout {
+            alignment: center;
+            LaneTag { track: root.track; }
+        }
+        VerticalLayout {
+            alignment: center;
             IconButton {
                 glyph: root.track.visible ? Glyph.eye : Glyph.eye-off;
                 label: root.track.visible ? I18n.t("trackHeader.hideLane") : I18n.t("trackHeader.showLane");
@@ -384,6 +390,9 @@ component CaptionHeader inherits Rectangle {
                     root.flag-changed(!root.track.visible, root.track.muted, root.track.locked);
                 }
             }
+        }
+        VerticalLayout {
+            alignment: center;
             CaptionSwitch {
                 lane: root.lane-row;
                 on: root.track.visible;
@@ -394,7 +403,10 @@ component CaptionHeader inherits Rectangle {
                     root.flag-changed(!root.track.visible, root.track.muted, root.track.locked);
                 }
             }
-            Rectangle { horizontal-stretch: 1; }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
             IconButton {
                 glyph: Glyph.trash;
                 label: I18n.t("captionTrack.delete");
@@ -402,13 +414,6 @@ component CaptionHeader inherits Rectangle {
                 danger: true;
                 clicked => { root.action("delete"); }
             }
-        }
-
-        if root.height >= 44px: Text {
-            text: root.track.sub;
-            color: Theme.fg-muted;
-            font-size: Theme.fs-sm;
-            overflow: elide;
         }
     }
 }
@@ -466,7 +471,6 @@ export component TrackHeaders inherits Rectangle {
                 height: parent.height;
                 track: track;
                 lane-row: index;
-                removable: root.tracks.length > 1;
                 flag-changed(visible, muted, locked) => {
                     root.flag-changed(index, visible, muted, locked);
                 }

@@ -129,6 +129,25 @@ impl Studio {
         plan.start = self
             .snapped(seconds.max(0.0), 8.0 * self.lanes.seconds_per_pixel, "")
             .max(0.0);
+        // Over a lane for other things, the ghost shows on the lane it will
+        // land on: a sound among the sounds, the rest over the pictures.
+        if plan.kind != ClipKind::SoundLayer
+            && let Some(wanted) = self.row_track(plan.row)
+        {
+            let sound = plan.kind == ClipKind::Audio;
+            let lane = meatika_doc::commands::drop_lane(
+                self.committed(),
+                wanted,
+                sound,
+                doc_view::tick(f64::from(plan.start)),
+                doc_view::len(f64::from(plan.duration)),
+            );
+            match lane {
+                Some(lane) if !self.lane_locked(lane) => plan.row = self.row_of_lane(lane),
+                _ if sound => plan.row = lanes - 1,
+                _ => {}
+            }
+        }
         // A transition near a cut is centred on it, as `place_transition`
         // will lay it, so the ghost is where the clip lands.
         if plan.media.starts_with("transition:") {

@@ -474,6 +474,9 @@ pub struct CaptionsPane {
     /// its last clip is done, so a run over twelve clips is one lane and
     /// one undo step, as a run over one is.
     cues: Vec<Cue>,
+    /// The caption lane whose captions this run's take the place of, when
+    /// they are heard again from another source.
+    replacing: Option<LaneId>,
     /// The run's clips: how many, how many are finished, and how many of
     /// those could not be heard.
     total: usize,
@@ -669,6 +672,7 @@ impl CaptionsPane {
                 self.running = false;
                 self.queue.clear();
                 self.cues.clear();
+                self.replacing = None;
                 self.open = false;
             }
             CaptionsMsg::Progress(stage) => self.pace.report(stage),
@@ -1033,11 +1037,11 @@ impl CaptionsPane {
                     .filter(|(_, clip)| studio.clip_has_sound(clip))
                     .map(|(id, _)| id.to_string())
                     .collect();
-                let items: Vec<ItemId> = doc_view::on_lane(doc, lane).map(|(id, _)| id).collect();
-                if !items.is_empty() {
-                    edit_captions(studio, vec![CaptionEdit::Delete { items }]);
-                }
+                // The captions there stay until the new ones are heard.
                 self.hear(studio, ids);
+                if self.running {
+                    self.replacing = Some(lane);
+                }
             }
             CaptionsMsg::Query(text) => self.query = text,
             CaptionsMsg::RowDelete(item) => {
@@ -1655,6 +1659,7 @@ impl CaptionsPane {
             return;
         }
         self.cues.clear();
+        self.replacing = None;
         self.total = queue.len();
         self.done = 0;
         self.missed = 0;
@@ -1717,6 +1722,20 @@ impl CaptionsPane {
             self.total
         );
         let _told = crate::studio::Asked::told();
+        // A clip heard again has new captions, not two sets of them.
+        let items = replaced_by(studio, &command, self.replacing.take());
+        let command = if items.is_empty() {
+            command
+        } else {
+            Command::Batch {
+                commands: vec![
+                    Command::EditCaptions {
+                        edits: vec![CaptionEdit::Delete { items }],
+                    },
+                    command,
+                ],
+            }
+        };
         studio.apply(command);
         if self.missed > 0 {
             studio.notify(
@@ -2120,6 +2139,100 @@ fn caption_base(studio: &Studio) -> (Option<Title>, f64) {
     }
 }
 
+/// The captions that new ones, placed by `command`, take the place of:
+/// all those on `lane` when it is being heard again, and those heard
+/// before in the same clips, on the lowest caption lane that has any - a
+/// lane over it is another set, as a translation is.
+fn replaced_by(studio: &Studio, command: &Command, lane: Option<LaneId>) -> Vec<ItemId> {
+    let doc = studio.doc();
+    if let Some(lane) = lane {
+        return doc_view::on_lane(doc, lane).map(|(id, _)| id).collect();
+    }
+    let Command::PlaceCaptions { cues, .. } = command else {
+        return Vec::new();
+    };
+    let clips: Vec<ItemId> = cues.iter().filter_map(|cue| cue.heard).collect();
+    let rows: Vec<CaptionRow> = list_rows(studio)
+        .into_iter()
+        .filter(|row| row.heard_in.is_some_and(|clip| clips.contains(&clip)))
+        .collect();
+    let lowest = doc_view::lanes(doc)
+        .into_iter()
+        .find(|lane| rows.iter().any(|row| row.lane == *lane));
+    rows.into_iter()
+        .filter(|row| Some(row.lane) == lowest)
+        .map(|row| row.id)
+        .collect()
+}
+
+/// The words of a speech clip `seconds` long that starts at `start`, as
+/// captions heard in it: each line up for its share of the reading, its
+/// words timed the same way. None for a script with no words.
+pub fn speech_captions(
+    studio: &Studio,
+    text: &str,
+    clip: ItemId,
+    start: f64,
+    seconds: f64,
+) -> Option<Command> {
+    let cues = heard_cues(&spoken_lines(text, seconds), Some(clip), start, 1.0);
+    let (base, scale) = caption_base(studio);
+    let look = CaptionsPane::default().look();
+    place_captions(cues, (look.0, look.1 * scale), base.as_ref())
+        .map(|command| meatika_host::captions::moving(command, &card_motion(studio)))
+}
+
+/// A script's lines as they are said over `seconds`, by how long each is
+/// written. What a voice is told to do, `[laugh]`, is not said.
+fn spoken_lines(text: &str, seconds: f64) -> Vec<Heard> {
+    let mut said = String::new();
+    let mut inside = false;
+    for c in text.chars() {
+        match c {
+            '[' => inside = true,
+            ']' if inside => inside = false,
+            _ if !inside => said.push(c),
+            _ => {}
+        }
+    }
+    let lines: Vec<String> = script_captions(&said).into_iter().map(|(line, _)| line).collect();
+    let weigh = |text: &str| text.chars().count() as f64;
+    let whole: f64 = lines.iter().map(|line| weigh(line)).sum();
+    if whole <= 0.0 || seconds <= 0.0 {
+        return Vec::new();
+    }
+    let mut at = 0.0;
+    lines
+        .into_iter()
+        .map(|line| {
+            let start = at;
+            let end = start + seconds * weigh(&line) / whole;
+            at = end;
+            let letters: f64 = line.split_whitespace().map(weigh).sum();
+            let mut word_at = start;
+            let words = line
+                .split_whitespace()
+                .map(|word| {
+                    let from = word_at;
+                    word_at += (end - start) * weigh(word) / letters.max(1.0);
+                    HeardWord {
+                        start: from,
+                        end: word_at,
+                        text: word.to_owned(),
+                        keyword: false,
+                    }
+                })
+                .collect();
+            Heard {
+                start,
+                end,
+                text: line,
+                words,
+            }
+        })
+        .collect()
+}
+
 /// How the picked caption style brings each caption on and takes it off.
 fn card_motion(studio: &Studio) -> meatika_doc::model::Motion {
     picked_style(studio).map(|style| style.motion).unwrap_or_default()
@@ -2262,7 +2375,32 @@ fn wrap_caption(sentence: &str) -> Vec<String> {
     if !line.is_empty() {
         lines.push(line);
     }
+    even_out(&mut lines);
     lines
+}
+
+/// A last line of a word or two shares the line before it: on its own it
+/// would be up for a blink.
+fn even_out(lines: &mut Vec<String>) {
+    let count = |text: &str| text.chars().count();
+    let [.., before, last] = lines.as_slice() else {
+        return;
+    };
+    if count(last) * 3 >= CAPTION_CHARS || !before.contains(' ') {
+        return;
+    }
+    let both = format!("{before} {last}");
+    let half = count(&both) / 2;
+    let Some(at) = both
+        .match_indices(' ')
+        .map(|(at, _)| at)
+        .min_by_key(|at| count(&both[..*at]).abs_diff(half))
+    else {
+        return;
+    };
+    let (first, second) = (both[..at].to_owned(), both[at + 1..].to_owned());
+    lines.truncate(lines.len() - 2);
+    lines.extend([first, second]);
 }
 
 /// Every caption of the timeline showing, in time order.
@@ -2382,6 +2520,18 @@ mod tests {
     fn punctuation_comes_off_the_ends_of_words_only() {
         assert_eq!(super::unpunctuated("Hello, everyone — don't stop!"), "Hello everyone don't stop");
         assert_eq!(super::unpunctuated("well-known, right?"), "well-known right");
+    }
+
+    #[test]
+    fn speech_is_captioned_over_its_whole_length() {
+        let lines = super::spoken_lines("Hello [laugh] there. This one is longer.", 8.0);
+        assert_eq!(lines.len(), 2);
+        assert!(!lines[0].text.contains("laugh"));
+        assert_eq!(lines[0].start, 0.0);
+        assert_eq!(lines[0].end, lines[1].start);
+        assert!((lines[1].end - 8.0).abs() < 1e-9);
+        assert!((lines[1].words.last().unwrap().end - 8.0).abs() < 1e-9);
+        assert!(super::spoken_lines("[sigh]", 3.0).is_empty());
     }
 
     #[test]

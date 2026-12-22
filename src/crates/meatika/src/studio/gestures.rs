@@ -211,11 +211,15 @@ impl Studio {
                 // its own, or its own when that one is locked.
                 let lands_on: Vec<LaneId> = before
                     .iter()
-                    .map(|(_, item)| {
+                    .map(|(id, item)| {
                         let row = (self.row_of_lane(item.lane) + rows).clamp(0, count - 1);
+                        // A sound over the pictures, or a caption under
+                        // them, keeps to its own lane.
                         self.row_track(row)
                             .filter(|lane| !self.lane_locked(*lane))
-                            .unwrap_or(item.lane)
+                            .map_or(item.lane, |lane| {
+                                meatika_doc::commands::landing_lane(self.committed(), *id, lane)
+                            })
                     })
                     .collect();
                 // Every moving clip's two edges, where the pointer would

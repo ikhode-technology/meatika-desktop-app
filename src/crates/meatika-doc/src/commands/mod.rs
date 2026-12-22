@@ -65,6 +65,7 @@ use crate::table::TableError;
 use crate::time::{Tick, TickDur, TickLen};
 
 pub use captions::{CaptionEdit, caption_matches};
+pub use place::{LaneRole, drop_lane, is_sound_clip, landing_lane, lane_role};
 pub use speed::{speed_from_decimal, speed_graph};
 
 /// The shortest a trim, a split or a speed change leaves a clip: a
@@ -1483,7 +1484,7 @@ impl Ed<'_> {
                 let at = if *bottom {
                     place::Stack::Bottom
                 } else {
-                    place::Stack::Top
+                    self.under_captions(sequence)
                 };
                 let lane = self.new_lane(sequence, at)?;
                 self.out.created = Some(lane.any());

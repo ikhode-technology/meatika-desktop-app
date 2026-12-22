@@ -39,7 +39,7 @@ use crate::i18n::{t, tf};
 use crate::panes::Msg;
 use crate::panes::captions::CHARS_PER_SECOND;
 use crate::panes::pace::{Pace, Stage, Timings};
-use crate::panes::settings::installed;
+use crate::panes::settings::{ModelState, installed};
 use crate::studio::Studio;
 use crate::ui::{NewVoiceData, PaneKind, SpeechSheetData};
 
@@ -183,12 +183,8 @@ pub enum SpeechMsg {
     SampleChanged(i32),
     /// Read the script.
     Begin,
-    /// A row of Generated audio laid on the timeline again, at the playhead.
-    AddResult(usize),
-    /// A row of Generated audio taken off the list; the bin keeps it.
-    RemoveResult(usize),
-    /// Generated audio emptied; the bin keeps every read.
-    ClearResults,
+    /// Captions of the words laid down with the speech, or not.
+    CaptionedChanged(bool),
     Cancel,
     /// The synthesiser's worker reporting where it is, `0..=1`.
     Progress(JobStage),
@@ -284,25 +280,11 @@ pub struct SpeechPane {
     /// Each saved voice's picture, read once, by its id: the rows are
     /// published on every frame of playback.
     pictures: std::cell::RefCell<std::collections::HashMap<String, slint::Image>>,
-    /// What this session read, newest first: the panel's Generated audio,
-    /// as the website keeps its own.
-    pub results: Vec<Spoken>,
-    /// The running read's words and voice, for its row once it lands.
-    said: Option<(String, String)>,
+    /// Captions of the words are laid down with the speech.
+    pub captioned: bool,
+    /// The running read's words, for its captions.
+    said: String,
 }
-
-/// A read that landed: its sound in the bin, and what it said in whose
-/// voice.
-#[derive(Clone, Debug)]
-pub struct Spoken {
-    pub media: MediaId,
-    pub text: String,
-    pub voice: String,
-    pub seconds: f64,
-}
-
-/// The most results the list keeps.
-const RESULTS_KEPT: usize = 30;
 
 /// On a desk with room in its dock, Text to speech is a pane of it, as
 /// Keyframes is; on a phone or in the compact dock it is a sheet. The pane
@@ -348,6 +330,59 @@ impl Studio {
 }
 
 impl SpeechPane {
+    /// The voice models on disk changed - one was downloaded, or removed.
+    /// The panel stays on the model it was on if that is still there, by
+    /// what it is and not by its row, which moves; else it takes the one in
+    /// use, with that model's voices.
+    pub fn models_changed(&mut self, voices: &[ModelState]) {
+        if self.running {
+            return;
+        }
+        let families: Vec<(Family, bool)> = installed(voices)
+            .iter()
+            .map(|model| (family_of(&model.id), model.active))
+            .collect();
+        if families
+            .get(self.model)
+            .is_some_and(|(family, _)| *family == self.family)
+        {
+            return;
+        }
+        self.model = families
+            .iter()
+            .position(|(family, _)| *family == self.family)
+            .or_else(|| families.iter().position(|(_, active)| *active))
+            .unwrap_or(0);
+        let family = families
+            .get(self.model)
+            .map(|(family, _)| *family)
+            .unwrap_or_default();
+        self.reads_with(family);
+    }
+
+    /// Reads with the model of `family` from here on.
+    fn reads_with(&mut self, family: Family) {
+        // Another model may read with other voices: the list is
+        // rebuilt, and the row points at a voice on it.
+        let chosen = self.offered().get(self.voice).map(|voice| voice.id);
+        self.family = family;
+        // A model whose voices read the language chosen keeps it,
+        // and one whose voices read anything leaves it for later.
+        let languages = self.languages();
+        if !languages.is_empty()
+            && !self
+                .language
+                .as_deref()
+                .is_some_and(|code| languages.contains(&code))
+        {
+            self.language = self.default_language();
+        }
+        self.voice = self.voice_row(chosen);
+        if self.sample_voice().is_none() {
+            self.saved_voice = None;
+        }
+    }
+
     /// Applies one message. The studio is the rest of the window; while
     /// this runs the studio's copy of the pane is a blank it must not read.
     pub fn update(&mut self, msg: SpeechMsg, studio: &mut Studio) {
@@ -368,12 +403,18 @@ impl SpeechPane {
                 }
                 let title = studio.sole_selection().and_then(|id| {
                     let clip = studio.clip(&id)?;
+                    // A caption is said already, by what it is heard in:
+                    // only a title of its own is a script.
+                    if doc_view::lane(studio.doc(), clip.lane)?.captions.is_some() {
+                        return None;
+                    }
                     let words = doc_view::title(clip)?.content.clone();
                     Some((id, words))
                 });
                 let installed = installed(&studio.settings.voices);
                 let model = installed.iter().position(|model| model.active).unwrap_or(0);
                 let language = self.language.take();
+                let captioned = self.captioned;
                 let family = installed
                     .get(model)
                     .map(|model| family_of(&model.id))
@@ -389,6 +430,7 @@ impl SpeechPane {
                     use_sample: false,
                     sample: 0,
                     reference_start: 0.0,
+                    captioned,
                     speakers: std::mem::take(&mut self.speakers),
                     timings: std::mem::take(&mut self.timings),
                     saved: std::mem::take(&mut self.saved),
@@ -514,27 +556,7 @@ impl SpeechPane {
                 }
             }
             SpeechMsg::ClearStyle => self.style = None,
-            SpeechMsg::AddResult(row) => {
-                let Some(media) = self.results.get(row).map(|spoken| spoken.media) else {
-                    return;
-                };
-                if doc_view::media(studio.committed(), media).is_some() {
-                    studio.apply(Command::AddClipAtFirstFree {
-                        media,
-                        start: doc_view::tick(f64::from(studio.playhead)),
-                    });
-                    studio.notify(&t("speech.voiceAddedTimeline"), false);
-                } else {
-                    // Deleted from the bin since: nothing to lay down.
-                    self.results.remove(row);
-                }
-            }
-            SpeechMsg::RemoveResult(row) => {
-                if row < self.results.len() {
-                    self.results.remove(row);
-                }
-            }
-            SpeechMsg::ClearResults => self.results.clear(),
+            SpeechMsg::CaptionedChanged(on) => self.captioned = on,
             SpeechMsg::Close => self.open = false,
             SpeechMsg::TextEdited(text) => self.text = text,
             // The row past the named voices is "Clone from a sample…":
@@ -555,28 +577,11 @@ impl SpeechPane {
             }
             SpeechMsg::ModelChanged(index) => {
                 self.model = index.max(0) as usize;
-                // Another model may read with other voices: the list is
-                // rebuilt, and the row points at a voice on it.
-                let chosen = self.offered().get(self.voice).map(|voice| voice.id);
-                self.family = installed(&studio.settings.voices)
+                let family = installed(&studio.settings.voices)
                     .get(self.model)
                     .map(|model| family_of(&model.id))
                     .unwrap_or_default();
-                // A model whose voices read the language chosen keeps it,
-                // and one whose voices read anything leaves it for later.
-                let languages = self.languages();
-                if !languages.is_empty()
-                    && !self
-                        .language
-                        .as_deref()
-                        .is_some_and(|code| languages.contains(&code))
-                {
-                    self.language = self.default_language();
-                }
-                self.voice = self.voice_row(chosen);
-                if self.sample_voice().is_none() {
-                    self.saved_voice = None;
-                }
+                self.reads_with(family);
             }
             SpeechMsg::LanguageChanged(index) => {
                 let code = self
@@ -641,46 +646,8 @@ impl SpeechPane {
                             self.open = false;
                         }
                         self.message.clear();
-                        if let (Some(media), Some((text, voice))) =
-                            (media_id, self.said.take())
-                        {
-                            self.results.insert(
-                                0,
-                                Spoken {
-                                    media,
-                                    text,
-                                    voice,
-                                    seconds: summary.duration.unwrap_or(0.0),
-                                },
-                            );
-                            self.results.truncate(RESULTS_KEPT);
-                        }
                         if let Some(media) = media_id {
-                            let clip = studio.apply(Command::AddClipAtFirstFree {
-                                media,
-                                start: doc_view::tick(self.landing),
-                            });
-                            // In a style: its effects on the clip, as the
-                            // library would put them there.
-                            if let (Some(item), Some(style)) = (
-                                clip.and_then(|id| id.typed::<ItemId>()),
-                                self.style.and_then(|row| STYLES.get(row)),
-                            ) {
-                                studio.apply(Command::UpdateClip {
-                                    item,
-                                    patch: ItemPatch {
-                                        filters: Some(
-                                            style
-                                                .effects
-                                                .iter()
-                                                .map(|id| doc_view::new_effect(id))
-                                                .collect(),
-                                        ),
-                                        ..ItemPatch::default()
-                                    },
-                                });
-                            }
-                            studio.notify(&t("speech.voiceAddedTimeline"), false);
+                            self.land(studio, media, summary.duration.unwrap_or(0.0));
                         }
                     }
                     // Asked for: a sheet is already on its way down, and a
@@ -701,6 +668,61 @@ impl SpeechPane {
                 }
             }
         }
+    }
+
+    /// Lays a finished read down: on a sound lane where it was asked for,
+    /// or right after the speech already there, so lines read one after
+    /// another follow each other; in its style, and with its captions when
+    /// they are wanted. One undo takes all of it off the timeline; the
+    /// sound stays in the bin.
+    fn land(&mut self, studio: &mut Studio, media: MediaId, seconds: f64) {
+        let start = after_speech(&speech_spans(studio), self.landing, seconds);
+        let style = self.style.and_then(|row| STYLES.get(row));
+        let words = std::mem::take(&mut self.said);
+        let captioned = self.captioned;
+        // The next line goes at the playhead, not at this title again.
+        self.clip = None;
+        studio.as_one_step(|studio, step| {
+            let Some(item) = studio
+                .apply_step(
+                    step,
+                    Command::AddClipAtFirstFree {
+                        media,
+                        start: doc_view::tick(start),
+                    },
+                )
+                .and_then(|id| id.typed::<ItemId>())
+            else {
+                return;
+            };
+            if let Some(style) = style {
+                studio.apply_step(
+                    step,
+                    Command::UpdateClip {
+                        item,
+                        patch: ItemPatch {
+                            filters: Some(
+                                style
+                                    .effects
+                                    .iter()
+                                    .map(|id| doc_view::new_effect(id))
+                                    .collect(),
+                            ),
+                            ..ItemPatch::default()
+                        },
+                    },
+                );
+            }
+            if captioned
+                && let Some(captions) = crate::panes::captions::speech_captions(
+                    studio, &words, item, start, seconds,
+                )
+            {
+                studio.apply_step(step, captions);
+            }
+            studio.selection = vec![item.to_string()];
+        });
+        studio.notify(&t("speech.voiceAddedTimeline"), false);
     }
 
     /// Reads the script on a worker: the WAV lands in the bin and on the
@@ -768,20 +790,7 @@ impl SpeechPane {
         else {
             return;
         };
-        // Named on its Generated audio row once it lands.
-        let spoken_by = if let Some(saved) = saved {
-            saved.name.clone()
-        } else if self.use_sample {
-            self.sample_media(studio)
-                .map(|item| item.name.clone())
-                .unwrap_or_default()
-        } else {
-            self.offered()
-                .get(self.voice)
-                .map(|speaker| voice_label(&speaker.name).0)
-                .unwrap_or_default()
-        };
-        self.said = Some((text.chars().take(120).collect(), spoken_by));
+        self.said.clone_from(&text);
         // Remembered: the voice chosen is the voice wanted next time. A
         // sample is a recording in one project, and is not.
         if !self.use_sample && saved.is_none() {
@@ -1063,27 +1072,6 @@ impl SpeechPane {
             .collect()
     }
 
-    /// Generated audio's rows: what each read said, and in whose voice for
-    /// how long.
-    pub fn result_rows(&self) -> Vec<crate::ui::SpeechResultData> {
-        self.results
-            .iter()
-            .map(|spoken| {
-                let seconds = spoken.seconds.max(0.0).round() as u64;
-                let length = format!("{}:{:02}", seconds / 60, seconds % 60);
-                crate::ui::SpeechResultData {
-                    text: spoken.text.as_str().into(),
-                    detail: if spoken.voice.is_empty() {
-                        length
-                    } else {
-                        format!("{} · {length}", spoken.voice)
-                    }
-                    .into(),
-                }
-            })
-            .collect()
-    }
-
     /// The voice list's second lines: each voice's accent and gender, or
     /// where a Pocket voice comes from.
     pub fn speaker_detail_rows(&self) -> Vec<SharedString> {
@@ -1264,8 +1252,37 @@ impl SpeechPane {
             ready: !installed(&studio.settings.voices).is_empty(),
             estimate: self.estimate(studio).into(),
             message: self.message.as_str().into(),
+            captioned: self.captioned,
         }
     }
+}
+
+/// Where the timeline's speech clips are, in seconds, in time order.
+fn speech_spans(studio: &Studio) -> Vec<(f64, f64)> {
+    let doc = studio.committed();
+    let mut spans: Vec<(f64, f64)> = doc_view::items(doc)
+        .into_iter()
+        .filter(|(_, item)| {
+            doc_view::media_of(doc, item)
+                .is_some_and(|media| media.origin == Some(MediaOrigin::Speech))
+        })
+        .map(|(_, item)| (doc_view::start_s(item), doc_view::end_s(item)))
+        .collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    spans
+}
+
+/// The first moment from `want` on where `seconds` of speech talks over
+/// none of `spans`, which are in time order.
+fn after_speech(spans: &[(f64, f64)], want: f64, seconds: f64) -> f64 {
+    let mut at = want;
+    for (start, end) in spans {
+        // A hair of overlap is rounding, not two voices at once.
+        if *start < at + seconds - 1e-3 && *end > at + 1e-3 {
+            at = *end;
+        }
+    }
+    at
 }
 
 /// `tag` written into `text` at byte offset `at` - the caret, as the script
@@ -1643,7 +1660,7 @@ pub(crate) fn avatar_hue(name: &str) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{avatar_hue, avatar_letter, insert_tag, language_for_locale, voice_label};
+    use super::{after_speech, avatar_hue, avatar_letter, insert_tag, language_for_locale, voice_label};
 
     /// An avatar is the first letter of the first name, in a colour the
     /// name settles: the same every time, one of the palette's eight.
@@ -1681,6 +1698,18 @@ mod tests {
         assert_eq!(insert_tag("hi", "[laugh]", 40), "hi [laugh] ");
         assert_eq!(insert_tag("café", "[laugh]", 4), "caf [laugh] é");
         assert_eq!(insert_tag("café ", "[laugh]", 6), "café [laugh] ");
+    }
+
+    /// Speech is laid where it was asked for, or after the speech that is
+    /// already being said there.
+    #[test]
+    fn a_line_follows_the_speech_already_there() {
+        assert_eq!(after_speech(&[], 2.0, 3.0), 2.0);
+        assert_eq!(after_speech(&[(0.0, 2.0)], 2.0, 3.0), 2.0);
+        assert_eq!(after_speech(&[(2.0, 5.0)], 2.0, 3.0), 5.0);
+        // Not into a gap too short for it.
+        assert_eq!(after_speech(&[(2.0, 5.0), (6.0, 8.0)], 2.0, 3.0), 8.0);
+        assert_eq!(after_speech(&[(2.0, 5.0), (8.0, 9.0)], 2.0, 3.0), 5.0);
     }
 
     #[test]

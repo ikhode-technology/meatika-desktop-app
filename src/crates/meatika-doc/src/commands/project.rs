@@ -10,7 +10,7 @@ use crate::model::{
 };
 use crate::time::Tick;
 
-use super::place::{Stack, is_free, lanes, nearest_gap};
+use super::place::{LaneRole, Stack, is_free, lanes, nearest_gap};
 use super::speed::with_in_point;
 use super::{CommandError, Cue, Ed, LaneFlag, first_line, refuse};
 
@@ -152,13 +152,26 @@ impl Ed<'_> {
             // timeline with an empty lane up there does not grow another.
             None => {
                 let sequence = self.showing()?;
-                let empty_top = lanes(self.d, sequence).last().copied().filter(|lane| {
-                    self.d.lanes.get(*lane).is_some_and(|l| l.visible)
-                        && self.d.items.index().on_lane(*lane).next().is_none()
+                // Captions share one lane while they do not run into each
+                // other, in the look it has: a second lane is for a second
+                // set, as a translation is.
+                let shared = lanes(self.d, sequence).into_iter().find(|lane| {
+                    self.d
+                        .lanes
+                        .get(*lane)
+                        .is_some_and(|l| l.visible && l.captions.is_some())
+                        && cues.iter().all(|cue| {
+                            is_free(self.d, *lane, cue.start.max(Tick::ZERO), cue.len, &[])
+                        })
                 });
-                let lane = match empty_top {
+                if let Some(lane) = shared
+                    && self.d.items.index().on_lane(lane).next().is_some()
+                {
+                    return self.place_captions(cues, look, Some(lane));
+                }
+                let lane = match shared {
                     Some(lane) => lane,
-                    None => self.new_lane(sequence, Stack::Top)?,
+                    None => self.lane_made_for(sequence, LaneRole::Captions)?,
                 };
                 let look = tidy_look(look);
                 let set = look.clone();

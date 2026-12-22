@@ -221,7 +221,7 @@ impl Studio {
 
     /// How tall one lane is drawn: a lane takes the height of the tallest
     /// thing on it, without the lanes having to be typed. An empty one takes
-    /// the middle size.
+    /// the small size, so what is there keeps the room.
     pub(super) fn lane_height(&self, lane: LaneId) -> f32 {
         match self.lane_size(&lane.to_string()) {
             TrackSize::Small => LANE_SMALL,
@@ -242,7 +242,7 @@ impl Studio {
                         | Kind::Transition => LANE_SMALL,
                     })
                     .fold(0.0_f32, f32::max);
-                if tallest > 0.0 { tallest } else { LANE_MEDIUM }
+                if tallest > 0.0 { tallest } else { LANE_SMALL }
             }
         }
     }
@@ -440,7 +440,7 @@ impl Studio {
         // Anything but an inspector commit ends the coalescing window; the
         // commit path sets `last_commit` again right after calling here.
         self.last_commit = None;
-        self.apply_as(None, command, words)
+        self.apply_as(None, false, command, words)
     }
 
     /// Whether an edit of `key` now is a move of the gesture the last
@@ -483,16 +483,18 @@ impl Studio {
         // dial turned is many of these.
         let words = command_words(&command);
         log::debug!("edit: {words} (part of one gesture)");
-        self.apply_as(Some(gesture), command, words)
+        self.apply_as(Some(gesture), false, command, words)
     }
 
     /// The command made on the session, as a step of its own or as a move
-    /// of `gesture`. The echo, if any, is dropped either way, because the
+    /// of `gesture` - or, `joined`, on top of what `gesture` has made so far.
+    /// The echo, if any, is dropped either way, because the
     /// session's document is the truth again; a refusal becomes a notice.
     /// The selection the edit reports becomes the window's.
     fn apply_as(
         &mut self,
         gesture: Option<&str>,
+        joined: bool,
         command: Command,
         words: String,
     ) -> Option<AnyId> {
@@ -502,7 +504,11 @@ impl Studio {
         session.set_selection(selection);
         let chosen = matches!(command, Command::SetTimelineVideo { .. });
         let before = colour_of_showing(&self.document);
-        match session.apply_within(gesture, &command) {
+        let made = match gesture {
+            Some(step) if joined => session.apply_joined(step, &command),
+            _ => session.apply_within(gesture, &command),
+        };
+        match made {
             Ok(change) => {
                 self.refresh_document();
                 let after = colour_of_showing(&self.document);
@@ -531,6 +537,28 @@ impl Studio {
             Some(gesture) => self.apply_within(gesture, command),
             None => self.apply(command),
         }
+    }
+
+    /// Several edits, each built on what the ones before made, as one undo
+    /// step: `edits` is handed how to make one.
+    pub(crate) fn as_one_step(&mut self, edits: impl FnOnce(&mut Studio, &str)) {
+        const STEP: &str = "one-step";
+        self.flush_commit();
+        self.last_commit = None;
+        if let Some(session) = self.session.as_mut() {
+            session.end_gesture();
+        }
+        edits(self, STEP);
+        if let Some(session) = self.session.as_mut() {
+            session.end_gesture();
+        }
+    }
+
+    /// One edit of [`Studio::as_one_step`].
+    pub(crate) fn apply_step(&mut self, step: &str, command: Command) -> Option<AnyId> {
+        let words = command_words(&command);
+        log::info!("edit: {words}");
+        self.apply_as(Some(step), true, command, words)
     }
 
     /// [`Studio::apply`] for an edit that makes an item, answering with its

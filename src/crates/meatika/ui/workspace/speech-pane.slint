@@ -12,7 +12,7 @@
 
 import { I18n } from "../i18n.slint";
 import { SpeechForm } from "../dialogs/speech.slint";
-import { Pane, PaneHeader, PaneScroll } from "pane.slint";
+import { Pane, PaneHeader } from "pane.slint";
 import { PaneKind, PaneSwitcher } from "pane-switcher.slint";
 
 export component SpeechPane inherits Pane {
@@ -36,8 +36,14 @@ export component SpeechPane inherits Pane {
         }
     }
 
-    scroll := PaneScroll {
+    // The form scrolls its own voices and keeps the script at the foot.
+    room := Rectangle {
         vertical-stretch: 1;
-        SpeechForm { fill-height: scroll.height; }
+        SpeechForm {
+            x: 0;
+            y: 0;
+            width: 100%;
+            fill-height: room.height;
+        }
     }
 }

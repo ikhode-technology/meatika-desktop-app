@@ -689,8 +689,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         app.global::<Speech>()
             .set_voice_avatars(ModelRc::from(models.speaker_avatars.clone()));
         app.global::<Speech>()
-            .set_results(ModelRc::from(models.speech_results.clone()));
-        app.global::<Speech>()
             .set_samples(ModelRc::from(models.speech_samples.clone()));
         app.global::<Speech>()
             .set_sample_waves(ModelRc::from(models.speech_sample_waves.clone()));
@@ -3038,18 +3036,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<Speech>().on_begin(on_window!(|state| {
         state.handle(Msg::Speech(SpeechMsg::Begin));
     }));
-    app.global::<Speech>().on_add_result(on_window!(|state, row: i32| {
-        if let Ok(row) = usize::try_from(row) {
-            state.handle(Msg::Speech(SpeechMsg::AddResult(row)));
-        }
+    app.global::<Speech>().on_open_settings(on_window!(|state| {
+        state.handle(Msg::Settings(SettingsMsg::PageChanged(crate::panes::settings::SPEECH_PAGE)));
+        state.handle(Msg::Settings(SettingsMsg::Open));
     }));
-    app.global::<Speech>().on_remove_result(on_window!(|state, row: i32| {
-        if let Ok(row) = usize::try_from(row) {
-            state.handle(Msg::Speech(SpeechMsg::RemoveResult(row)));
-        }
-    }));
-    app.global::<Speech>().on_clear_results(on_window!(|state| {
-        state.handle(Msg::Speech(SpeechMsg::ClearResults));
+    app.global::<Speech>().on_captioned_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Speech(SpeechMsg::CaptionedChanged(on)));
     }));
     app.global::<Speech>().on_cancel(on_window!(|state| {
         state.handle(Msg::Speech(SpeechMsg::Cancel));

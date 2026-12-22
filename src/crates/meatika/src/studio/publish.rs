@@ -293,21 +293,13 @@ impl Studio {
                     let heard = captions
                         .then(|| crate::panes::captions::heard_lane(self, id))
                         .flatten();
-                    let sub = if captions {
-                        match heard {
-                            Some(heard) => format!("{} · {}", crate::i18n::t("captionMenu.caption"), tag_of(heard)),
-                            None => crate::i18n::t("captionMenu.caption"),
-                        }
-                    } else {
-                        String::new()
-                    };
                     let source = heard
                         .and_then(|heard| sound.iter().position(|lane| lane.id == heard))
                         .map_or(-1, |row| row as i32);
                     let row = TrackData {
                         captions,
                         tag: tag_of(id).into(),
-                        sub: sub.into(),
+                        sound: tag_of(id).starts_with('A'),
                         style: if captions { style.as_str().into() } else { Default::default() },
                         source,
                         label: label.into(),

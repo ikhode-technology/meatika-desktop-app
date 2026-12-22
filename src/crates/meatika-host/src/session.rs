@@ -315,6 +315,24 @@ impl Session {
         gesture: Option<&str>,
         command: &Command,
     ) -> Result<Change, String> {
+        self.apply_as(gesture, true, command)
+    }
+
+    /// Applies one command on what the ones before it named `step` made,
+    /// as one undo step with them: a clip laid down, then its captions.
+    /// [`Session::apply_within`] would take the clip back first.
+    pub fn apply_joined(&mut self, step: &str, command: &Command) -> Result<Change, String> {
+        self.apply_as(Some(step), false, command)
+    }
+
+    /// One command, joined to the step before when that has the same name;
+    /// `again` makes it in place of that step rather than on top of it.
+    fn apply_as(
+        &mut self,
+        gesture: Option<&str>,
+        again: bool,
+        command: &Command,
+    ) -> Result<Change, String> {
         // A move of a gesture already under way is made on the document
         // as it was when the gesture began, not on the last move: its
         // commands set values, and made one on another they kept what each
@@ -323,7 +341,8 @@ impl Session {
         // emptied behind it (#967). Taken back first, the step is made
         // again whole; a move the rules refuse puts it back.
         let rebased = gesture.is_some_and(|name| {
-            !self.history.can_redo()
+            again
+                && !self.history.can_redo()
                 && self.history.next_undo().is_some_and(|step| {
                     step.origin() == ORIGIN
                         && step
@@ -814,6 +833,23 @@ mod tests {
         assert!(session.undo().is_some(), "the mute");
         assert!(session.document().same_content(&before));
         assert!(session.undo().is_none());
+    }
+
+    #[test]
+    fn joined_edits_build_on_each_other_and_are_one_step() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let mut session = Session::open_info(&made(scratch.path())).expect("opens");
+        let lanes = session.document().lanes.len();
+        for _ in 0..3 {
+            session
+                .apply_joined("step", &Command::AddTrack { bottom: true })
+                .expect("adds a lane");
+        }
+        session.end_gesture();
+        assert_eq!(session.document().lanes.len(), lanes + 3, "all of them stand");
+        session.undo();
+        assert_eq!(session.document().lanes.len(), lanes, "one undo takes all");
+        assert!(!session.can_undo());
     }
 
     #[test]

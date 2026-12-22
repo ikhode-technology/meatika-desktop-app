@@ -3490,7 +3490,11 @@ mod tests {
         let moved = list(&mut api);
         assert_eq!(moved.len(), 1);
         assert!((moved[0].start - 4.5).abs() < 1e-6);
-        assert_eq!(moved[0].heard_in, None, "moved by hand");
+        assert_eq!(
+            moved[0].heard_in.as_deref(),
+            Some(clip_id.as_str()),
+            "moved by hand, it still follows its clip"
+        );
         // Edits that cannot be made are refused, and change nothing.
         let request: Request = serde_json::from_value(json!({
             "method": "captions.edit", "path": path,

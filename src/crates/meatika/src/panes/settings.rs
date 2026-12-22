@@ -156,6 +156,8 @@ pub enum SettingsMsg {
 
 /// The Version page's index in the column of pages.
 const VERSION_PAGE: i32 = 6;
+/// The page voice models are downloaded from.
+pub const SPEECH_PAGE: i32 = 3;
 /// The Scripts and apps page's index: leaving it drops what was typed
 /// there and not applied.
 const SERVER_PAGE: i32 = 4;
@@ -1243,6 +1245,7 @@ impl SettingsPane {
                 first.active = true;
             }
         }
+        studio.speech.models_changed(&self.voices);
     }
 
     fn is_transcriber(&self, id: &str) -> bool {

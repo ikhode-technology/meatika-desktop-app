@@ -23,9 +23,10 @@
 //! A caption the command itself moved or trimmed while its clip stayed
 //! where it was has been placed by hand: it stays where it was put, and
 //! is heard from then on at the moments it now sits over, so moving the
-//! clip still takes it along at its new distance. Moved or trimmed off
-//! the clip's window, it is heard in nothing. Its text can change and it
-//! stays heard.
+//! clip still takes it along at its new distance. One put past the clip's
+//! window *hangs* from it: it keeps the moments the clip would play there
+//! were it longer, and goes on moving with it whole, never cut by the
+//! window. Its text can change and it stays heard.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,7 +53,7 @@ pub(crate) fn heard_at(
     len: TickLen,
 ) -> Option<Heard> {
     let item = m.items.get(clip)?;
-    let map = map_of(item)?;
+    map_of(item)?;
     let sequence = |lane: LaneId| m.lanes.get(lane).map(|lane| lane.sequence);
     if sequence(lane)? != sequence(item.lane)? {
         return None;
@@ -62,6 +63,15 @@ pub(crate) fn heard_at(
     if start.get() < item.start.get() || end > clip_end {
         return None;
     }
+    moments(m, clip, start, len)
+}
+
+/// The moments a clip plays over `[start, start + len)`, or would were
+/// its window longer.
+fn moments(m: &Model, clip: ItemId, start: Tick, len: TickLen) -> Option<Heard> {
+    let item = m.items.get(clip)?;
+    let map = map_of(item)?;
+    let end = start.get().checked_add(len.get())?;
     let from = source(map, content_at(item, start.get()))?;
     let to = source(map, content_at(item, end))?;
     let (from, to) = (Tick::new(from.round() as i64), Tick::new(to.round() as i64));
@@ -196,6 +206,31 @@ fn placed_on(m: &Model, id: ItemId, clip: &Item, heard: &Heard) -> Option<(Tick,
     let end = high.min(to);
     let len = TickLen::new(end.checked_sub(start)?)?;
     Some((Tick::new(start), Tick::new(start - low), len))
+}
+
+/// Where a caption hanging from a clip goes: all of it, wherever the
+/// clip's window ends, and not before zero.
+fn hung_on(clip: &Item, heard: &Heard) -> Option<(Tick, Tick, TickLen)> {
+    let (low, high) = span_on(clip, heard)?;
+    let len = TickLen::new((high - low).round() as i64)?;
+    Some((
+        Tick::new((low.round() as i64).max(0)),
+        Tick::ZERO,
+        len,
+    ))
+}
+
+/// Whether a caption hangs from its clip: it was put where the clip does
+/// not play all of it, and stands there whole.
+fn hangs(m: &Model, caption: &Item) -> bool {
+    let Some(heard) = &caption.heard else {
+        return false;
+    };
+    let Some(clip) = m.items.get(heard.clip) else {
+        return false;
+    };
+    hung_on(clip, heard).is_some_and(|at| at_home(caption, at))
+        && !placed_on(m, heard.clip, clip, heard).is_some_and(|at| at_home(caption, at))
 }
 
 /// Whether `after` plays on from `before` without a break: the same file
@@ -338,6 +373,8 @@ struct Plan {
     item: Item,
     /// The clip it is heard in from now on; `None` when its clip went.
     holder: Option<ItemId>,
+    /// Whether it hangs from its clip rather than showing with it.
+    hung: bool,
 }
 
 impl Ed<'_> {
@@ -478,6 +515,9 @@ impl Ed<'_> {
                 let Some(heard) = caption.heard else {
                     continue;
                 };
+                let hung = id
+                    .and_then(|id| base.items.get(id))
+                    .is_some_and(|before| hangs(&base, before));
                 let middle = (heard.from.get() as f64 + heard.to.get() as f64) / 2.0;
                 let holder = family
                     .iter()
@@ -524,12 +564,15 @@ impl Ed<'_> {
                         && !holder
                             .and_then(|holder| self.d.items.get(holder))
                             .and_then(|clip| {
-                                placed_on(self.d, holder?, clip, caption.heard.as_ref()?)
+                                if hung {
+                                    hung_on(clip, caption.heard.as_ref()?)
+                                } else {
+                                    placed_on(self.d, holder?, clip, caption.heard.as_ref()?)
+                                }
                             })
                             .is_some_and(|at| at_home(&caption, at));
                     if by_hand {
-                        let anchored = self.anchored(&caption);
-                        self.d.items.update(id, |caption| caption.heard = anchored)?;
+                        self.anchor(id)?;
                         continue;
                     }
                 }
@@ -537,6 +580,7 @@ impl Ed<'_> {
                     id,
                     item: caption,
                     holder,
+                    hung,
                 });
             }
         }
@@ -558,8 +602,7 @@ impl Ed<'_> {
                 .get(heard.clip)
                 .and_then(|clip| placed_on(self.d, heard.clip, clip, &heard));
             if !where_heard.is_some_and(|at| at_home(&caption, at)) {
-                let anchored = self.anchored(&caption);
-                self.d.items.update(id, |caption| caption.heard = anchored)?;
+                self.anchor(id)?;
             }
         }
 
@@ -569,16 +612,36 @@ impl Ed<'_> {
         self.lay(plans, holders)
     }
 
-    /// Where a caption placed by hand is heard from now on: the same clip,
-    /// at the moments it now sits over, so it keeps following the clip
-    /// from where it was put. `None` once it sits outside what the clip
-    /// shows, or shows only part of its words.
-    fn anchored(&self, caption: &Item) -> Option<Heard> {
-        let heard = caption.heard?;
-        if caption.offset.get() != 0 {
-            return None;
-        }
-        heard_at(self.d, heard.clip, caption.lane, caption.start, caption.len)
+    /// A caption placed by hand, heard from now on in the same clip at the
+    /// moments it now sits over, in its window or past it, so it keeps
+    /// following the clip from where it was put. One cut at its start is
+    /// what is left of it from here on, its words timed from its new start.
+    fn anchor(&mut self, id: ItemId) -> Result<(), CommandError> {
+        let Some(caption) = self.d.items.get(id).cloned() else {
+            return Ok(());
+        };
+        let sequence = |lane: LaneId| self.d.lanes.get(lane).map(|lane| lane.sequence);
+        let anchored = caption.heard.and_then(|heard| {
+            let clip = self.d.items.get(heard.clip)?;
+            if sequence(clip.lane)? != sequence(caption.lane)? {
+                return None;
+            }
+            moments(self.d, heard.clip, caption.start, caption.len)
+        });
+        let cut = (caption.offset - Tick::ZERO).get() as f64 / TICKS_PER_SECOND as f64;
+        self.d.items.update(id, |caption| {
+            caption.heard = anchored;
+            if anchored.is_some() && cut != 0.0 {
+                caption.offset = Tick::ZERO;
+                if let Content::Title(title) = &mut caption.content {
+                    for word in &mut title.words {
+                        word.start = (word.start - cut).max(0.0);
+                        word.end = (word.end - cut).max(word.start);
+                    }
+                }
+            }
+        })?;
+        Ok(())
     }
 
     /// Lays the planned captions: each on its lane where its clip plays
@@ -594,7 +657,12 @@ impl Ed<'_> {
             .map(|plan| {
                 let at = plan.holder.and_then(|holder| {
                     let clip = self.d.items.get(holder)?;
-                    placed_on(self.d, holder, clip, plan.item.heard.as_ref()?)
+                    let heard = plan.item.heard.as_ref()?;
+                    if plan.hung {
+                        hung_on(clip, heard)
+                    } else {
+                        placed_on(self.d, holder, clip, heard)
+                    }
                 });
                 (plan, at)
             })
@@ -602,7 +670,9 @@ impl Ed<'_> {
         places.sort_by_key(|(_, at)| at.map(|(start, _, _)| start));
         let mut puts: Vec<(Option<ItemId>, Item)> = Vec::new();
         for (plan, at) in places {
-            let Plan { id, item, holder } = plan;
+            let Plan {
+                id, item, holder, ..
+            } = plan;
             let Some(holder) = holder else {
                 // Its clip went: so does it.
                 if let Some(id) = id {

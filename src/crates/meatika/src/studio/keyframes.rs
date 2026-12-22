@@ -2180,7 +2180,6 @@ impl Studio {
         sync(&models.speaker_details, self.speech.speaker_detail_rows());
         sync(&models.speech_languages, self.speech.language_rows());
         sync(&models.speaker_avatars, self.speech.speaker_avatar_rows());
-        sync(&models.speech_results, self.speech.result_rows());
         sync(&models.speech_samples, self.speech.sample_rows(self));
         sync(
             &models.speech_sample_waves,

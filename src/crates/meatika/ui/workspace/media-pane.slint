@@ -1757,9 +1757,9 @@ export component MediaPane inherits Rectangle {
     /// pane, which has the same problem for the same reason. A library
     /// dropped into a narrow seat would otherwise hand the card grid a
     /// negative width.
-    /// None on the AI page: a chat has no shelves to pick from, and wants
-    /// the width.
-    property <length> sidebar: root.tab == 11 ? 0px : Math.max(0px,
+    /// None on the Captions, Speech and AI pages: they have no shelves to
+    /// pick from, and want the width.
+    property <length> sidebar: root.tab == 9 || root.tab == 10 || root.tab == 11 ? 0px : Math.max(0px,
         Math.min(root.sidebar-w, root.width / 2));
 
     // The catalogues. The ids are written into project files, so they are

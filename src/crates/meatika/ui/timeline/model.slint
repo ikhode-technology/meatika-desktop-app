@@ -81,11 +81,13 @@ export struct TrackData {
     /// What a caption lane's header calls it: "Captions", or the language
     /// a translation lane is in.
     label: string,
-    /// A caption lane's tag, "C1" for the first; what it was heard in under
-    /// it, "Caption · A1"; its style's id; and the row of
-    /// `CaptionMenu.sources` it was heard in, -1 for none.
+    /// The lane's tag - "C1" for the first caption lane, "V1" for a picture
+    /// lane's, "A1" for a sound lane's - empty while nothing is on it. For a
+    /// caption lane, its style's id, and the row of `CaptionMenu.sources`
+    /// it was heard in, -1 for none.
     tag: string,
-    sub: string,
+    /// Nothing on it but sound.
+    sound: bool,
     style: string,
     source: int,
 }

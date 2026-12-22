@@ -529,13 +529,67 @@ fn a_caption_moved_or_trimmed_by_hand_keeps_following_its_clip_from_there() {
 }
 
 #[test]
-fn a_caption_moved_off_its_clip_is_heard_in_nothing() {
+fn a_caption_put_past_its_clip_goes_on_following_it_whole() {
     let (mut h, clip, lane) = captioned();
-    let (moved, _) = saying(&h, lane, "one two");
-    move_to(&mut h, moved, 0.0);
-    assert_eq!(item(&h, moved).heard, None);
-    move_to(&mut h, clip, 2.5);
-    assert_eq!(captions(&h, lane)[0], seen(0.0, 1.0, "one two", None));
+    let (before, _) = saying(&h, lane, "one two");
+    let (after, _) = saying(&h, lane, "nine ten");
+    // One half out over the head, one wholly past the tail.
+    move_to(&mut h, before, 1.5);
+    move_to(&mut h, after, 13.0);
+    assert_eq!(item(&h, before).heard.map(|h| h.clip), Some(clip));
+    assert_eq!(item(&h, after).heard.map(|h| h.clip), Some(clip));
+    move_to(&mut h, clip, 5.0);
+    assert_eq!(
+        captions(&h, lane),
+        [
+            seen(4.5, 5.5, "one two", Some(clip)),
+            seen(6.0, 7.0, "three four", Some(clip)),
+            seen(8.0, 9.0, "five six", Some(clip)),
+            seen(16.0, 17.0, "nine ten", Some(clip)),
+        ]
+    );
+    // Again, back, and trimmed: still whole, still with it.
+    move_to(&mut h, clip, 2.0);
+    trim(&mut h, clip, Edge::Tail, -1.0);
+    let seen_now = captions(&h, lane);
+    assert_eq!(seen_now[0], seen(1.5, 2.5, "one two", Some(clip)));
+    assert_eq!(seen_now[3], seen(13.0, 14.0, "nine ten", Some(clip)));
+    // And gone with it.
+    exec(
+        &mut h,
+        Command::RemoveClips {
+            items: vec![clip],
+            ripple: false,
+        },
+    );
+    assert!(captions(&h, lane).is_empty());
+}
+
+#[test]
+fn a_caption_cut_at_its_start_by_hand_goes_on_following() {
+    let (mut h, clip, lane) = captioned();
+    let (id, _) = saying(&h, lane, "five six");
+    trim(&mut h, id, Edge::Head, 0.4);
+    assert_eq!(item(&h, id).heard.map(|h| h.clip), Some(clip));
+    let (_, cut) = saying(&h, lane, "five six");
+    assert_eq!(words(&cut), [(0.0, 0.0), (0.1, 0.5)]);
+    move_to(&mut h, clip, 3.0);
+    assert_eq!(
+        captions(&h, lane)[2],
+        seen(6.4, 7.0, "five six", Some(clip))
+    );
+}
+
+#[test]
+fn a_caption_dragged_onto_another_takes_the_nearest_gap_on_its_lane() {
+    let (mut h, clip, lane) = captioned();
+    let (id, _) = saying(&h, lane, "five six");
+    move_to(&mut h, id, 3.2);
+    assert_eq!(item(&h, id).lane, lane);
+    assert_eq!(
+        captions(&h, lane)[2],
+        seen(4.0, 5.0, "five six", Some(clip))
+    );
 }
 
 #[test]

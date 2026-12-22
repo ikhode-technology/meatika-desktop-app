@@ -13,7 +13,9 @@ use crate::model::{
 };
 use crate::time::{Tick, TickDur, TickLen};
 
-use super::place::{Stack, is_free, lanes};
+use super::place::{
+    LaneRole, Stack, is_free, is_sound_clip, landing_lane, lane_role, lanes, nearest_gap,
+};
 use super::speed::{window_limits, with_in_point};
 use super::{
     ClipMove, CommandError, Ed, Edge, FREEZE_LEN, MIN_LEN, MIN_TRANSITION, STILL_LEN, TITLE_LEN,
@@ -29,6 +31,15 @@ fn length_of(file: &Media) -> TickLen {
     match (&file.kind, file.length) {
         (MediaKind::Video | MediaKind::Audio, Some(length)) => length,
         _ => STILL_LEN,
+    }
+}
+
+/// The lanes a file is placed among.
+fn role_of_file(file: &Media) -> LaneRole {
+    if file.kind == MediaKind::Audio {
+        LaneRole::Sound
+    } else {
+        LaneRole::Picture
     }
 }
 
@@ -64,6 +75,17 @@ impl Ed<'_> {
         let sequence = self.sequence_of(lane)?;
         let start = floor_zero(start);
         let mut item = self.cut(media, lane, start)?;
+        // A sound goes among the sounds and a picture among the pictures,
+        // whichever lane it was dropped on.
+        let role = if is_sound_clip(self.d, &item) {
+            LaneRole::Sound
+        } else {
+            LaneRole::Picture
+        };
+        if !self.lane_takes(lane, role) {
+            item.lane = self.free_for(sequence, role, start, item.len)?;
+            return self.insert_item(item);
+        }
         if !is_free(self.d, lane, start, item.len, &[]) {
             if ripple {
                 self.ripple(lane, start, item.len.dur(), true, &[])?;
@@ -83,8 +105,8 @@ impl Ed<'_> {
     ) -> Result<ItemId, CommandError> {
         let sequence = self.showing()?;
         let start = floor_zero(start);
-        let len = length_of(&*self.media(media)?);
-        let lane = self.first_free(sequence, start, len)?;
+        let file = self.media(media)?;
+        let lane = self.free_for(sequence, role_of_file(&file), start, length_of(&file))?;
         let item = self.cut(media, lane, start)?;
         self.insert_item(item)
     }
@@ -111,14 +133,29 @@ impl Ed<'_> {
             None => {
                 let sequence = self.showing()?;
                 let mut total = TickDur::ZERO;
+                let mut roles = Vec::new();
                 for file in media {
-                    total = total + length_of(&*self.media(*file)?).dur();
+                    let file = self.media(*file)?;
+                    total = total + length_of(&file).dur();
+                    roles.push(role_of_file(&file));
                 }
                 let Some(total) = total.to_len() else {
                     return Ok(());
                 };
-                let lane = self.first_free(sequence, at, total)?;
-                for file in media {
+                let mixed = roles.windows(2).any(|pair| pair[0] != pair[1]);
+                let role = roles.first().copied().unwrap_or(LaneRole::Picture);
+                let run = match mixed {
+                    false => Some(self.free_for(sequence, role, at, total)?),
+                    true => None,
+                };
+                for (file, role) in media.iter().zip(roles) {
+                    let lane = match run {
+                        Some(lane) => lane,
+                        None => {
+                            let len = length_of(&*self.media(*file)?);
+                            self.free_for(sequence, role, at, len)?
+                        }
+                    };
                     let item = self.cut(*file, lane, at)?;
                     at += item.len;
                     made.push(self.insert_item(item)?);
@@ -218,7 +255,16 @@ impl Ed<'_> {
     ) -> Result<ItemId, CommandError> {
         let start = floor_zero(start);
         let len = len.unwrap_or(TITLE_LEN);
-        let lane = self.lane_for(lane, true, start, len)?;
+        let lane = match lane {
+            Some(lane)
+                if sound
+                    && lane_role(self.d, lane) == LaneRole::Sound
+                    && is_free(self.d, lane, start, len, &[]) =>
+            {
+                lane
+            }
+            _ => self.lane_for(lane, true, start, len)?,
+        };
         let effect = Effect::new(self.mint()?, package);
         let content = if sound {
             Content::SoundLayer
@@ -266,7 +312,7 @@ impl Ed<'_> {
             let lane = step
                 .lane
                 .filter(|lane| self.d.lanes.get(*lane).is_some_and(|l| l.sequence == home))
-                .unwrap_or(item.lane);
+                .map_or(item.lane, |lane| landing_lane(self.d, step.item, lane));
             let start = floor_zero(step.start);
             self.update(step.item, |item| {
                 item.lane = lane;
@@ -276,10 +322,25 @@ impl Ed<'_> {
         }
         for id in moved {
             let item = self.item(id)?;
-            if !is_free(self.d, item.lane, item.start, item.len, &[id]) {
-                let lane = self.free_from(item.lane, item.start, item.len, &[id])?;
-                self.update(id, |item| item.lane = lane)?;
+            if is_free(self.d, item.lane, item.start, item.len, &[id]) {
+                continue;
             }
+            // A caption stays on its lane, in the nearest gap; a sound
+            // goes to another lane of sounds; all else is lifted.
+            if lane_role(self.d, item.lane) == LaneRole::Captions {
+                let start = nearest_gap(self.d, item.lane, item.start, item.len, &[id]);
+                self.update(id, |item| item.start = start)?;
+                continue;
+            }
+            let lane = if is_sound_clip(self.d, &item)
+                && lane_role(self.d, item.lane) == LaneRole::Sound
+            {
+                let sequence = self.sequence_of(item.lane)?;
+                self.free_for(sequence, LaneRole::Sound, item.start, item.len)?
+            } else {
+                self.free_from(item.lane, item.start, item.len, &[id])?
+            };
+            self.update(id, |item| item.lane = lane)?;
         }
         Ok(())
     }
@@ -310,7 +371,41 @@ impl Ed<'_> {
         let Some(sequence) = home.filter(|_| !landing.is_empty()) else {
             return Ok(());
         };
-        let lane = self.new_lane(sequence, if bottom { Stack::Bottom } else { Stack::Top })?;
+        // Sounds go under everything and captions over everything, whichever
+        // way they were dragged; a picture goes over the pictures or under
+        // them, between the two.
+        let moving = |role: fn(&crate::model::Model, &Item) -> bool| {
+            landing
+                .iter()
+                .all(|(id, _, _)| self.d.items.get(*id).is_some_and(|item| role(self.d, item)))
+        };
+        let captions = moving(|m, item| lane_role(m, item.lane) == LaneRole::Captions);
+        let sounds = moving(is_sound_clip);
+        let look = landing
+            .first()
+            .and_then(|(id, _, _)| self.d.items.get(*id))
+            .and_then(|item| self.d.lanes.get(item.lane)?.captions.clone())
+            .filter(|_| captions);
+        let lowest_picture = lanes(self.d, sequence)
+            .windows(2)
+            .find(|pair| {
+                lane_role(self.d, pair[0]) == LaneRole::Sound
+                    && lane_role(self.d, pair[1]) != LaneRole::Sound
+            })
+            .map(|pair| pair[0]);
+        let at = if captions {
+            Stack::Top
+        } else if sounds {
+            Stack::Bottom
+        } else if bottom {
+            lowest_picture.map_or(Stack::Bottom, Stack::Above)
+        } else {
+            self.under_captions(sequence)
+        };
+        let lane = self.new_lane(sequence, at)?;
+        if look.is_some() {
+            self.d.lanes.update(lane, |lane| lane.captions = look)?;
+        }
         for (id, start, _) in landing {
             self.update(id, |item| {
                 item.lane = lane;
@@ -761,13 +856,7 @@ impl Ed<'_> {
             return Ok(());
         }
         let sequence = self.sequence_of(item.lane)?;
-        let lane = lanes(self.d, sequence)
-            .into_iter()
-            .find(|lane| is_free(self.d, *lane, item.start, item.len, &[]));
-        let lane = match lane {
-            Some(lane) => lane,
-            None => self.new_lane(sequence, Stack::Top)?,
-        };
+        let lane = self.free_for(sequence, LaneRole::Sound, item.start, item.len)?;
         let mut sound_cut = cut.clone();
         sound_cut.take = Take::Sound;
         sound_cut.enhanced = None;

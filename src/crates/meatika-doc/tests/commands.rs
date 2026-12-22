@@ -696,8 +696,8 @@ fn captions_take_an_empty_top_lane_before_making_one() {
     assert_ne!(second, first);
     assert_eq!(
         lanes(&h).len(),
-        before.len() + 1,
-        "a lane on top once it is not empty"
+        before.len(),
+        "another empty lane is moved on top rather than one made"
     );
     assert_eq!(lanes(&h).last(), Some(&second));
 }
