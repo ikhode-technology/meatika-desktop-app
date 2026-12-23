@@ -164,7 +164,7 @@ pub const TRANSCRIBER_PAGE: i32 = 2;
 pub const SPEECH_PAGE: i32 = 3;
 /// The Scripts and apps page's index: leaving it drops what was typed
 /// there and not applied.
-const SERVER_PAGE: i32 = 4;
+pub const SERVER_PAGE: i32 = 4;
 /// The Shortcuts page's index, which the launch screen's Keyboard
 /// shortcuts card opens the sheet on.
 pub const SHORTCUTS_PAGE: i32 = 7;

@@ -42,7 +42,7 @@ global Paint {
             : Theme.kind-video;
     }
     public pure function well(kind: ClipKind) -> color {
-        return kind == ClipKind.audio ? Theme.kind-audio-well
+        return kind == ClipKind.audio ? Theme.kind-audio
             : kind == ClipKind.image ? Theme.kind-image-well
             : kind == ClipKind.text ? Theme.kind-text-well
             : kind == ClipKind.filter ? Theme.kind-filter-well
@@ -285,13 +285,13 @@ component Clip inherits Rectangle {
     // themselves (square, so a scissor and not a layer); the outline is
     // drawn over the children below, and a locked lane dims through the
     // scrim after it.
-    border-radius: Theme.r-sm;
+    border-radius: Theme.r;
     background: root.well;
 
     // ── body ─────────────────────────────────────────────────────────────
     Rectangle {
         x: 0;
-        y: root.header-h;
+        y: 0;
         width: parent.width;
         height: root.body-h;
         clip: true;
@@ -411,7 +411,7 @@ component Clip inherits Rectangle {
             y: root.frames-h;
             width: parent.width;
             height: root.band-h;
-            background: Theme.kind-video-well.with-alpha(0.55);
+            background: Theme.kind-video;
             clip: true;
 
             Rectangle {
@@ -501,15 +501,16 @@ component Clip inherits Rectangle {
     // ── header ───────────────────────────────────────────────────────────
     Rectangle {
         x: 0;
-        y: 0;
+        // The name under the picture or the wave, along the clip's foot.
+        y: root.body-h;
         width: parent.width;
         height: root.header-h;
         // The corners the clip's own rounding used to cut; an all-strip clip
-        // is the whole bar, so it takes the foot's two as well.
-        border-top-left-radius: Theme.r-sm;
-        border-top-right-radius: Theme.r-sm;
-        border-bottom-left-radius: root.all-strip ? Theme.r-sm : 0px;
-        border-bottom-right-radius: root.all-strip ? Theme.r-sm : 0px;
+        // is the whole bar, so it takes the top's two as well.
+        border-top-left-radius: root.all-strip ? Theme.r : 0px;
+        border-top-right-radius: root.all-strip ? Theme.r : 0px;
+        border-bottom-left-radius: Theme.r;
+        border-bottom-right-radius: Theme.r;
         background: root.mark;
 
         if root.marked && root.width > 20px: Icon {
@@ -528,7 +529,7 @@ component Clip inherits Rectangle {
             height: parent.height;
             // A caption card reads as its words, the way a caption track does.
             text: root.item.caption && root.item.text-body != "" ? root.item.text-body : root.item.name;
-            font-weight: root.item.caption ? 600 : 400;
+            font-weight: 600;
             color: Theme.clip-ink;
             font-size: Theme.fs-sm;
             vertical-alignment: center;
@@ -585,9 +586,11 @@ component Clip inherits Rectangle {
         y: 0;
         width: parent.width;
         height: parent.height;
-        border-radius: Theme.r-sm;
+        border-radius: Theme.r;
         border-width: root.item.selected ? 2px : 1px;
-        border-color: root.item.selected ? Theme.accent : root.mark;
+        // A darker edge of its own colour, so two clips side by side are
+        // two clips.
+        border-color: root.item.selected ? Theme.accent : root.mark.darker(0.5);
     }
 
     // ── locked ───────────────────────────────────────────────────────────
@@ -704,7 +707,7 @@ component Clip inherits Rectangle {
     // Over the clip's own touch area, so the grab is the line's.
     property <bool> sounded: root.item.kind == ClipKind.audio || root.banded;
     /// The sound's top and height within the clip.
-    property <length> sound-top: root.header-h + (root.banded ? root.frames-h : 0px);
+    property <length> sound-top: (root.banded ? root.frames-h : 0px);
     property <length> sound-h: root.banded ? root.band-h : root.body-h;
     /// The gain shown: the drag's while a drag lasts, the clip's otherwise.
     property <bool> volume-live;
@@ -768,7 +771,7 @@ component Clip inherits Rectangle {
     if root.sounded && root.sound-h >= 12px && !root.locked
         && (root.volume-live || root.volume-hover): Rectangle {
         x: 6px;
-        y: Math.max(root.header-h, root.volume-y - self.height - 4px);
+        y: Math.max(0px, root.volume-y - self.height - 4px);
         width: volume-label.preferred-width + 10px;
         height: 16px;
         border-radius: Theme.r-sm;
@@ -810,7 +813,7 @@ component Clip inherits Rectangle {
     property <length> knob-r: 4.5px;
     /// The knobs' centres: on the wedge's top edge, a radius in from the
     /// clip's ends and never past its middle.
-    property <length> knob-y: root.header-h + root.body-h - root.fade-h + root.knob-r + 1px;
+    property <length> knob-y: root.body-h - root.fade-h + root.knob-r + 1px;
     property <length> knob-in-x: Math.min(root.width / 2,
         Math.max(root.knob-r + 2px, root.shown-fade-in * root.px-per-second));
     property <length> knob-out-x: Math.max(root.width / 2,
@@ -1647,7 +1650,9 @@ export component Lanes inherits Rectangle {
             // Both from the lane it sits on, so a clip follows its row's
             // height without a second copy of it to keep in step.
             y: root.row-y(entry.row) + 4px;
-            width: Math.max(2px, entry.duration * root.px-per-second);
+            // A hair short of its end, so clips that touch show where one
+            // stops and the next starts.
+            width: Math.max(2px, entry.duration * root.px-per-second - 2px);
             height: Math.max(2px, root.tracks[entry.row].height - 10px);
             visible: self.x + self.width > 0 && self.x < root.width
                 && self.y + self.height > root.ruler-height && self.y < root.height;

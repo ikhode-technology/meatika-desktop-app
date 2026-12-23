@@ -491,6 +491,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }
     let dark = studio.prefs.dark.unwrap_or(true);
     app.global::<Theme>().set_dark(dark);
+    app.set_nav_wanted(!studio.prefs.nav_folded);
     motion_tiles::install(&app);
     // Windows puts a dialog's OK before its Cancel; macOS and Linux after.
     app.global::<Theme>().set_ok_first(cfg!(windows));
@@ -721,6 +722,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         editor.set_seats(ModelRc::from(models.seats.clone()));
         editor.set_dividers(ModelRc::from(models.dividers.clone()));
         app.set_recents(ModelRc::from(models.recents.clone()));
+        app.set_nav_projects(ModelRc::from(models.nav_projects.clone()));
         editor.set_style_presets(ModelRc::from(models.style_presets.clone()));
         editor.set_language_presets(ModelRc::from(models.language_presets.clone()));
         editor.set_font_families(ModelRc::from(models.font_families.clone()));
@@ -967,6 +969,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }
 
     let editor = app.global::<Editor>();
+
+    // ── the main navigation ──
+    app.on_nav_toggled(on_window!(|state, open: bool| {
+        state.prefs.nav_folded = !open;
+        state.prefs.save(&state.host.dirs);
+    }));
 
     // ── the launch screen ──
     app.on_start_compose(on_window!(|state| {
@@ -1798,6 +1806,46 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         list.on_query_changed(on_window!(|state, text: SharedString| {
             state.handle(Msg::Captions(M::Query(text.to_string())));
         }));
+        list.on_pick_nearest(on_window!(|state| {
+            state.handle(Msg::Captions(M::PickNearest));
+        }));
+        {
+            use crate::panes::transcript::TranscriptMsg as T;
+            let page = app.global::<crate::ui::Transcript>();
+            page.on_track_picked(on_window!(|state, index: i32| {
+                state.handle(Msg::Captions(M::Transcript(T::Lane(index))));
+            }));
+            page.on_by_caption_changed(on_window!(|state, on: bool| {
+                state.handle(Msg::Captions(M::Transcript(T::ByCaption(on))));
+            }));
+            page.on_select(on_window!(|state, from: i32, to: i32| {
+                state.handle(Msg::Captions(M::Transcript(T::Select(from, to))));
+            }));
+            page.on_select_all(on_window!(|state| {
+                state.handle(Msg::Captions(M::Transcript(T::SelectAll)));
+            }));
+            page.on_seek(on_window!(|state, index: i32| {
+                state.handle(Msg::Captions(M::Transcript(T::Seek(index))));
+            }));
+            page.on_cut(on_window!(|state| {
+                state.handle(Msg::Captions(M::Transcript(T::Cut)));
+            }));
+            page.on_cut_gap(on_window!(|state, block: i32| {
+                state.handle(Msg::Captions(M::Transcript(T::CutGap(block))));
+            }));
+            page.on_pauses(on_window!(|state, over: f32, to: f32| {
+                state.handle(Msg::Captions(M::Transcript(T::Pauses {
+                    over: f64::from(over),
+                    to: f64::from(to),
+                })));
+            }));
+            page.on_correct(on_window!(|state, index: i32, text: SharedString| {
+                state.handle(Msg::Captions(M::Transcript(T::Correct(index, text.to_string()))));
+            }));
+            page.on_form_changed(on_window!(|state, on: bool| {
+                state.handle(Msg::Captions(M::Transcript(T::Form(on))));
+            }));
+        }
         list.on_row_deleted(on_window!(|state, id: SharedString| {
             if let Ok(item) = id.parse() {
                 state.handle(Msg::Captions(M::RowDelete(item)));
@@ -3139,7 +3187,38 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         "ai" => {
                             let chat = app.global::<crate::ui::AiChat>();
                             chat.set_page(0);
-                            chat.set_open_token(chat.get_open_token() + 1);
+                            chat.set_shown(true);
+                        }
+                        // The main navigation's places. Leaving a project
+                        // saves it, as Close project does.
+                        place @ ("home" | "projects") => {
+                            let page = i32::from(place == "projects");
+                            if state.on_start || state.close_project().is_ok() {
+                                state.handle(Msg::Start(StartMsg::Page(page)));
+                            }
+                        }
+                        "new-project" => state.handle(Msg::Start(StartMsg::Compose)),
+                        // The agent edits a project: with none open, a new
+                        // one is.
+                        "agent" => {
+                            if state.on_start {
+                                state.handle(Msg::Start(StartMsg::Compose));
+                            }
+                            if !state.on_start {
+                                app.global::<crate::ui::AiChat>().set_shown(true);
+                            }
+                        }
+                        "assets" => {
+                            if !state.dock.contains(PaneKind::Media) {
+                                add_pane(&mut state, PaneKind::Media);
+                                state.remember_layout_soon();
+                            }
+                            state.media_jump += 1;
+                        }
+                        "connectors" => {
+                            use crate::panes::settings::SERVER_PAGE;
+                            state.handle(Msg::Settings(SettingsMsg::Open));
+                            state.handle(Msg::Settings(SettingsMsg::PageChanged(SERVER_PAGE)));
                         }
                         "speech" => state.handle(Msg::Speech(SpeechMsg::Open)),
                         "clear-cache" => state.clear_project_cache(),

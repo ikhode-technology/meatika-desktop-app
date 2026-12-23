@@ -895,6 +895,7 @@ pub struct Models {
     pub seats: Rc<VecModel<SeatBox>>,
     pub dividers: Rc<VecModel<DockDivider>>,
     pub recents: Rc<VecModel<RecentProjectData>>,
+    pub nav_projects: Rc<VecModel<crate::ui::NavProject>>,
     /// The Latin ones, for the Text page's Styles shelf.
     pub style_presets: Rc<VecModel<TextPresetData>>,
     /// The rest, by the writing they are for, for its Languages shelf.
@@ -987,6 +988,7 @@ impl Models {
             seats: Rc::new(VecModel::default()),
             dividers: Rc::new(VecModel::default()),
             recents: Rc::new(VecModel::default()),
+            nav_projects: Rc::new(VecModel::default()),
             style_presets: Rc::new(VecModel::default()),
             language_presets: Rc::new(VecModel::default()),
             font_families: Rc::new(VecModel::default()),
@@ -2097,6 +2099,7 @@ fn command_kind(command: &Command) -> &'static str {
         Command::SetClipEnhanced { on: true, .. } => "Enhance on",
         Command::SetClipEnhanced { .. } => "Enhance off",
         Command::FreezeFrame { .. } => "Freeze frame",
+        Command::CutRanges { .. } => "Cut from the timeline",
         Command::MergeClips { .. } => "Merge",
         Command::ConsolidateClips { .. } => "Merge into one clip",
         Command::RemoveClips { ripple: true, .. } => "Ripple delete",

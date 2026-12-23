@@ -1,0 +1,508 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+//! The Captions page's transcript: the words heard on one track of sound,
+//! read as text and edited as text. Taking words out of it takes them out
+//! of the video, on every track at once, and closes the gap they leave;
+//! a silence between words is cut the same way, one at a time or every
+//! one that is too long.
+//!
+//! The words are the captions' own, each where its caption says it is
+//! said, so nothing here is kept twice: an edit is made to the timeline
+//! and the transcript is read off it again.
+
+use meatika_doc::commands::{CaptionEdit, Command};
+use meatika_doc::model::{ItemId, LaneId, word_spans};
+use meatika_doc::Tick;
+use meatika_host::captions::CaptionRow;
+
+use crate::doc_view;
+use crate::i18n::{t, tf};
+use crate::panes::captions::{list_rows, sound_lanes};
+use crate::studio::Studio;
+use crate::ui::{TranscriptBlock, TranscriptWord};
+
+/// The shortest silence the transcript shows as a gap, in seconds.
+const GAP: f64 = 0.4;
+
+/// What can be done to the transcript.
+#[derive(Clone, Debug)]
+pub enum TranscriptMsg {
+    /// The track of sound at this row of [`sound_lanes`].
+    Lane(i32),
+    /// The words a caption at a time, or as running text.
+    ByCaption(bool),
+    /// The words from one to another chosen; -1 for none.
+    Select(i32, i32),
+    /// Every word chosen.
+    SelectAll,
+    /// The playhead to this word.
+    Seek(i32),
+    /// The words chosen taken out of the video.
+    Cut,
+    /// The silence of the gap at this block taken out.
+    CutGap(i32),
+    /// Every silence longer than `over` seconds cut down to `to`.
+    Pauses {
+        /// The longest left as it is.
+        over: f64,
+        /// How long the ones cut are after.
+        to: f64,
+    },
+    /// The word at this place written another way.
+    Correct(i32, String),
+    /// The form captions are made with, over the transcript, or back.
+    Form(bool),
+}
+
+/// One word, where it is said on the timeline.
+#[derive(Clone, Debug, PartialEq)]
+struct Word {
+    text: String,
+    start: f64,
+    end: f64,
+    caption: ItemId,
+    /// Which of its caption's words it is.
+    nth: usize,
+}
+
+/// A run of words, or a silence.
+#[derive(Clone, Debug, PartialEq)]
+enum Block {
+    Words(std::ops::Range<usize>),
+    Gap(f64, f64),
+}
+
+/// The transcript as last read off the timeline.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Read {
+    words: Vec<Word>,
+    blocks: Vec<Block>,
+}
+
+/// The transcript page's state.
+#[derive(Default)]
+pub struct Transcript {
+    lane: Option<LaneId>,
+    by_caption: bool,
+    chosen: Option<(usize, usize)>,
+    pub form: bool,
+    read: std::cell::RefCell<Read>,
+}
+
+/// The words of `rows` in the order they are said, a word with no time of
+/// its own given an even share of its caption.
+fn words_of(rows: &[CaptionRow]) -> Vec<Word> {
+    let mut words = Vec::new();
+    for row in rows {
+        let count = row.words.len().max(1) as f64;
+        let share = (row.end - row.start) / count;
+        let starts: Vec<f64> = row
+            .words
+            .iter()
+            .enumerate()
+            .map(|(nth, word)| {
+                word.start
+                    .unwrap_or(row.start + share * nth as f64)
+                    .clamp(row.start, row.end)
+            })
+            .collect();
+        for (nth, word) in row.words.iter().enumerate() {
+            let start = starts[nth];
+            let next = starts.get(nth + 1).copied().unwrap_or(row.end);
+            let end = word.end.unwrap_or(next).clamp(start, next.max(start));
+            words.push(Word {
+                text: word.text.clone(),
+                start,
+                end,
+                caption: row.id,
+                nth,
+            });
+        }
+    }
+    words.sort_by(|a, b| a.start.total_cmp(&b.start));
+    words
+}
+
+/// The silences of at least `least` seconds between the words, and before
+/// the first and after the last while the sound (`from` to `to`) runs.
+fn silences(words: &[Word], from: f64, to: f64, least: f64) -> Vec<(usize, f64, f64)> {
+    let mut out = Vec::new();
+    let mut last = from;
+    for (index, word) in words.iter().enumerate() {
+        if word.start - last >= least {
+            out.push((index, last, word.start));
+        }
+        last = last.max(word.end);
+    }
+    if to - last >= least && !words.is_empty() {
+        out.push((words.len(), last, to));
+    }
+    out
+}
+
+/// The page's blocks: running text broken at each silence, and at each
+/// caption too when read a caption at a time.
+fn blocks_of(words: &[Word], from: f64, to: f64, by_caption: bool) -> Vec<Block> {
+    let gaps = silences(words, from, to, GAP);
+    let mut out = Vec::new();
+    let mut begun = 0;
+    let mut gap = gaps.iter().peekable();
+    for index in 0..=words.len() {
+        let silence = gap.next_if(|(at, _, _)| *at == index);
+        let turns = by_caption
+            && index > begun
+            && words.get(index).is_some_and(|word| word.caption != words[index - 1].caption);
+        if (silence.is_some() || turns || index == words.len()) && index > begun {
+            out.push(Block::Words(begun..index));
+            begun = index;
+        }
+        if let Some((_, a, b)) = silence {
+            out.push(Block::Gap(*a, *b));
+        }
+    }
+    out
+}
+
+/// What cutting the words `a..=b` takes out: from the first to where the
+/// next one starts when it follows at once, so no scrap of quiet is left.
+fn span_of(words: &[Word], a: usize, b: usize) -> Option<(f64, f64)> {
+    let first = words.get(a)?;
+    let last = words.get(b)?;
+    let end = match words.get(b + 1) {
+        Some(next) if next.start - last.end < GAP => next.start,
+        _ => last.end,
+    };
+    (end > first.start).then_some((first.start, end))
+}
+
+/// The cuts that leave `to` seconds of every silence longer than `over`,
+/// half of it at each end.
+fn tightened(gaps: &[(usize, f64, f64)], over: f64, to: f64) -> Vec<(f64, f64)> {
+    let keep = to.max(0.0) / 2.0;
+    gaps.iter()
+        .filter(|(_, a, b)| b - a > over && b - a > keep * 2.0)
+        .map(|(_, a, b)| (a + keep, b - keep))
+        .collect()
+}
+
+impl Transcript {
+    /// The rows with sound, and the one the transcript is of: the one
+    /// asked for, or the first anything was heard on.
+    fn sounding(&self, studio: &Studio) -> (Vec<(LaneId, String)>, Option<LaneId>) {
+        let lanes: Vec<(LaneId, String)> =
+            sound_lanes(studio).into_iter().map(|lane| (lane.id, lane.tag)).collect();
+        let has = |lane: LaneId| lanes.iter().any(|(id, _)| *id == lane);
+        let lane = self.lane.filter(|lane| has(*lane)).or_else(|| {
+            let doc = studio.doc();
+            list_rows(studio)
+                .iter()
+                .filter_map(|row| doc.items.get(row.heard_in?).map(|clip| clip.lane))
+                .find(|lane| has(*lane))
+        });
+        let lane = lane.or_else(|| lanes.first().map(|(id, _)| *id));
+        (lanes, lane)
+    }
+
+    /// Where the sound on `lane` starts and ends.
+    fn extent(studio: &Studio, lane: LaneId) -> (f64, f64) {
+        doc_view::on_lane(studio.doc(), lane)
+            .filter(|(_, clip)| studio.clip_has_sound(clip))
+            .fold((f64::MAX, 0.0_f64), |(from, to), (_, clip)| {
+                let start = doc_view::start_s(clip);
+                (from.min(start), to.max(start + doc_view::len_s(clip)))
+            })
+    }
+
+    /// The captions the words are read from: those heard on `lane`, of the
+    /// one caption track whose words are timed best - the one heard, not a
+    /// translation of it.
+    fn rows(studio: &Studio, lane: LaneId) -> Vec<CaptionRow> {
+        let doc = studio.doc();
+        let mut rows = list_rows(studio);
+        rows.retain(|row| {
+            row.heard_in
+                .and_then(|clip| doc.items.get(clip))
+                .is_some_and(|clip| clip.lane == lane)
+        });
+        let mut tracks: Vec<(LaneId, usize)> = Vec::new();
+        for row in &rows {
+            let timed = row.words.iter().filter(|word| word.start.is_some()).count();
+            match tracks.iter_mut().find(|(id, _)| *id == row.lane) {
+                Some((_, count)) => *count += timed,
+                None => tracks.push((row.lane, timed)),
+            }
+        }
+        let best = tracks.iter().map(|(_, count)| *count).max();
+        let track = tracks.iter().find(|(_, count)| Some(*count) == best).map(|(id, _)| *id);
+        rows.retain(|row| Some(row.lane) == track);
+        rows
+    }
+
+    /// Applies one message.
+    pub fn update(&mut self, msg: TranscriptMsg, studio: &mut Studio) {
+        match msg {
+            TranscriptMsg::Lane(index) => {
+                let lanes = self.sounding(studio).0;
+                self.lane = usize::try_from(index).ok().and_then(|i| lanes.get(i)).map(|(id, _)| *id);
+                self.chosen = None;
+            }
+            TranscriptMsg::ByCaption(on) => self.by_caption = on,
+            TranscriptMsg::Form(on) => self.form = on,
+            TranscriptMsg::Select(a, b) => {
+                self.chosen = usize::try_from(a.min(b)).ok().zip(usize::try_from(a.max(b)).ok());
+            }
+            TranscriptMsg::SelectAll => {
+                let count = self.read.borrow().words.len();
+                self.chosen = count.checked_sub(1).map(|last| (0, last));
+            }
+            TranscriptMsg::Seek(index) => {
+                let at = usize::try_from(index)
+                    .ok()
+                    .and_then(|i| self.read.borrow().words.get(i).map(|word| word.start));
+                if let Some(at) = at {
+                    studio.seek(at as f32);
+                }
+            }
+            TranscriptMsg::Cut => {
+                let span = self
+                    .chosen
+                    .and_then(|(a, b)| span_of(&self.read.borrow().words, a, b));
+                if let Some(span) = span {
+                    self.cut(studio, vec![span]);
+                }
+            }
+            TranscriptMsg::CutGap(index) => {
+                let gap = usize::try_from(index)
+                    .ok()
+                    .and_then(|i| self.read.borrow().blocks.get(i).cloned());
+                if let Some(Block::Gap(a, b)) = gap {
+                    self.cut(studio, vec![(a, b)]);
+                }
+            }
+            TranscriptMsg::Pauses { over, to } => {
+                let Some(lane) = self.sounding(studio).1 else {
+                    return;
+                };
+                let (from, end) = Self::extent(studio, lane);
+                let cuts = {
+                    let read = self.read.borrow();
+                    tightened(&silences(&read.words, from, end, 0.05), over, to)
+                };
+                if cuts.is_empty() {
+                    studio.notify(&t("transcript.noPauses"), false);
+                    return;
+                }
+                let count = cuts.len();
+                if self.cut(studio, cuts) {
+                    studio.notify(&tf("transcript.pausesCut", &[&count]), false);
+                }
+            }
+            TranscriptMsg::Correct(index, text) => {
+                let word = usize::try_from(index)
+                    .ok()
+                    .and_then(|i| self.read.borrow().words.get(i).cloned());
+                let (Some(word), text) = (word, text.trim()) else {
+                    return;
+                };
+                if text.is_empty() || text == word.text {
+                    return;
+                }
+                let Some(row) = list_rows(studio).into_iter().find(|row| row.id == word.caption)
+                else {
+                    return;
+                };
+                if let Some(text) = with_word(&row.text, word.nth, text) {
+                    studio.apply(Command::EditCaptions {
+                        edits: vec![CaptionEdit::SetText { item: row.id, text }],
+                    });
+                }
+            }
+        }
+    }
+
+    /// Cuts these stretches out of every track that is not locked, and
+    /// puts the playhead where the first one was. Whether it did.
+    fn cut(&mut self, studio: &mut Studio, spans: Vec<(f64, f64)>) -> bool {
+        let lane = self.sounding(studio).1;
+        let locked: Vec<LaneId> = doc_view::lanes(studio.doc())
+            .into_iter()
+            .filter(|id| studio.locked(&id.to_string()))
+            .collect();
+        if lane.is_some_and(|lane| locked.contains(&lane)) {
+            studio.notify(&t("transcript.locked"), true);
+            return false;
+        }
+        let ranges: Vec<(Tick, Tick)> = spans
+            .iter()
+            .filter_map(|(a, b)| Some((Tick::from_display_seconds(*a)?, Tick::from_display_seconds(*b)?)))
+            .collect();
+        let at = spans.iter().map(|(a, _)| *a).fold(f64::MAX, f64::min);
+        studio.pause();
+        studio.apply(Command::CutRanges { ranges, keep: locked });
+        self.chosen = None;
+        if at < f64::MAX {
+            studio.seek(at as f32);
+        }
+        true
+    }
+
+    /// Reads the transcript off the timeline and shows it. Called while
+    /// the Captions page is up.
+    pub fn publish(&self, app: &crate::ui::App, studio: &Studio, running: bool) {
+        use slint::{ComponentHandle, ModelRc, VecModel};
+        let page = app.global::<crate::ui::Transcript>();
+        let (lanes, lane) = self.sounding(studio);
+        let now = lane.map_or_else(Read::default, |lane| {
+            let words = words_of(&Self::rows(studio, lane));
+            let (from, to) = Self::extent(studio, lane);
+            let blocks = blocks_of(&words, from, to, self.by_caption);
+            Read { words, blocks }
+        });
+        let tags: Vec<slint::SharedString> = lanes.iter().map(|(_, tag)| tag.as_str().into()).collect();
+        let shown: Vec<slint::SharedString> = slint::Model::iter(&page.get_tracks()).collect();
+        if shown != tags {
+            page.set_tracks(ModelRc::new(VecModel::from(tags)));
+        }
+        page.set_track(
+            lane.and_then(|lane| lanes.iter().position(|(id, _)| *id == lane))
+                .map_or(-1, |row| row as i32),
+        );
+        page.set_by_caption(self.by_caption);
+        page.set_ready(!now.words.is_empty());
+        page.set_form(self.form || running);
+        let chosen = self.chosen.filter(|(_, b)| *b < now.words.len());
+        page.set_from(chosen.map_or(-1, |(a, _)| a as i32));
+        page.set_to(chosen.map_or(-1, |(_, b)| b as i32));
+        let words = chosen.map_or(&[][..], |(a, b)| &now.words[a..=b]);
+        page.set_selected_text(
+            words
+                .iter()
+                .map(|word| word.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+                .into(),
+        );
+        page.set_selected_seconds(
+            chosen
+                .and_then(|(a, b)| span_of(&now.words, a, b))
+                .map_or(0.0, |(a, b)| (b - a) as f32),
+        );
+        // The words are drawn again only when they change, not with every
+        // frame of playback.
+        if *self.read.borrow() == now {
+            return;
+        }
+        page.set_editing(-1);
+        page.set_blocks(ModelRc::new(VecModel::from(
+            now.blocks
+                .iter()
+                .map(|block| match block {
+                    Block::Gap(a, b) => TranscriptBlock {
+                        gap: true,
+                        label: tf("transcript.gap", &[&format!("{:.1}", b - a)]).into(),
+                        words: ModelRc::default(),
+                    },
+                    Block::Words(range) => TranscriptBlock {
+                        gap: false,
+                        label: Default::default(),
+                        words: ModelRc::new(VecModel::from(
+                            range
+                                .clone()
+                                .map(|index| TranscriptWord {
+                                    index: index as i32,
+                                    text: now.words[index].text.as_str().into(),
+                                    start: now.words[index].start as f32,
+                                    // Lit until the next one starts, so the
+                                    // light does not blink between words.
+                                    end: now
+                                        .words
+                                        .get(index + 1)
+                                        .map_or(now.words[index].end, |next| {
+                                            next.start.min(now.words[index].end + GAP)
+                                        }) as f32,
+                                })
+                                .collect::<Vec<_>>(),
+                        )),
+                    },
+                })
+                .collect::<Vec<_>>(),
+        )));
+        *self.read.borrow_mut() = now;
+    }
+}
+
+/// `text` with its `nth` word written `word`, the rest as it was.
+fn with_word(text: &str, nth: usize, word: &str) -> Option<String> {
+    let (_, from, to) = word_spans(text).into_iter().nth(nth)?;
+    let mut out: String = text.chars().take(from as usize).collect();
+    out.push_str(word);
+    out.extend(text.chars().skip(to as usize));
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(times: &[(f64, f64, u64)]) -> Vec<Word> {
+        times
+            .iter()
+            .enumerate()
+            .map(|(nth, (start, end, caption))| Word {
+                text: format!("w{nth}"),
+                start: *start,
+                end: *end,
+                caption: format!("c{caption}").parse().unwrap_or_else(|_| panic!("an id")),
+                nth,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_silence_shows_as_a_gap_before_between_and_after_the_words() {
+        let said = words(&[(0.5, 1.0, 1), (1.1, 1.5, 1), (3.0, 3.5, 2)]);
+        assert_eq!(
+            blocks_of(&said, 0.0, 4.5, false),
+            vec![
+                Block::Gap(0.0, 0.5),
+                Block::Words(0..2),
+                Block::Gap(1.5, 3.0),
+                Block::Words(2..3),
+                Block::Gap(3.5, 4.5),
+            ]
+        );
+    }
+
+    #[test]
+    fn read_by_caption_each_caption_is_a_line() {
+        let said = words(&[(0.0, 0.5, 1), (0.6, 1.0, 1), (1.1, 1.5, 2)]);
+        assert_eq!(blocks_of(&said, 0.0, 1.5, false), vec![Block::Words(0..3)]);
+        assert_eq!(
+            blocks_of(&said, 0.0, 1.5, true),
+            vec![Block::Words(0..2), Block::Words(2..3)]
+        );
+        assert!(blocks_of(&[], 0.0, 9.0, true).is_empty());
+    }
+
+    #[test]
+    fn a_word_cut_takes_the_breath_after_it_but_not_a_pause() {
+        let said = words(&[(0.0, 0.5, 1), (0.7, 1.0, 1), (3.0, 3.5, 2)]);
+        assert_eq!(span_of(&said, 0, 0), Some((0.0, 0.7)));
+        assert_eq!(span_of(&said, 0, 1), Some((0.0, 1.0)));
+        assert_eq!(span_of(&said, 0, 9), None);
+    }
+
+    #[test]
+    fn a_long_pause_is_cut_down_from_its_middle() {
+        let gaps = [(0, 1.0, 3.0), (1, 5.0, 5.4)];
+        assert_eq!(tightened(&gaps, 0.5, 0.2), vec![(1.1, 2.9)]);
+        assert_eq!(tightened(&gaps, 0.0, 0.0), vec![(1.0, 3.0), (5.0, 5.4)]);
+    }
+
+    #[test]
+    fn a_word_is_corrected_where_it_stands() {
+        assert_eq!(with_word("pick, uh  this", 1, "a").as_deref(), Some("pick, a  this"));
+        assert_eq!(with_word("one", 3, "x"), None);
+    }
+}

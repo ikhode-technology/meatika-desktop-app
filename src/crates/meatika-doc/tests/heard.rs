@@ -793,3 +793,125 @@ fn a_loose_caption_moved_over_a_sound_is_mapped_to_it() {
     move_to(&mut h, clip, 3.0);
     assert_eq!(captions(&h, lane), [seen(5.0, 6.0, "late", Some(clip))]);
 }
+
+/// Every item but the captions, as where it starts and ends.
+fn footage(h: &Hist) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = m(h)
+        .items
+        .iter()
+        .filter(|(_, item)| matches!(item.content, Content::Media(_)))
+        .map(|(_, item)| (ms(seconds(item.start)), ms(seconds(item.start + item.len))))
+        .collect();
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+
+#[test]
+fn a_stretch_cut_out_closes_up_with_the_captions_still_on_their_words() {
+    let (mut h, clip, lane) = captioned();
+    // "four", the second word of the caption at 3-4 s, and what follows
+    // it up to the caption at five.
+    exec(
+        &mut h,
+        Command::CutRanges {
+            ranges: vec![(secs(3.5), secs(5.0))],
+            keep: vec![],
+        },
+    );
+    assert_eq!(footage(&h), vec![(2.0, 3.5), (3.5, 10.5)]);
+    let after = captions(&h, lane);
+    let said: Vec<(f64, f64, &str)> = after
+        .iter()
+        .map(|c| (c.start, c.end, c.text.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        vec![
+            (2.0, 3.0, "one two"),
+            (3.0, 3.5, "three"),
+            (3.5, 4.5, "five six"),
+            (7.5, 8.5, "nine ten"),
+        ]
+    );
+    // The ones before the cut are the head's, those after it the tail's,
+    // which they go on following.
+    assert_eq!(after[1].heard, Some(clip));
+    let tail = after[2].heard.unwrap();
+    assert_ne!(tail, clip);
+    move_to(&mut h, tail, 20.0);
+    assert_eq!(captions(&h, lane)[2].start, 20.0);
+}
+
+#[test]
+fn a_word_cut_from_the_middle_of_a_caption_leaves_the_words_either_side() {
+    let (mut h, clip, _) = project_with_words();
+    exec(
+        &mut h,
+        Command::CutRanges {
+            ranges: vec![(secs(4.0), secs(5.0)), (secs(20.0), secs(20.0))],
+            keep: vec![],
+        },
+    );
+    let lane = item(&h, clip).lane;
+    let captions = m(&h)
+        .items
+        .iter()
+        .find(|(_, i)| i.heard.is_some())
+        .map(|(_, i)| i.lane)
+        .unwrap();
+    assert_ne!(captions, lane);
+    let said: Vec<(f64, f64, String)> = self::captions(&h, captions)
+        .into_iter()
+        .map(|c| (c.start, c.end, c.text))
+        .collect();
+    assert_eq!(
+        said,
+        vec![(3.0, 4.0, "pick".to_owned()), (4.0, 5.0, "this".to_owned())]
+    );
+    for id in m(&h).items.index().on_lane(captions).map(|(id, _, _)| id) {
+        assert_eq!(words(&item(&h, id))[0].0, 0.0, "words are timed from their caption");
+    }
+}
+
+/// The video with "pick uh this" said over it, a second a word from three.
+fn project_with_words() -> (Hist, ItemId, MediaId) {
+    let (mut h, media, clip) = project();
+    let word = |start: f64, from: u32, to: u32| TimedWord {
+        start,
+        end: start + 0.9,
+        from,
+        to,
+        keyword: false,
+    };
+    exec(
+        &mut h,
+        Command::PlaceCaptions {
+            cues: vec![Cue {
+                start: secs(3.0),
+                len: len(3.0),
+                words: "pick uh this".into(),
+                times: vec![word(0.0, 0, 4), word(1.0, 5, 7), word(2.0, 8, 12)],
+                heard: Some(clip),
+            }],
+            look: CaptionLook::default(),
+            lane: None,
+        },
+    );
+    (h, clip, media)
+}
+
+#[test]
+fn a_lane_kept_out_of_a_cut_stays_as_it_is() {
+    let (mut h, clip, lane) = captioned();
+    let before = captions(&h, lane);
+    let kept = item(&h, clip).lane;
+    exec(
+        &mut h,
+        Command::CutRanges {
+            ranges: vec![(secs(6.0), secs(9.0))],
+            keep: vec![kept, lane],
+        },
+    );
+    assert_eq!(footage(&h), vec![(2.0, 12.0)]);
+    assert_eq!(captions(&h, lane), before);
+}

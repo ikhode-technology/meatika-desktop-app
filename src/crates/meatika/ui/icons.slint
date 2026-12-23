@@ -189,6 +189,10 @@ export enum Glyph {
     info,
     help,
     folder,
+    /// the navigation's Home and Connectors, and the mark that folds it
+    house,
+    plug,
+    side-panel,
     /// the launch screen's learn-and-community cards: the guides, the
     /// first edit, a problem to report, and the way out to a web page
     book,
@@ -598,6 +602,24 @@ export component Icon inherits Rectangle {
     if root.glyph == Glyph.user: Stroked {
         size: root.size; tint: root.tint; weight: root.weight;
         commands: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2 M8 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z";
+    }
+
+    // lucide/house
+    if root.glyph == Glyph.house: Stroked {
+        size: root.size; tint: root.tint; weight: root.weight;
+        commands: "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8 M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
+    }
+
+    // lucide/plug
+    if root.glyph == Glyph.plug: Stroked {
+        size: root.size; tint: root.tint; weight: root.weight;
+        commands: "M12 22v-5 M9 8V2 M15 8V2 M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z";
+    }
+
+    // lucide/panel-left
+    if root.glyph == Glyph.side-panel: Stroked {
+        size: root.size; tint: root.tint; weight: root.weight;
+        commands: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M9 3v18";
     }
 
     // lucide/log-out

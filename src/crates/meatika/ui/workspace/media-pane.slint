@@ -20,7 +20,8 @@ import { GifShelf, Gifs } from "gif-shelf.slint";
 import { GraphicShelf } from "graphics-shelf.slint";
 import { CaptionsForm, CaptionsSheetData } from "../dialogs/captions.slint";
 import { SpeechForm } from "../dialogs/speech.slint";
-import { AiChat, ChatPage } from "chat-page.slint";
+import { Button } from "../primitives/modal.slint";
+import { Transcript, TranscriptPage } from "transcript-page.slint";
 
 export { SourcePreview }
 
@@ -1586,8 +1587,6 @@ export component MediaPane inherits Rectangle {
     /// See Editor.media-jump-token: turn to the Media page.
     in property <int> jump-token;
     changed jump-token => { root.tab = 0; }
-    property <int> ai-token: AiChat.open-token;
-    changed ai-token => { root.tab = 11; }
     /// Captions, on the Captions page; see Editor.captions.
     in property <CaptionsSheetData> captions;
     in property <[string]> caption-models;
@@ -1759,9 +1758,9 @@ export component MediaPane inherits Rectangle {
     /// pane, which has the same problem for the same reason. A library
     /// dropped into a narrow seat would otherwise hand the card grid a
     /// negative width.
-    /// None on the Captions, Speech and AI pages: they have no shelves to
+    /// None on the Captions and Speech pages: they have no shelves to
     /// pick from, and want the width.
-    property <length> sidebar: root.tab == 9 || root.tab == 10 || root.tab == 11 ? 0px : Math.max(0px,
+    property <length> sidebar: root.tab == 9 || root.tab == 10 ? 0px : Math.max(0px,
         Math.min(root.sidebar-w, root.width / 2));
 
     // The catalogues. The ids are written into project files, so they are
@@ -1843,14 +1842,6 @@ export component MediaPane inherits Rectangle {
                             padding: 2px;
                             spacing: 2px;
 
-                        // The AI chat first, as ChatCut has it: the editor
-                        // asked in words.
-                        LibraryTab {
-                            glyph: Glyph.sparkle;
-                            label: I18n.t("aiChat.tab");
-                            current: root.tab == 11;
-                            clicked => { root.tab = 11; }
-                        }
                         LibraryTab {
                             glyph: Glyph.film;
                             label: I18n.t("common.media");
@@ -1979,7 +1970,7 @@ export component MediaPane inherits Rectangle {
             // one carrying the longest labels — "Transitions", a category
             // name — so it was also the one most likely to be wrong for a
             // given page at a given window width.
-            if root.tab != 11: HairlineSplitter {
+            if root.sidebar > 0px: HairlineSplitter {
                 x: root.sidebar;
                 y: 0;
                 height: parent.height;
@@ -2668,13 +2659,28 @@ export component MediaPane inherits Rectangle {
                 // The looks. Each card is a title in that look, placed at
                 // the playhead on a click or dragged onto a lane; a preset
                 // that brings a font installs it on the way.
-                if root.tab == 9: HorizontalLayout {
+                if root.tab == 9 && Transcript.ready && !Transcript.form: TranscriptPage {
+                    fill-height: pages.height;
+                }
+                if root.tab == 9 && !(Transcript.ready && !Transcript.form): VerticalLayout {
                     padding-top: 4px;
+                    if Transcript.ready && !root.captions.running: HorizontalLayout {
+                        alignment: start;
+                        padding-left: 8px;
+                        height: 32px;
+                        Button {
+                            label: I18n.t("transcript.back");
+                            glyph: Glyph.chevron-left;
+                            ghost: true;
+                            clicked => { Transcript.form-changed(false); }
+                        }
+                    }
                     CaptionsForm {
                         // The list is the inspector's while this page is up.
                         with-list: false;
                         horizontal-stretch: 1;
-                        fill-height: Math.max(0px, pages.height - 4px);
+                        fill-height: Math.max(0px, pages.height
+                            - (Transcript.ready && !root.captions.running ? 36px : 4px));
                         data: root.captions;
                         models: root.caption-models;
                         languages: root.caption-languages;
@@ -2688,13 +2694,6 @@ export component MediaPane inherits Rectangle {
                         cancel => { root.captions-cancel(); }
                         import-srt => { root.captions-import-srt(); }
                         export-srt => { root.captions-export-srt(); }
-                    }
-                }
-                if root.tab == 11: HorizontalLayout {
-                    padding-top: 4px;
-                    ChatPage {
-                        horizontal-stretch: 1;
-                        fill-height: Math.max(0px, pages.height - 4px);
                     }
                 }
                 if root.tab == 10: HorizontalLayout {

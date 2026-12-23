@@ -193,6 +193,11 @@ pub enum CaptionsMsg {
     StripPunctuation,
     /// The Content tab's Capitalization: upper case, or as written.
     Upper(bool),
+    /// The transcript on the Captions page.
+    Transcript(crate::panes::transcript::TranscriptMsg),
+    /// The Style tab opened with nothing selected: the caption under the
+    /// playhead, or the nearest one, selected for it to show.
+    PickNearest,
     /// The translation back: the lane, the language, and each caption's
     /// words in it, in the lane's order.
     Translated(LaneId, i32, Result<Vec<String>, String>),
@@ -264,33 +269,85 @@ pub struct SoundLane {
     pub name: String,
 }
 
+/// What is on a lane, for its tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LaneKind {
+    Captions,
+    Picture,
+    Sound,
+    Empty,
+}
+
 /// Every lane's tag, top lane first, as the headers show them: caption
-/// lanes "C1", "C2"; lanes with pictures "V1"; lanes of sound alone "A1";
-/// an empty lane none. Each kind counted down the stack.
+/// lanes "C1", "C2"; lanes with pictures "V1"; lanes of sound alone "A1".
+/// An empty lane is tagged by where it is, so no track is without a name:
+/// under the pictures it is one for sound, else one for pictures; on an
+/// empty timeline the lowest is for sound.
 pub fn lane_tags(studio: &Studio) -> Vec<(LaneId, String)> {
     let doc = studio.doc();
-    let (mut c, mut v, mut a) = (0, 0, 0);
-    doc_view::lanes(doc)
+    let (ids, kinds): (Vec<LaneId>, Vec<LaneKind>) = doc_view::lanes(doc)
         .into_iter()
         .rev()
         .filter_map(|id| Some((id, doc_view::lane(doc, id)?)))
         .map(|(id, lane)| {
-            let tag = if lane.captions.is_some() {
-                c += 1;
-                format!("C{c}")
+            let mut on = doc_view::on_lane(doc, id).peekable();
+            let kind = if lane.captions.is_some() {
+                LaneKind::Captions
+            } else if on.peek().is_none() {
+                LaneKind::Empty
+            } else if on.any(|(_, clip)| !matches!(studio.kind(clip), Kind::Audio | Kind::SoundLayer)) {
+                LaneKind::Picture
             } else {
-                let mut on = doc_view::on_lane(doc, id).peekable();
-                if on.peek().is_none() {
-                    String::new()
-                } else if on.any(|(_, clip)| !matches!(studio.kind(clip), Kind::Audio | Kind::SoundLayer)) {
-                    v += 1;
-                    format!("V{v}")
-                } else {
+                LaneKind::Sound
+            };
+            (id, kind)
+        })
+        .unzip();
+    ids.into_iter().zip(tags_of(&kinds)).collect()
+}
+
+/// The tags of lanes holding `kinds`, top first. Pictures are counted up
+/// from the lowest, which is the main one; captions and sound down from
+/// the highest.
+fn tags_of(kinds: &[LaneKind]) -> Vec<String> {
+    let lowest_picture = kinds.iter().rposition(|kind| *kind == LaneKind::Picture);
+    let first_sound = kinds.iter().position(|kind| *kind == LaneKind::Sound);
+    let letters: Vec<char> = kinds
+        .iter()
+        .enumerate()
+        .map(|(row, kind)| match kind {
+            LaneKind::Captions => 'C',
+            LaneKind::Picture => 'V',
+            LaneKind::Sound => 'A',
+            LaneKind::Empty => match (lowest_picture, first_sound) {
+                (Some(picture), _) if row > picture => 'A',
+                (None, Some(sound)) if row > sound => 'A',
+                // A new timeline's lowest is kept for sound.
+                (None, None) if row > 0 && row + 1 == kinds.len() => 'A',
+                _ => 'V',
+            },
+        })
+        .collect();
+    let mut left = letters.iter().filter(|letter| **letter == 'V').count();
+    let (mut c, mut a) = (0, 0);
+    letters
+        .iter()
+        .map(|letter| {
+            let number = match letter {
+                'V' => {
+                    left -= 1;
+                    left + 1
+                }
+                'C' => {
+                    c += 1;
+                    c
+                }
+                _ => {
                     a += 1;
-                    format!("A{a}")
+                    a
                 }
             };
-            (id, tag)
+            format!("{letter}{number}")
         })
         .collect()
 }
@@ -300,7 +357,7 @@ pub fn sound_lanes(studio: &Studio) -> Vec<SoundLane> {
     let doc = studio.doc();
     lane_tags(studio)
         .into_iter()
-        .filter(|(_, tag)| !tag.is_empty() && !tag.starts_with('C'))
+        .filter(|(_, tag)| !tag.starts_with('C'))
         .filter_map(|(id, tag)| {
             let (_, clip) = doc_view::on_lane(doc, id).find(|(_, clip)| studio.clip_has_sound(clip))?;
             let name = doc_view::media_of(doc, clip).map_or(clip.name.clone(), |media| media.name.clone());
@@ -427,8 +484,10 @@ pub struct CaptionsPane {
     pub open: bool,
     /// What the caption list is searched for.
     pub query: String,
-    /// The captions' inspector tab the menu asked for (0 Content, 1 Style,
-    /// 2 Preset), taken on the next publish.
+    /// The words heard, read and cut as text.
+    pub transcript: crate::panes::transcript::Transcript,
+    /// The captions' inspector tab the menu asked for (0 Preset, 1 Style,
+    /// 2 Content), taken on the next publish.
     pub tab_request: std::cell::Cell<Option<i32>>,
     /// The library's Captions page is up, on a desk.
     pub shown: bool,
@@ -496,7 +555,7 @@ pub struct CaptionsPane {
     list_selected: Vec<ItemId>,
     /// The row last clicked in it, which a Shift-click selects from.
     list_anchor: Option<usize>,
-    /// The caption styles' group the grid shows: 0 and 1 featured, 2
+    /// The caption styles' group the grid shows: 0 all, 1 featured, 2
     /// regular, 3 dynamic, 4 the user's own.
     pub group: i32,
     /// A style picked restyles only the captions selected, not all.
@@ -574,13 +633,14 @@ pub fn in_group(style: &meatika_host::caption_styles::CaptionPackage, group: i32
         .as_ref()
         .is_some_and(|looks| looks.motion.is_some() || looks.variety.is_some())
         || style.motion != meatika_doc::model::Motion::default();
-    // ChatCut's tabs: Featured (where the grid opens), Regular, Dynamic
+    // Every style, where the grid opens; then Featured, Regular, Dynamic
     // and the person's own presets.
     match group {
         2 => style.builtin && !animated,
         3 => style.builtin && animated,
         4 => !style.builtin,
-        _ => style.featured,
+        1 => style.featured,
+        _ => true,
     }
 }
 
@@ -988,12 +1048,12 @@ impl CaptionsPane {
             },
             CaptionsMsg::MenuBrowse(row) => {
                 self.focus_lane(studio, row);
-                self.tab_request.set(Some(2));
+                self.tab_request.set(Some(0));
                 self.show_in_library(studio);
             }
             CaptionsMsg::MenuEditText(row) => {
                 self.focus_lane(studio, row);
-                self.tab_request.set(Some(0));
+                self.tab_request.set(Some(2));
                 self.show_in_library(studio);
             }
             CaptionsMsg::MenuTranslate(row, language) => {
@@ -1095,6 +1155,18 @@ impl CaptionsPane {
                     studio.apply(Command::Batch { commands });
                 }
             }
+            CaptionsMsg::Transcript(msg) => self.transcript.update(msg, studio),
+            CaptionsMsg::PickNearest => {
+                let at = f64::from(studio.playhead);
+                let away = |row: &CaptionRow| (row.start - at).max(at - row.end).max(0.0);
+                let nearest = list_rows(studio)
+                    .into_iter()
+                    .min_by(|a, b| away(a).total_cmp(&away(b)));
+                if let Some(row) = nearest {
+                    studio.selection = std::iter::once(row.id.to_string()).collect();
+                    self.list_selected = vec![row.id];
+                }
+            }
             CaptionsMsg::Highlight(edit) => {
                 if let Some((lane, mut look)) = highlight_lane(studio) {
                     let looks = highlighted(
@@ -1137,8 +1209,9 @@ impl CaptionsPane {
     /// The captions the list's edits act on: those selected that are still
     /// there.
     /// The captions on the timeline set in the style `id`, as one step:
-    /// with "Apply to all" every caption lane's look, so the captions
-    /// placed there later take it too; without, the captions selected -
+    /// with "Apply to all" the whole track of the captions selected (every
+    /// caption track with none selected), so the captions placed there
+    /// later take it too; without, the captions selected -
     /// in the caption list or on the timeline - each on its own.
     fn restyle(&mut self, studio: &mut Studio, id: &str) {
         let Some(style) = meatika_host::caption_styles::find(&studio.host.dirs, id) else {
@@ -1178,8 +1251,15 @@ impl CaptionsPane {
             }
         } else {
             let doc = studio.doc();
+            // The tracks of the captions selected, or every caption track
+            // when none is.
+            let picked = |row: &&CaptionRow| {
+                self.list_selected.contains(&row.id)
+                    || studio.selection.contains(&row.id.to_string())
+            };
+            let any = rows.iter().any(|row| picked(&row));
             let mut lanes: Vec<LaneId> = Vec::new();
-            for row in &rows {
+            for row in rows.iter().filter(|row| !any || picked(row)) {
                 if !lanes.contains(&row.lane) {
                     lanes.push(row.lane);
                 }
@@ -1715,6 +1795,7 @@ impl CaptionsPane {
             return;
         };
         self.open = false;
+        self.transcript.form = false;
         self.message.clear();
         log::info!(
             "captions: placed {count} captions from {} of {} clips",
@@ -2404,7 +2485,7 @@ fn even_out(lines: &mut Vec<String>) {
 }
 
 /// Every caption of the timeline showing, in time order.
-fn list_rows(studio: &Studio) -> Vec<CaptionRow> {
+pub fn list_rows(studio: &Studio) -> Vec<CaptionRow> {
     let doc = studio.doc();
     doc.view
         .showing
@@ -2507,6 +2588,19 @@ fn caption_time(seconds: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_track_has_a_tag_an_empty_one_by_where_it_is() {
+        use super::LaneKind::{Captions, Empty, Picture, Sound};
+        use super::tags_of;
+        assert_eq!(
+            tags_of(&[Captions, Empty, Picture, Sound, Empty]),
+            ["C1", "V2", "V1", "A1", "A2"]
+        );
+        assert_eq!(tags_of(&[Empty]), ["V1"]);
+        assert_eq!(tags_of(&[Empty, Empty, Empty]), ["V2", "V1", "A1"]);
+        assert_eq!(tags_of(&[Empty, Sound, Empty]), ["V1", "A1", "A2"]);
+    }
+
     #[test]
     fn the_keyword_is_the_longest_word_that_is_not_a_small_one() {
         assert_eq!(super::keyword_of("then add captions with one click"), Some(2));

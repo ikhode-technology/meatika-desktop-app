@@ -296,6 +296,11 @@ impl AccountPane {
         cloud_voices(studio);
     }
 
+    /// The name of who is signed in; empty for nobody.
+    pub fn name(&self) -> &str {
+        self.person.as_ref().map_or("", |person| person.name.as_str())
+    }
+
     pub fn signed_in(&self) -> bool {
         self.person.is_some()
     }

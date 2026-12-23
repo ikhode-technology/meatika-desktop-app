@@ -2092,6 +2092,9 @@ pub enum Command {
         #[serde(default)]
         still: Option<NewMedia>,
     },
+    CutRanges {
+        ranges: Vec<(f64, f64)>,
+    },
     MergeClips {
         clip_ids: Vec<String>,
     },
@@ -3012,6 +3015,13 @@ pub fn to_doc(model: &Model, command: &Command) -> Result<doc::Command, String> 
             at: place(*time, "time")?,
             len: optional_length(*duration, "duration")?,
             still: still.as_ref().map(NewMedia::doc).transpose()?,
+        },
+        W::CutRanges { ranges } => D::CutRanges {
+            ranges: ranges
+                .iter()
+                .map(|(from, to)| Ok((place(*from, "ranges")?, place(*to, "ranges")?)))
+                .collect::<Result<_, String>>()?,
+            keep: Vec::new(),
         },
         W::MergeClips { clip_ids } => D::MergeClips {
             items: ids(clip_ids)?,

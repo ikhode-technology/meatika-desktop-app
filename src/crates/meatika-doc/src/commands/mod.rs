@@ -775,6 +775,17 @@ pub enum Command {
         /// The still.
         still: Option<Media>,
     },
+    /// `cutRanges`: stretches of the timeline showing cut out of every
+    /// lane at once and closed up, as deleting words from a transcript
+    /// cuts them out of the video. A caption cut through keeps the words
+    /// said outside the stretch, on either side of the cut.
+    CutRanges {
+        /// The stretches, each from its start up to its end, in any
+        /// order; ones that meet are one.
+        ranges: Vec<(Tick, Tick)>,
+        /// Lanes left as they are: the locked ones.
+        keep: Vec<LaneId>,
+    },
     /// `mergeClips`: pieces cut from one clip joined back into the
     /// earliest, which keeps its id.
     MergeClips {
@@ -1043,6 +1054,7 @@ impl Command {
             Command::ReplaceClipMedia { .. } => "Replace file",
             Command::SetClipEnhanced { .. } => "Enhance",
             Command::FreezeFrame { .. } => "Freeze frame",
+            Command::CutRanges { .. } => "Cut from the timeline",
             Command::MergeClips { .. } => "Merge clips",
             Command::ConsolidateClips { .. } => "Consolidate clips",
             Command::RemoveClips { .. } => "Delete",
@@ -1441,6 +1453,7 @@ impl Ed<'_> {
                 len,
                 still,
             } => self.freeze(*item, *at, *len, still.as_ref()),
+            C::CutRanges { ranges, keep } => self.cut_ranges(ranges, keep),
             C::MergeClips { items } => self.merge(items),
             C::ConsolidateClips { items, file } => self.consolidate(items, file),
             C::RemoveClips { items, ripple } => self.remove_clips(items, *ripple),

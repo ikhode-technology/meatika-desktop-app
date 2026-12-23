@@ -174,6 +174,21 @@ impl Studio {
         )
     }
 
+    /// The lane the first picture of an empty timeline goes on: the one
+    /// over the lowest, which is kept for sound and tagged so. None once
+    /// something is on the timeline, or with one lane only.
+    pub fn first_picture_lane(&self) -> Option<LaneId> {
+        let doc = self.doc();
+        let lanes: Vec<LaneId> = doc_view::lanes(doc)
+            .into_iter()
+            .filter(|id| doc_view::lane(doc, *id).is_some_and(|lane| lane.captions.is_none()))
+            .collect();
+        let bare = lanes
+            .iter()
+            .all(|id| doc_view::on_lane(doc, *id).next().is_none());
+        if bare { lanes.get(1).copied() } else { None }
+    }
+
     /// Commits a plan that has a lane, and selects what it made.
     pub fn place(&mut self, plan: &DropPlan) {
         let Some(lane) = self.row_track(plan.row) else {
@@ -196,6 +211,11 @@ impl Studio {
             }
             return;
         }
+        // Pictures dropped on an empty timeline's sound track go over it.
+        let lane = self
+            .first_picture_lane()
+            .filter(|_| plan.kind != ClipKind::Audio && doc_view::lanes(self.doc()).first() == Some(&lane))
+            .unwrap_or(lane);
         let start = doc_view::tick(f64::from(plan.start));
         let len = doc_view::len(f64::from(plan.duration));
         let created = if plan.kind == ClipKind::Text {
@@ -263,12 +283,15 @@ impl Studio {
             }
             return;
         }
+        let lane = self
+            .first_picture_lane()
+            .filter(|_| plan.kind != ClipKind::Audio);
         let start = doc_view::tick(seconds);
         let len = doc_view::len(f64::from(plan.duration));
         let created = if plan.kind == ClipKind::Text {
-            self.add_title(None, start, len, &plan.media)
+            self.add_title(lane, start, len, &plan.media)
         } else if plan.kind == ClipKind::Shape {
-            self.add_shape(None, start, len, &plan.media, &plan.label)
+            self.add_shape(lane, start, len, &plan.media, &plan.label)
         } else if matches!(
             plan.kind,
             ClipKind::Filter | ClipKind::Effect | ClipKind::Adjustment | ClipKind::SoundLayer
@@ -282,7 +305,15 @@ impl Studio {
                 lane: None,
             })
         } else if let Some(media) = doc_view::parse::<MediaId>(&plan.media) {
-            self.apply_making(Command::AddClipAtFirstFree { media, start })
+            self.apply_making(match lane {
+                Some(lane) => Command::AddClip {
+                    media,
+                    lane,
+                    start,
+                    ripple: false,
+                },
+                None => Command::AddClipAtFirstFree { media, start },
+            })
         } else {
             None
         };

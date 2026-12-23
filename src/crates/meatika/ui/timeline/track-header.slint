@@ -215,16 +215,21 @@ component MoreMenu inherits Rectangle {
     }
 }
 
-/// The lane's tag, on its kind's colour. Its room is kept while it has
-/// none, so every row's switches line up.
+/// A lane's kind, as a colour.
+global LaneColour {
+    public pure function of(track: TrackData) -> color {
+        return track.captions ? Theme.kind-caption
+            : track.sound ? Theme.kind-audio : Theme.kind-video;
+    }
+}
+
+/// The lane's tag, on its kind's colour.
 component LaneTag inherits Rectangle {
     in property <TrackData> track;
     width: 26px;
     height: 20px;
     border-radius: 4px;
-    background: root.track.tag == "" ? Colors.transparent
-        : root.track.captions ? Theme.kind-caption
-        : root.track.sound ? Theme.kind-audio : Theme.kind-video;
+    background: LaneColour.of(root.track);
     opacity: (root.track.sound ? !root.track.muted : root.track.visible) ? 1.0 : 0.5;
     Text {
         text: root.track.tag;
@@ -492,6 +497,14 @@ export component TrackHeaders inherits Rectangle {
                 }
                 sized(size) => { root.sized(index, size); }
                 removed => { root.removed(index); }
+            }
+            // The kind's colour down the edge of the row.
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: 2px;
+                height: parent.height - 1px;
+                background: LaneColour.of(track);
             }
         }
 

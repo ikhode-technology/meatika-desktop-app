@@ -16,6 +16,7 @@
 
 pub mod account;
 pub mod captions;
+pub mod transcript;
 pub mod export;
 pub mod feedback;
 pub mod gifs;

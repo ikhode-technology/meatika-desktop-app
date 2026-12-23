@@ -1825,10 +1825,33 @@ impl Studio {
             app.set_start(data)
         });
         app.set_recents_total(self.recents.len() as i32);
+        let open = self.session.as_ref().map(|session| session.path());
+        sync(
+            &models.nav_projects,
+            self.recents
+                .iter()
+                .map(|recent| {
+                    let current = open == Some(recent.info.path.as_str());
+                    crate::ui::NavProject {
+                        path: recent.info.path.as_str().into(),
+                        // The one open may have been renamed since.
+                        name: if current {
+                            self.project_name.as_str().into()
+                        } else {
+                            recent.info.name.as_str().into()
+                        },
+                        current,
+                        missing: !recent.present,
+                    }
+                })
+                .collect(),
+        );
         sync(
             &models.recents,
             crate::panes::start::shown(&self.recents, &self.start.query, self.start.sort)
                 .into_iter()
+                // Home shows the last few; Projects, every one.
+                .take(if self.start.page == 0 { 8 } else { usize::MAX })
                 .map(|recent| {
                     let project = &recent.info;
                     RecentProjectData {
@@ -2008,6 +2031,9 @@ impl Studio {
         // The caption list, while a panel showing it is up.
         if self.captions.shown || self.captions.open || on_caption {
             sync(&models.caption_rows, self.captions.list_data(self));
+        }
+        if self.captions.shown {
+            self.captions.transcript.publish(app, self, self.captions.running);
         }
         // The inspector is the captions' own while the Library's Captions
         // page is up with nothing selected, or while captions are selected.
@@ -2256,6 +2282,7 @@ impl Studio {
         });
         app.set_signed_in(self.account.signed_in());
         app.set_account_avatar(self.account.avatar());
+        app.set_account_name(self.account.name().into());
         app.set_account_tokens(
             self.account
                 .tokens()

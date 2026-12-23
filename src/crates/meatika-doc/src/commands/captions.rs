@@ -276,6 +276,106 @@ impl Ed<'_> {
         Ok(())
     }
 
+    /// A caption with the stretch `[from, to)` of the timeline cut out of
+    /// it: the words said before it stay up to the cut, those said after
+    /// it from the cut on, as a caption of their own.
+    pub(crate) fn cut_caption(
+        &mut self,
+        id: ItemId,
+        from: Tick,
+        to: Tick,
+    ) -> Result<(), CommandError> {
+        let (item, title) = caption(self, id)?;
+        let Some(end) = item.end() else {
+            return refuse("That caption ends past the end of time.");
+        };
+        let clip = item.heard.map(|heard| heard.clip);
+        let zero = (item.start - (item.offset - Tick::ZERO)).display_seconds();
+        let (cut_from, cut_to) = (from.display_seconds(), to.display_seconds());
+        let spans = word_spans(&title.content);
+        // The middle of each word: which side of the cut it is said on.
+        let middles: Vec<f64> = spans
+            .iter()
+            .enumerate()
+            .map(|(index, (_, a, b))| {
+                let start = word_time(&item, &title, (*a, *b));
+                let stop = title
+                    .words
+                    .iter()
+                    .find(|w| w.from == *a)
+                    .map(|w| w.end)
+                    .or_else(|| {
+                        spans
+                            .get(index + 1)
+                            .map(|(_, a, b)| word_time(&item, &title, (*a, *b)))
+                    })
+                    .unwrap_or_else(|| (end - item.start).get() as f64 / TICKS_PER_SECOND as f64
+                        + seconds(item.offset - Tick::ZERO));
+                zero + (start + stop.max(start)) / 2.0
+            })
+            .collect();
+        let pick = |keep: &dyn Fn(f64) -> bool| -> (String, Vec<TimedWord>) {
+            let mut text = String::new();
+            let mut words = Vec::new();
+            for ((word, a, _), middle) in spans.iter().zip(&middles) {
+                if !keep(*middle) {
+                    continue;
+                }
+                if !text.is_empty() {
+                    text.push(' ');
+                }
+                let at = text.chars().count() as u32;
+                text.push_str(word);
+                if let Some(timed) = title.words.iter().find(|w| w.from == *a) {
+                    words.push(TimedWord {
+                        from: at,
+                        to: text.chars().count() as u32,
+                        ..*timed
+                    });
+                }
+            }
+            (text, words)
+        };
+        let (head_text, head_words) = pick(&|middle| middle < cut_from);
+        let (tail_text, tail_words) = pick(&|middle| middle >= cut_to);
+        let tail = if item.start >= from {
+            Some(id)
+        } else {
+            let rest = self.split_one(id, from, TickDur::ZERO)?;
+            if head_text.is_empty() {
+                self.take_out(id)?;
+            } else {
+                self.say(id, head_text, head_words)?;
+                self.hear_again(id, clip)?;
+            }
+            rest
+        };
+        let Some(rest) = tail else {
+            return Ok(());
+        };
+        if end <= to || tail_text.is_empty() {
+            return self.take_out(rest);
+        }
+        let Some(after) = self.split_one(rest, to, TickDur::ZERO)? else {
+            return self.take_out(rest);
+        };
+        self.take_out(rest)?;
+        self.say(after, tail_text, tail_words)?;
+        self.hear_again(after, clip)
+    }
+
+    /// A caption's words set, with their times.
+    fn say(&mut self, id: ItemId, text: String, words: Vec<TimedWord>) -> Result<(), CommandError> {
+        self.update(id, |item| {
+            item.name = first_line(&text);
+            if let Content::Title(title) = &mut item.content {
+                title.content = text;
+                title.runs.clear();
+                title.words = words;
+            }
+        })
+    }
+
     /// A caption cut or joined, heard again in `clip` over what it now
     /// spans when it was heard in it: its content time starting where it
     /// starts, its words timed from there.

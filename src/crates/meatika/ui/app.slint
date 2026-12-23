@@ -63,6 +63,8 @@ import { CaptionsDialog, CaptionsSheetData } from "dialogs/captions.slint";
 import { Speech, SpeechDialog, SpeechSheetData } from "dialogs/speech.slint";
 import { NewVoiceData, NewVoiceDialog } from "dialogs/new-voice.slint";
 import { AvatarData } from "primitives/avatar.slint";
+import { IconButton } from "primitives/panel.slint";
+import { Glyph } from "icons.slint";
 import { VoiceoverData, VoiceoverPanel } from "dialogs/voiceover.slint";
 import { DockDivider, DockSide, SeatBox } from "dock.slint";
 import { Editor } from "editor.slint";
@@ -91,7 +93,9 @@ import { FontSearch } from "inspector/font-picker.slint";
 import { WordsInPlace } from "primitives/words-editor.slint";
 import { CaptionCardFrame, CaptionList, CaptionRowData, CaptionStyleCard, CaptionStyles } from "dialogs/captions.slint";
 import { CaptionHighlight } from "inspector/caption-panel.slint";
-import { AiChat, ChatLine } from "workspace/chat-page.slint";
+import { MainNav, NavProject } from "nav.slint";
+import { AiChat, ChatLine, ChatPage } from "workspace/chat-page.slint";
+import { Transcript, TranscriptBlock, TranscriptWord } from "workspace/transcript-page.slint";
 import { Meters } from "timeline/vu-meter.slint";
 import { MotionPose, MotionTile, MotionTiles } from "inspector/motion-picker.slint";
 import { Workspace } from "workspace/workspace.slint";
@@ -156,6 +160,10 @@ export {
     WordsInPlace,
     CaptionHighlight,
     AiChat,
+    NavProject,
+    Transcript,
+    TranscriptBlock,
+    TranscriptWord,
     ChatLine,
     Meters,
     MotionPose,
@@ -321,6 +329,18 @@ export component App inherits Window {
     /// One of the launch screen's links, by name; see `start::link`.
     callback start-link(name: string);
     callback start-dismiss-error();
+    /// The main navigation: every project, newest first, and whether it is
+    /// open or folded to its rail, as the person left it.
+    in property <[NavProject]> nav-projects;
+    in-out property <bool> nav-wanted: true;
+    callback nav-toggled(open: bool);
+    in property <string> account-name;
+    property <bool> has-nav: root.width >= 860px;
+    property <bool> ai-shown: !root.on-start && root.has-nav && AiChat.shown;
+    property <length> ai-w: 340px;
+    /// Folded by itself where it would take the panels' room.
+    property <bool> nav-open: root.nav-wanted
+        && (root.on-start || root.width - 232px - (root.ai-shown ? root.ai-w : 0px) >= 860px);
     /// How many projects the recents list holds, before the search: the
     /// grid's search and sort come up past a page of them.
     in property <int> recents-total;
@@ -754,6 +774,8 @@ export component App inherits Window {
         }
 
         VerticalLayout {
+            x: 0;
+            y: 0;
             width: 100%;
             height: 100%;
             // Inside the system's own bars. A phone or a tablet draws the
@@ -817,39 +839,133 @@ export component App inherits Window {
                         root.account-sign-in();
                     }
                 }
+                nav: root.has-nav;
+                nav-toggled => {
+                    if (root.nav-wanted && !root.nav-open) {
+                        // Folded for want of room: the AI column gives its.
+                        AiChat.shown = false;
+                    } else {
+                        root.nav-wanted = !root.nav-wanted;
+                        root.nav-toggled(root.nav-wanted);
+                    }
+                }
                 add-pane(kind) => { Editor.dock-add(kind); }
                 export-clicked => { root.export-clicked(); }
             }
 
-            if root.on-start: StartScreen {
+            HorizontalLayout {
                 vertical-stretch: 1;
 
-                recents: root.recents;
-                recents-total: root.recents-total;
-                query: root.start.query;
-                sort: root.start.sort;
-                busy: root.start.busy;
-                version: root.app-version;
-                capcut: root.capcut;
+                if root.has-nav && !(Editor.preview-full && !root.on-start): MainNav {
+                    open: root.nav-open;
+                    on-start: root.on-start;
+                    page: root.start.page;
+                    ai-open: root.ai-shown;
+                    projects: root.nav-projects;
+                    signed-in: root.signed-in;
+                    avatar: root.account-avatar;
+                    account-name: root.account-name;
+                    tokens: root.account-tokens;
+                    go(action) => {
+                        if (action == "agent" && root.ai-shown) {
+                            AiChat.shown = false;
+                        } else {
+                            root.app-menu-selected(action);
+                        }
+                    }
+                    open-project(path) => { root.start-open-recent(path); }
+                    account(at-x, at-y) => {
+                        if (root.signed-in) {
+                            // Over its row, as the menu turns back up near
+                            // the window's foot.
+                            appmenu.request-x = at-x;
+                            appmenu.request-y = at-y;
+                            root.menu-by-keyboard = false;
+                            root.menu-opened(3);
+                        } else {
+                            root.account-sign-in();
+                        }
+                    }
+                }
 
-                compose => { root.start-compose(); }
-                open => { root.start-open(); }
-                import-capcut => { root.start-import-capcut(); }
-                open-settings => { root.open-settings(); }
-                open-recent(path) => { root.start-open-recent(path); }
-                forget-recent(path) => { root.start-forget-recent(path); }
-                reveal-recent(path) => { root.start-reveal-recent(path); }
-                search-edited(query) => { root.start-search-edited(query); }
-                sort-changed(sort) => { root.start-sort-changed(sort); }
-                link(name) => { root.start-link(name); }
-            }
+                // The AI agent, in a column of its own beside the panels.
+                if root.ai-shown && !Editor.preview-full: Rectangle {
+                    width: root.ai-w;
+                    VerticalLayout {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        padding-left: 4px;
+                        padding-top: 8px;
+                        padding-bottom: 7px;
+                        ai-card := Rectangle {
+                            background: Theme.panel;
+                            border-radius: Theme.r-lg;
+                            clip: true;
+                            VerticalLayout {
+                                x: 0;
+                                y: 0;
+                                width: parent.width;
+                                height: parent.height;
+                                HorizontalLayout {
+                                    height: 40px;
+                                    padding-left: 12px;
+                                    padding-right: 8px;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: I18n.t("nav.agent");
+                                        color: Theme.fg;
+                                        font-size: Theme.fs-lg;
+                                        font-weight: Theme.weight-title;
+                                        vertical-alignment: center;
+                                    }
+                                    IconButton {
+                                        glyph: Glyph.close;
+                                        label: I18n.t("feedback.close");
+                                        clicked => { AiChat.shown = false; }
+                                    }
+                                }
+                                ChatPage {
+                                    fill-height: Math.max(0px, ai-card.height - 40px);
+                                }
+                            }
+                        }
+                    }
+                }
 
-            // Everything the workspace shows now reads the Editor global, so
-            // nothing is passed to it: it is a box with four seats in it, and
-            // the views inside those seats reach the state directly. See
-            // editor.slint.
-            if !root.on-start: Workspace {
-                vertical-stretch: 1;
+                if root.on-start: StartScreen {
+                    horizontal-stretch: 1;
+
+                    page: root.start.page;
+                    own-side: !root.has-nav;
+                    recents: root.recents;
+                    recents-total: root.recents-total;
+                    query: root.start.query;
+                    sort: root.start.sort;
+                    busy: root.start.busy;
+                    version: root.app-version;
+                    capcut: root.capcut;
+
+                    compose => { root.start-compose(); }
+                    open => { root.start-open(); }
+                    import-capcut => { root.start-import-capcut(); }
+                    open-settings => { root.open-settings(); }
+                    open-recent(path) => { root.start-open-recent(path); }
+                    forget-recent(path) => { root.start-forget-recent(path); }
+                    reveal-recent(path) => { root.start-reveal-recent(path); }
+                    search-edited(query) => { root.start-search-edited(query); }
+                    sort-changed(sort) => { root.start-sort-changed(sort); }
+                    link(name) => { root.start-link(name); }
+                }
+
+                // Everything the workspace shows now reads the Editor global, so
+                // nothing is passed to it: it is a box with four seats in it, and
+                // the views inside those seats reach the state directly. See
+                // editor.slint.
+                if !root.on-start: Workspace {
+                    horizontal-stretch: 1;
+                }
             }
         }
     }

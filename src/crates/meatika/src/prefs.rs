@@ -480,6 +480,9 @@ pub struct Preferences {
     /// the panels where this one left them, and the window at its size.
     /// `None` is on; read it through [`Preferences::remembers_layout`].
     pub remember_layout: Option<bool>,
+    /// The main navigation is folded to its rail.
+    #[serde(default)]
+    pub nav_folded: bool,
     /// The arrangement that is remembered, while the switch is on.
     pub layout: Option<SavedLayout>,
     /// Rebound shortcuts, by action id: the chord each was given, or ""

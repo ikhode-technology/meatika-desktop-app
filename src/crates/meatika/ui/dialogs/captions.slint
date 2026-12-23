@@ -203,13 +203,31 @@ export component CaptionStyleGrid inherits Rectangle {
 export component CaptionStylePicker inherits VerticalLayout {
     spacing: 10px;
 
-    SegmentedControl {
-        tabs: true;
-        // ChatCut's tabs: Featured, Regular, Dynamic and your own. The
-        // groups count from 1; 0, every style at once, is not a tab.
-        options: [I18n.t("captions.groupFeatured"), I18n.t("captions.groupPlain"), I18n.t("captions.groupAnimated"), I18n.t("captions.groupMine")];
-        current: Math.max(0, CaptionStyles.group - 1);
-        changed(index) => { CaptionStyles.group-changed(index + 1); }
+    // Each as wide as its word, on a second line where they do not fit.
+    FlexboxLayout {
+        flex-direction: row;
+        flex-wrap: wrap;
+        spacing: 4px;
+        for name[index] in [I18n.t("captions.groupAll"), I18n.t("captions.groupFeatured"), I18n.t("captions.groupPlain"), I18n.t("captions.groupAnimated"), I18n.t("captions.groupMine")]: chip := Rectangle {
+            property <bool> on: CaptionStyles.group == index;
+            width: word.preferred-width + 16px;
+            height: 24px;
+            border-radius: Theme.r-sm;
+            background: chip.on ? Theme.field : chip-hit.has-hover ? Theme.field-hover : transparent;
+            accessible-role: tab;
+            accessible-label: name;
+            accessible-action-default => { CaptionStyles.group-changed(index); }
+            word := Text {
+                text: name;
+                color: chip.on ? Theme.fg : Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                font-weight: 500;
+            }
+            chip-hit := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { CaptionStyles.group-changed(index); }
+            }
+        }
     }
 
     if CaptionStyles.has-captions: SwitchRow {
@@ -304,7 +322,9 @@ export global CaptionList {
     in property <bool> inspecting;
     /// The one clip selected is a caption.
     in property <bool> on-caption;
-    /// The captions' inspector tab: 0 Content, 1 Style, 2 Preset.
+    /// The Style tab wants a caption to show and none is selected.
+    callback pick-nearest();
+    /// The captions' inspector tab: 0 Preset, 1 Style, 2 Content.
     in-out property <int> tab;
     /// What the list is searched for; the rows are those that hold it.
     in-out property <string> query;
@@ -366,8 +386,9 @@ component CaptionListRow inherits Rectangle {
         : root.lit ? Theme.field-hover
         : transparent;
     border-radius: Theme.r;
-    min-height: Math.max(30px, words.preferred-height + 12px);
+    height: Math.max(32px, words.preferred-height + 12px);
 
+    // Around the row's own controls, so the row stays lit over its words.
     touch := TouchArea {
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
@@ -375,75 +396,75 @@ component CaptionListRow inherits Rectangle {
                     event.modifiers.control || event.modifiers.meta);
             }
         }
-    }
 
-    HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 4px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 8px;
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 4px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            spacing: 8px;
 
-        // The number: a click on it goes to the caption.
-        Text {
-            text: root.caption.index + 1;
-            color: Theme.fg-muted;
-            font-size: Theme.fs-sm;
-            vertical-alignment: top;
-            horizontal-alignment: right;
-            width: 22px;
-        }
+            // The number: a click on it goes to the caption.
+            Text {
+                text: root.caption.index + 1;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: top;
+                horizontal-alignment: right;
+                width: 22px;
+            }
 
-        Rectangle {
-            horizontal-stretch: 1;
-            border-radius: Theme.r-sm;
-            border-width: words.has-focus ? 1px : 0px;
-            border-color: Theme.accent;
-            background: words.has-focus ? Theme.field : transparent;
-            words := TextInput {
-                x: words.has-focus ? 6px : 0px;
-                width: parent.width - self.x * 2;
-                color: Theme.fg;
-                font-size: Theme.fs;
-                single-line: false;
-                wrap: word-wrap;
-                selection-background-color: Theme.accent;
-                selection-foreground-color: Theme.on-accent;
-                // Seeded from the caption, and never while it is typed in: an
-                // edit elsewhere must not yank the caret.
-                property <string> said: root.caption.text;
-                init => { self.text = self.said; }
-                changed said => {
-                    if (!self.has-focus) {
-                        self.text = self.said;
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: Theme.r-sm;
+                border-width: words.has-focus ? 1px : 0px;
+                border-color: Theme.accent;
+                background: words.has-focus ? Theme.field : transparent;
+                words := TextInput {
+                    x: words.has-focus ? 6px : 0px;
+                    width: parent.width - self.x * 2;
+                    color: Theme.fg;
+                    font-size: Theme.fs;
+                    single-line: false;
+                    wrap: word-wrap;
+                    selection-background-color: Theme.accent;
+                    selection-foreground-color: Theme.on-accent;
+                    // Seeded from the caption, and never while it is typed in: an
+                    // edit elsewhere must not yank the caret.
+                    property <string> said: root.caption.text;
+                    init => { self.text = self.said; }
+                    changed said => {
+                        if (!self.has-focus) {
+                            self.text = self.said;
+                        }
                     }
-                }
-                changed has-focus => {
-                    if (self.has-focus) {
-                        CaptionList.caret-row = root.caption.index;
-                        CaptionList.caret = self.cursor-position-byte-offset;
-                        CaptionList.row-focused(root.caption.index);
-                    } else if (self.text != root.caption.text) {
-                        CaptionList.text-committed(root.caption.id, self.text);
+                    changed has-focus => {
+                        if (self.has-focus) {
+                            CaptionList.caret-row = root.caption.index;
+                            CaptionList.caret = self.cursor-position-byte-offset;
+                            CaptionList.row-focused(root.caption.index);
+                        } else if (self.text != root.caption.text) {
+                            CaptionList.text-committed(root.caption.id, self.text);
+                        }
                     }
-                }
-                changed cursor-position-byte-offset => {
-                    if (self.has-focus) {
-                        CaptionList.caret = self.cursor-position-byte-offset;
+                    changed cursor-position-byte-offset => {
+                        if (self.has-focus) {
+                            CaptionList.caret = self.cursor-position-byte-offset;
+                        }
                     }
                 }
             }
-        }
 
-        VerticalLayout {
-            alignment: start;
-            bin := IconButton {
-                glyph: Glyph.trash;
-                label: I18n.t("captionContent.deleteCaption");
-                icon-size: 12px;
-                opacity: root.lit || root.caption.selected ? 1.0 : 0.35;
-                danger: true;
-                clicked => { CaptionList.row-deleted(root.caption.id); }
+            VerticalLayout {
+                alignment: start;
+                bin := IconButton {
+                    glyph: Glyph.trash;
+                    label: I18n.t("captionContent.deleteCaption");
+                    icon-size: 12px;
+                    opacity: root.lit || root.caption.selected ? 1.0 : 0;
+                    danger: true;
+                    clicked => { CaptionList.row-deleted(root.caption.id); }
+                }
             }
         }
     }
@@ -480,7 +501,10 @@ component ChoiceList inherits Rectangle {
 /// captions again, take out their punctuation, set their case, search them
 /// and find and replace in them; then every caption numbered, its words
 /// edited in place, a bin on each.
-export component CaptionListSection inherits DialogSection {
+export component CaptionListSection inherits VerticalLayout {
+    in property <bool> first;
+    padding: 12px;
+    spacing: 8px;
     property <bool> replacing;
 
     HorizontalLayout {

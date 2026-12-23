@@ -169,6 +169,10 @@ export component TitleBar inherits Rectangle {
     /// The account button was pressed; where it starts in the strip, for
     /// the menu to hang from.
     callback account-clicked(at-x: length);
+    /// The main navigation is beside the work, with the account at its
+    /// foot: the strip has the mark that folds it, and no account.
+    in property <bool> nav;
+    callback nav-toggled();
     /// A view was picked from the add-panel list.
     callback add-pane(kind: PaneKind);
     callback export-clicked();
@@ -226,6 +230,15 @@ export component TitleBar inherits Rectangle {
         // No mark and no wordmark: the strip opens on the menus. A window
         // does not need to say whose it is on every frame, and the launch
         // screen's heading already carries the name where it means something.
+
+        if root.nav && !root.covered: VerticalLayout {
+            alignment: center;
+            padding-right: 4px;
+            fold := HeaderIconButton {
+                glyph: Glyph.side-panel;
+                clicked => { root.nav-toggled(); }
+            }
+        }
 
         // Each label reports its own position rather than a fixed one: they
         // are sized from their text, so where "View" starts depends on how
@@ -286,8 +299,9 @@ export component TitleBar inherits Rectangle {
 
         // Who is using the window, beside what the window is set to. On
         // both screens, like Settings: an account is a fact about the
-        // person, not about a project.
-        if !root.covered: VerticalLayout {
+        // person, not about a project. The navigation's foot has it where
+        // there is one.
+        if !root.covered && !root.nav: VerticalLayout {
             alignment: center;
             account := Rectangle {
                 width: root.signed-in && root.account-tokens != "" ? account-row.preferred-width : 24px;

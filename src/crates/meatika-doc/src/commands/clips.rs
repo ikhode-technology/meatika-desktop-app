@@ -617,6 +617,84 @@ impl Ed<'_> {
         Ok(())
     }
 
+    /// `cutRanges`.
+    pub(crate) fn cut_ranges(
+        &mut self,
+        ranges: &[(Tick, Tick)],
+        keep: &[LaneId],
+    ) -> Result<(), CommandError> {
+        let sequence = self.showing()?;
+        let mut asked: Vec<(Tick, Tick)> = ranges
+            .iter()
+            .map(|(from, to)| (floor_zero(*from), floor_zero(*to)))
+            .filter(|(from, to)| from < to)
+            .collect();
+        asked.sort();
+        let mut cuts: Vec<(Tick, Tick)> = Vec::new();
+        for (from, to) in asked {
+            match cuts.last_mut() {
+                Some(last) if from <= last.1 => last.1 = last.1.max(to),
+                _ => cuts.push((from, to)),
+            }
+        }
+        let on: Vec<LaneId> = lanes(self.d, sequence)
+            .into_iter()
+            .filter(|lane| !keep.contains(lane))
+            .collect();
+        // The last first, so a cut never moves one still to be made.
+        for (from, to) in cuts.into_iter().rev() {
+            for lane in &on {
+                let captions = self
+                    .d
+                    .lanes
+                    .get(*lane)
+                    .is_some_and(|lane| lane.captions.is_some());
+                let under: Vec<ItemId> = self
+                    .d
+                    .items
+                    .index()
+                    .overlapping(*lane, from, to)
+                    .into_iter()
+                    .map(|(id, _, _)| id)
+                    .collect();
+                for id in under {
+                    let item = self.item(id)?;
+                    let inside = item.start >= from && item.start + item.len <= to;
+                    if inside || item.is_transition() {
+                        self.take_out(id)?;
+                    } else if captions && matches!(item.content, Content::Title(_)) {
+                        self.cut_caption(id, from, to)?;
+                    } else {
+                        let rest = if item.start < from {
+                            self.split_one(id, from, TickDur::ZERO)?
+                        } else {
+                            Some(id)
+                        };
+                        if let Some(rest) = rest {
+                            let ends = self.item(rest)?;
+                            if ends.start + ends.len > to {
+                                self.split_one(rest, to, TickDur::ZERO)?;
+                            }
+                            self.take_out(rest)?;
+                        }
+                    }
+                }
+                let after: Vec<(ItemId, Tick)> = self
+                    .d
+                    .items
+                    .index()
+                    .on_lane(*lane)
+                    .filter(|(_, start, _)| *start >= to)
+                    .map(|(id, start, _)| (id, start))
+                    .collect();
+                for (id, start) in after {
+                    self.update(id, |item| item.start = start - (to - from))?;
+                }
+            }
+        }
+        self.sweep_transitions(sequence)
+    }
+
     /// `mergeClips`.
     pub(crate) fn merge(&mut self, items: &[ItemId]) -> Result<(), CommandError> {
         let mut pieces: Vec<(ItemId, std::sync::Arc<Item>)> = Vec::new();

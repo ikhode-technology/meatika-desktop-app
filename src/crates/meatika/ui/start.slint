@@ -105,6 +105,9 @@ export struct RecentProjectData {
 /// the same reason: it is one sheet's worth of state and a partial update
 /// is how a panel ends up showing half of two things.
 export struct StartData {
+    /// 0 Home: what to begin with, and the last projects. 1 Projects:
+    /// every one, to search and sort.
+    page: int,
     /// The sheet is up. Rust takes it down when the project it describes
     /// opens, so a create that fails leaves the form and its notice where
     /// they were.
@@ -1389,37 +1392,6 @@ component SideLink inherits Pressable {
     }
 }
 
-// A word that goes somewhere: the version line's release notes.
-component TextLink inherits Pressable {
-    in property <string> text;
-
-    label: root.text;
-    radius: Theme.r-xs;
-    width: link-text.preferred-width + 14px;
-    height: 22px;
-
-    HorizontalLayout {
-        alignment: start;
-        spacing: 3px;
-
-        link-text := Text {
-            text: root.text;
-            color: root.lit ? Theme.fg : Theme.fg-muted;
-            font-size: Theme.fs-sm;
-            vertical-alignment: center;
-        }
-
-        VerticalLayout {
-            alignment: center;
-            Icon {
-                glyph: Glyph.arrow-up-right;
-                size: 11px;
-                tint: root.lit ? Theme.fg : Theme.fg-dim;
-            }
-        }
-    }
-}
-
 // The order the projects are in: two words in a well, the one in force on
 // a raised thumb. The search field's height, corners and ground, so the
 // two read as one set of tools.
@@ -1757,6 +1729,9 @@ component NewsCard inherits Pressable {
 //   sidebar leaves and scrolls by itself, so the verbs and the links never
 //   leave the screen however many projects there are.
 component WideHome inherits Rectangle {
+    in property <int> page;
+    /// Its own sidebar: where the window has no main navigation.
+    in property <bool> own-side;
     in property <[RecentProjectData]> recents;
     in property <int> recents-total;
     in property <string> query;
@@ -1784,16 +1759,17 @@ component WideHome inherits Rectangle {
     property <length> side-w: root.width >= 1180px ? 248px : 216px;
     /// The margin the projects keep from their panel's edges.
     property <length> inset: Math.max(20px, Math.min(36px, main.width / 28));
-    property <bool> searchable: root.recents-total > 8;
+    property <bool> searchable: root.page == 1 && root.recents-total > 0;
     property <length> greeting-size: Math.max(26px, Math.min(32px, main.width / 34));
     /// No room for the greeting and the tools on one row.
     property <bool> stacked: main.width < 820px;
 
     // ── the sidebar ──────────────────────────────────────────────────
     side := Rectangle {
-        x: root.gutter;
+        visible: root.own-side;
+        x: root.own-side ? root.gutter : 0px;
         y: root.top;
-        width: root.side-w;
+        width: root.own-side ? root.side-w : 0px;
         height: root.panel-h;
         border-radius: 18px;
         background: Theme.launch-panel;
@@ -1855,7 +1831,7 @@ component WideHome inherits Rectangle {
 
     // ── the projects ─────────────────────────────────────────────────
     main := Rectangle {
-        x: side.x + side.width + root.gutter;
+        x: root.own-side ? side.x + side.width + root.gutter : 0px;
         y: root.top;
         width: root.width - self.x - root.gutter;
         height: root.panel-h;
@@ -1890,6 +1866,8 @@ component WideHome inherits Rectangle {
                     Greeting {
                         returning: root.recents-total > 0;
                         font-size: root.greeting-size;
+                        text: root.page == 1 ? I18n.t("nav.projects")
+                            : self.returning ? I18n.t("start.welcomeBack") : I18n.t("start.welcome");
                     }
 
                     Rectangle { horizontal-stretch: 1; }
@@ -1965,6 +1943,40 @@ component WideHome inherits Rectangle {
 
                 Rectangle { height: root.recents-total == 0 ? 24px : 14px; }
 
+                // What to begin with. A new project starts at once, with the
+                // usual frame and rate; the project's settings change them.
+                if !root.own-side: HorizontalLayout {
+                    alignment: start;
+                    spacing: 10px;
+                    SideButton {
+                        width: 170px;
+                        primary: true;
+                        glyph: Glyph.plus;
+                        title: I18n.t("start.newProject");
+                        enabled: !root.busy;
+                        clicked => { root.compose(); }
+                    }
+                    SideButton {
+                        width: 170px;
+                        glyph: Glyph.folder;
+                        title: I18n.t("start.openProject");
+                        enabled: !root.busy;
+                        clicked => { root.open(); }
+                    }
+                    if root.capcut: SideButton {
+                        width: 190px;
+                        glyph: Glyph.import;
+                        title: I18n.t("start.importCapcut");
+                        enabled: !root.busy;
+                        clicked => { root.import-capcut(); }
+                    }
+                }
+                if !root.own-side: Rectangle { height: 22px; }
+                if !root.own-side && root.page == 0 && root.recents-total > 0: SectionHead {
+                    text: I18n.t("nav.recents");
+                }
+                if !root.own-side && root.page == 0 && root.recents-total > 0: Rectangle { height: 8px; }
+
                 if root.recents-total == 0: EmptyProjects { }
 
                 if root.recents-total > 0 && root.recents.length == 0: Text {
@@ -1981,6 +1993,17 @@ component WideHome inherits Rectangle {
                     opened(path) => { root.open-recent(path); }
                     forgotten(path) => { root.forget-recent(path); }
                     revealed(path) => { root.reveal-recent(path); }
+                }
+
+                if !root.own-side && root.page == 0: Rectangle { height: 26px; }
+                if !root.own-side && root.page == 0: HorizontalLayout {
+                    alignment: start;
+                    spacing: 4px;
+                    for item in Links.desk: SideLink {
+                        width: 172px;
+                        item: item;
+                        clicked => { root.link(item.name); }
+                    }
                 }
             }
         }
@@ -2182,6 +2205,8 @@ component NarrowHome inherits Rectangle {
 // over something; it *is* the window. Two shapes by the width it is given,
 // since a Slint layout has no wrap; see WideHome and NarrowHome.
 export component StartScreen inherits Rectangle {
+    in property <int> page;
+    in property <bool> own-side;
     /// The projects the grid shows: the search applied and the sort.
     in property <[RecentProjectData]> recents;
     /// How many there are before the search.
@@ -2218,6 +2243,8 @@ export component StartScreen inherits Rectangle {
     if !root.narrow: WideHome {
         width: root.width;
         height: root.height;
+        page: root.page;
+        own-side: root.own-side;
         recents: root.recents;
         recents-total: root.recents-total;
         query: root.query;

@@ -247,9 +247,14 @@ impl MediaBin {
                 // One after another on one lane, as one step - not each at
                 // the playhead on a lane of its own, which stacked them.
                 let start = doc_view::tick(f64::from(studio.playhead.max(0.0)));
+                let heard = media.first().is_some_and(|id| {
+                    doc_view::media(studio.doc(), *id)
+                        .is_some_and(|media| media.kind == model::MediaKind::Audio)
+                });
+                let lane = studio.first_picture_lane().filter(|_| !heard);
                 studio.apply(Command::AddClipsInSequence {
                     media,
-                    lane: None,
+                    lane,
                     start,
                     ripple: false,
                 });

@@ -27,8 +27,12 @@ pub enum StartMsg {
     WelcomeChoose,
     /// The folder the welcome's picker came back with.
     WelcomeChosen(String),
-    /// Put up the sheet a new project is described on.
+    /// A new project made and opened at once, with the usual frame and
+    /// rate: its settings change them. Only one that cannot be made puts
+    /// up the sheet, with the reason on it.
     Compose,
+    /// The launch screen's page: 0 Home, 1 Projects.
+    Page(i32),
     /// Take it down, keeping what was typed for next time.
     Dismiss,
     NameEdited(String),
@@ -152,6 +156,8 @@ pub struct StartPane {
     pub canvas: [u8; 4],
     pub busy: bool,
     pub error: String,
+    /// The launch screen's page: 0 Home, 1 Projects.
+    pub page: i32,
     /// The projects' search, as typed; empty shows them all.
     pub query: String,
     /// [`SORT_RECENT`] or [`SORT_NAME`].
@@ -172,12 +178,14 @@ impl Default for StartPane {
             // 1080p, not the first of the three. The size everything else
             // in the app assumes, and the one a phone and a desk agree on.
             size: 1,
-            rate: 3,
+            // 30, what phones and screen recordings are.
+            rate: 6,
             custom_size: (1920, 1080),
             custom_rate: (30, 1),
             canvas: [0, 0, 0, 255],
             busy: false,
             error: String::new(),
+            page: 0,
             query: String::new(),
             sort: SORT_RECENT,
             dropped: Vec::new(),
@@ -237,12 +245,17 @@ impl StartPane {
     pub fn update(&mut self, msg: StartMsg, studio: &mut Studio) {
         match msg {
             StartMsg::Compose => {
-                self.composing = true;
                 // A name somebody typed is kept for next time; one this
                 // sheet made up moves on past the folders already there.
                 if is_untitled(&self.name) {
                     self.name = self.free_untitled();
                 }
+                self.create(studio);
+                self.composing = !self.error.is_empty();
+            }
+            StartMsg::Page(page) => {
+                self.page = page.clamp(0, 1);
+                self.query.clear();
             }
             StartMsg::Dismiss => {
                 self.composing = false;
@@ -407,8 +420,8 @@ impl StartPane {
 
     /// Files or folders dropped on the launch screen. A project folder
     /// among them opens, the first if there are several, as Open would;
-    /// anything else is media, and puts up the new-project sheet with the
-    /// files waiting to go into the project it makes.
+    /// anything else is media, and starts a new project with the files in
+    /// it.
     fn dropped_on(&mut self, paths: Vec<PathBuf>, studio: &mut Studio) {
         if self.busy {
             return;
@@ -450,6 +463,7 @@ impl StartPane {
         };
         let (width, height) = self.frame();
         let (num, den) = self.rate();
+        self.error.clear();
         if self.location.trim().is_empty() {
             self.error = t("start.chooseWhereProjectFolder");
             return;
@@ -468,6 +482,8 @@ impl StartPane {
                 studio.prefs.save(&studio.host.dirs);
                 self.composing = false;
                 self.error.clear();
+                // The next one starts from the usual name again.
+                self.name = untitled();
                 // What was dropped to start it goes in, the way an import
                 // does: probed on a worker, with its own notice.
                 let dropped = std::mem::take(&mut self.dropped);
@@ -600,6 +616,7 @@ impl StartPane {
         let (width, height) = self.frame();
         let (num, den) = self.rate();
         StartData {
+            page: self.page,
             composing: self.composing,
             name: self.name.as_str().into(),
             location: self.location.as_str().into(),

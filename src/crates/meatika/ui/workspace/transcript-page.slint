@@ -1,0 +1,543 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+// The transcript: what is said on one track, as text. Words chosen here
+// and deleted are cut out of the video on every track at once; a silence
+// is a box with a bin of its own. Click a word and the playhead goes to
+// it; double-click it to write it another way.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Fmt } from "../util.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Button } from "../primitives/modal.slint";
+import { NumberField } from "../primitives/number-field.slint";
+import { IconButton } from "../primitives/panel.slint";
+import { PaneScroll } from "pane.slint";
+
+export struct TranscriptWord {
+    /// Its place among every word.
+    index: int,
+    text: string,
+    /// Where it is said, and until where it is lit.
+    start: float,
+    end: float,
+}
+
+/// A run of words, or a silence.
+export struct TranscriptBlock {
+    gap: bool,
+    label: string,
+    words: [TranscriptWord],
+}
+
+export global Transcript {
+    in property <[TranscriptBlock]> blocks;
+    /// There are words to show.
+    in property <bool> ready;
+    /// The form captions are made with is up instead.
+    in property <bool> form;
+    /// The tracks with sound, and the one read.
+    in property <[string]> tracks;
+    in property <int> track;
+    in property <bool> by-caption;
+    /// The words chosen, first and last; -1 for none.
+    in-out property <int> from: -1;
+    in-out property <int> to: -1;
+    in property <string> selected-text;
+    in property <float> selected-seconds;
+    /// The word being written another way.
+    in-out property <int> editing: -1;
+    /// Where the playhead is.
+    in property <float> at;
+
+    /// A press on a word being dragged over others, from the word pressed;
+    /// the pointer, in the window.
+    in-out property <bool> dragging;
+    in-out property <int> anchor;
+    in-out property <length> px;
+    in-out property <length> py;
+
+    callback track-picked(index: int);
+    callback by-caption-changed(on: bool);
+    callback select(from: int, to: int);
+    callback select-all();
+    callback seek(index: int);
+    callback cut();
+    callback cut-gap(block: int);
+    callback pauses(over: float, to: float);
+    callback correct(index: int, text: string);
+    callback form-changed(on: bool);
+}
+
+/// A word in the toolbar that opens a list or a card under it.
+component ToolWord inherits Rectangle {
+    in property <Glyph> glyph: Glyph.none;
+    in property <string> text;
+    in property <bool> opens: true;
+    callback clicked();
+    height: 24px;
+    border-radius: Theme.r-sm;
+    background: hit.has-hover ? Theme.field-hover : transparent;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 5px;
+        if root.glyph != Glyph.none: VerticalLayout {
+            alignment: center;
+            Icon { glyph: root.glyph; size: 13px; tint: hit.has-hover ? Theme.fg : Theme.fg-muted; }
+        }
+        Text {
+            text: root.text;
+            color: hit.has-hover ? Theme.fg : Theme.fg-muted;
+            font-size: Theme.fs;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        if root.opens: VerticalLayout {
+            alignment: center;
+            Icon { glyph: Glyph.chevron-down; size: 11px; tint: Theme.fg-muted; }
+        }
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component PickRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> picked;
+    callback clicked();
+    height: 28px;
+    border-radius: Theme.r-sm;
+    background: hit.has-hover ? Theme.field-hover : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Theme.fg;
+            font-size: Theme.fs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.picked: VerticalLayout {
+            alignment: center;
+            Icon { glyph: Glyph.check; size: 12px; tint: Theme.accent; }
+        }
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Card inherits Rectangle {
+    background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    border-radius: Theme.r;
+}
+
+/// A silence: how long it is, and a bin that cuts it out.
+component GapBox inherits Rectangle {
+    in property <string> label;
+    callback closed();
+    height: 32px;
+    border-radius: Theme.r;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    background: Theme.field;
+    Text {
+        text: root.label;
+        color: Theme.fg-muted;
+        font-size: Theme.fs-sm;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    IconButton {
+        x: parent.width - self.width - 4px;
+        height: parent.height;
+        glyph: Glyph.trash;
+        icon-size: 12px;
+        danger: true;
+        label: I18n.t("transcript.closeGap");
+        clicked => { root.closed(); }
+    }
+}
+
+component Word inherits Rectangle {
+    in property <TranscriptWord> word;
+    /// A press on it: the page takes the keys.
+    callback taken();
+
+    property <bool> chosen: Transcript.from >= 0
+        && root.word.index >= Transcript.from && root.word.index <= Transcript.to;
+    property <bool> now: Transcript.at >= root.word.start && Transcript.at < root.word.end;
+    property <bool> writing: Transcript.editing == root.word.index;
+    /// The pointer is over it while a press is dragged from another word.
+    property <bool> under: Transcript.dragging
+        && Transcript.px >= self.absolute-position.x
+        && Transcript.px < self.absolute-position.x + self.width
+        && Transcript.py >= self.absolute-position.y
+        && Transcript.py < self.absolute-position.y + self.height;
+    changed under => {
+        if (root.under) {
+            Transcript.from = Math.min(Transcript.anchor, root.word.index);
+            Transcript.to = Math.max(Transcript.anchor, root.word.index);
+        }
+    }
+
+    // The space after it is its own, so a selection has no holes.
+    width: Math.max(said.preferred-width, root.writing ? 60px : 0px) + 5px;
+    height: 24px;
+    background: root.chosen ? Theme.accent-soft : hit.has-hover ? Theme.field-hover : transparent;
+
+    said := Text {
+        x: 2px;
+        height: parent.height;
+        text: root.word.text;
+        visible: !root.writing;
+        color: root.now ? Theme.accent : Theme.fg;
+        font-size: Theme.fs-prose;
+        vertical-alignment: center;
+    }
+    // The playhead, in the text.
+    if root.now: Rectangle {
+        x: 2px;
+        y: parent.height - 3px;
+        width: parent.width - 5px;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+
+    hit := TouchArea {
+        enabled: !root.writing;
+        mouse-cursor: text;
+        pointer-event(event) => {
+            if (event.button != PointerEventButton.left) { return; }
+            if (event.kind == PointerEventKind.down) {
+                root.taken();
+                if (event.modifiers.shift && Transcript.from >= 0) {
+                    Transcript.from = Math.min(Transcript.anchor, root.word.index);
+                    Transcript.to = Math.max(Transcript.anchor, root.word.index);
+                } else {
+                    Transcript.anchor = root.word.index;
+                    Transcript.from = root.word.index;
+                    Transcript.to = root.word.index;
+                }
+                Transcript.px = -1px;
+                Transcript.py = -1px;
+                Transcript.dragging = true;
+            } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                Transcript.dragging = false;
+                if (Transcript.from == Transcript.to) {
+                    Transcript.seek(root.word.index);
+                }
+                Transcript.select(Transcript.from, Transcript.to);
+            }
+        }
+        moved => {
+            Transcript.px = self.absolute-position.x + self.mouse-x;
+            Transcript.py = self.absolute-position.y + self.mouse-y;
+        }
+        double-clicked => { Transcript.editing = root.word.index; }
+    }
+
+    if root.writing: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: Theme.r-sm;
+        border-width: 1px;
+        border-color: Theme.accent;
+        background: Theme.field;
+        input := TextInput {
+            x: 3px;
+            width: parent.width - 6px;
+            height: parent.height;
+            text: root.word.text;
+            color: Theme.fg;
+            font-size: Theme.fs-prose;
+            vertical-alignment: center;
+            single-line: true;
+            property <bool> had;
+            changed has-focus => {
+                if (self.has-focus) {
+                    self.had = true;
+                } else if (self.had) {
+                    Transcript.editing = -1;
+                    Transcript.correct(root.word.index, self.text);
+                }
+            }
+            accepted => { root.taken(); }
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    self.text = root.word.text;
+                    root.taken();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+        // A field just made takes the caret a moment later.
+        Timer {
+            interval: 20ms;
+            running: !input.had;
+            triggered => { input.focus(); input.select-all(); }
+        }
+    }
+}
+
+export component TranscriptPage inherits Rectangle {
+    in property <length> fill-height;
+    height: root.fill-height;
+
+    property <float> over: 0.5;
+    property <float> down-to: 0.2;
+
+    // Under everything, so the presses are the words' and the keys its own.
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Delete || event.text == Key.Backspace) {
+                if (Transcript.from >= 0) { Transcript.cut(); }
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                if (Transcript.from < 0) { return reject; }
+                Transcript.select(-1, -1);
+                return accept;
+            }
+            if (event.text == Key.Return && Transcript.from >= 0) {
+                Transcript.editing = Transcript.from;
+                return accept;
+            }
+            if (event.modifiers.control && event.text == "a") {
+                Transcript.select-all();
+                return accept;
+            }
+            if (event.modifiers.control && event.text == "c" && Transcript.from >= 0) {
+                clip.select-all();
+                clip.copy();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    clip := TextInput {
+        x: 0;
+        y: 0;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+        read-only: true;
+        text: Transcript.selected-text;
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+
+        bar := HorizontalLayout {
+            height: 34px;
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 4px;
+            padding-bottom: 6px;
+            spacing: 4px;
+            pauses := ToolWord {
+                glyph: Glyph.clock;
+                text: I18n.t("transcript.pauses");
+                opens: false;
+                clicked => { pauses-card.show(); }
+            }
+            view := ToolWord {
+                text: Transcript.by-caption ? I18n.t("transcript.captionView") : I18n.t("transcript.paragraphView");
+                clicked => { view-list.show(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            track := ToolWord {
+                text: Transcript.track >= 0 ? Transcript.tracks[Transcript.track] : "";
+                clicked => { track-list.show(); }
+            }
+            IconButton {
+                glyph: Glyph.captions;
+                label: I18n.t("transcript.makeCaptions");
+                clicked => { Transcript.form-changed(true); }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.line;
+        }
+
+        PaneScroll {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 12px;
+                padding-right: 14px;
+                spacing: 10px;
+                for block[index] in Transcript.blocks: VerticalLayout {
+                    if block.gap: GapBox {
+                        label: block.label;
+                        closed => { Transcript.cut-gap(index); }
+                    }
+                    if !block.gap: FlexboxLayout {
+                        flex-direction: row;
+                        flex-wrap: wrap;
+                        for word in block.words: Word {
+                            word: word;
+                            taken => { keys.focus(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.line;
+        }
+
+        HorizontalLayout {
+            height: 40px;
+            padding-left: 12px;
+            padding-right: 8px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1;
+                text: Transcript.from < 0 ? I18n.t("transcript.hint")
+                    : I18n.t2("transcript.selected", Transcript.to - Transcript.from + 1,
+                        Fmt.round-to(Transcript.selected-seconds, 1));
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if Transcript.from >= 0: Button {
+                label: I18n.t("common.copy");
+                ghost: true;
+                clicked => { clip.select-all(); clip.copy(); }
+            }
+            if Transcript.from >= 0 && Transcript.from == Transcript.to: Button {
+                label: I18n.t("transcript.correct");
+                ghost: true;
+                clicked => { Transcript.editing = Transcript.from; }
+            }
+            if Transcript.from >= 0: Button {
+                label: I18n.t("transcript.cut");
+                glyph: Glyph.trash;
+                danger: true;
+                clicked => { Transcript.cut(); }
+            }
+        }
+    }
+
+    view-list := PopupWindow {
+        x: view.x;
+        y: 32px;
+        width: 170px;
+        height: 2 * 28px + 8px;
+        close-policy: close-on-click-outside;
+        Card {
+            VerticalLayout {
+                padding: 4px;
+                PickRow {
+                    text: I18n.t("transcript.paragraphView");
+                    picked: !Transcript.by-caption;
+                    clicked => { view-list.close(); Transcript.by-caption-changed(false); }
+                }
+                PickRow {
+                    text: I18n.t("transcript.captionView");
+                    picked: Transcript.by-caption;
+                    clicked => { view-list.close(); Transcript.by-caption-changed(true); }
+                }
+            }
+        }
+    }
+
+    track-list := PopupWindow {
+        x: root.width - self.width - 8px;
+        y: 32px;
+        width: 110px;
+        height: Transcript.tracks.length * 28px + 8px;
+        close-policy: close-on-click-outside;
+        Card {
+            VerticalLayout {
+                padding: 4px;
+                for tag[index] in Transcript.tracks: PickRow {
+                    text: tag;
+                    picked: index == Transcript.track;
+                    clicked => { track-list.close(); Transcript.track-picked(index); }
+                }
+            }
+        }
+    }
+
+    pauses-card := PopupWindow {
+        x: 8px;
+        y: 32px;
+        width: 240px;
+        height: 124px;
+        close-policy: close-on-click-outside;
+        Card {
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                HorizontalLayout {
+                    height: 28px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: I18n.t("transcript.longerThan");
+                        color: Theme.fg;
+                        font-size: Theme.fs;
+                        vertical-alignment: center;
+                    }
+                    NumberField {
+                        width: 76px;
+                        value: root.over;
+                        minimum: 0.1;
+                        maximum: 10;
+                        step: 0.1;
+                        precision: 1;
+                        suffix: "s";
+                        changed(value) => { root.over = value; }
+                    }
+                }
+                HorizontalLayout {
+                    height: 28px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: I18n.t("transcript.shortenTo");
+                        color: Theme.fg;
+                        font-size: Theme.fs;
+                        vertical-alignment: center;
+                    }
+                    NumberField {
+                        width: 76px;
+                        value: root.down-to;
+                        minimum: 0;
+                        maximum: 10;
+                        step: 0.1;
+                        precision: 1;
+                        suffix: "s";
+                        changed(value) => { root.down-to = value; }
+                    }
+                }
+                Button {
+                    label: I18n.t("transcript.shortenPauses");
+                    primary: true;
+                    block: true;
+                    clicked => {
+                        pauses-card.close();
+                        Transcript.pauses(root.over, root.down-to);
+                    }
+                }
+            }
+        }
+    }
+}

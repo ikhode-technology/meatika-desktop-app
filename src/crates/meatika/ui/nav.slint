@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+// The main navigation, down the window's leading edge on both screens:
+// where to go, the projects with a plus that makes one at once, and who is
+// using the window. It folds to a rail of marks.
+
+import { I18n } from "i18n.slint";
+import { Theme } from "theme/theme.slint";
+import { Glyph, Icon } from "icons.slint";
+import { Avatar, AvatarData } from "primitives/avatar.slint";
+import { ThinScrollbar } from "primitives/scrollbar.slint";
+import { Tip } from "primitives/tooltip.slint";
+
+export struct NavProject {
+    path: string,
+    name: string,
+    /// The one open.
+    current: bool,
+    /// Its folder is not there.
+    missing: bool,
+}
+
+component NavItem inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <string> text;
+    in property <bool> current;
+    /// The rail: the mark alone, its word in a tip.
+    in property <bool> bare;
+    callback clicked();
+
+    height: 32px;
+    border-radius: Theme.r;
+    background: root.current ? Theme.field : hit.has-hover ? Theme.field-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    Icon {
+        x: root.bare ? (parent.width - self.width) / 2 : 9px;
+        y: (parent.height - self.height) / 2;
+        glyph: root.glyph;
+        size: 16px;
+        tint: root.current || hit.has-hover ? Theme.fg : Theme.fg-muted;
+    }
+    if !root.bare: Text {
+        x: 34px;
+        width: parent.width - 42px;
+        height: parent.height;
+        text: root.text;
+        color: root.current || hit.has-hover ? Theme.fg : Theme.fg-muted;
+        font-size: Theme.fs-lg;
+        font-weight: 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Tip {
+        text: root.bare ? root.text : "";
+        active: root.bare && hit.has-hover;
+    }
+}
+
+export component MainNav inherits Rectangle {
+    in property <bool> open: true;
+    in property <bool> on-start;
+    /// The launch screen's page: 0 Home, 1 Projects.
+    in property <int> page;
+    in property <bool> ai-open;
+    in property <[NavProject]> projects;
+    in property <bool> signed-in;
+    in property <AvatarData> avatar;
+    in property <string> account-name;
+    in property <string> tokens;
+
+    /// Somewhere to go, by the name the menu bar's rows go by.
+    callback go(action: string);
+    callback open-project(path: string);
+    /// The account's row, and where it is in the window.
+    callback account(at-x: length, at-y: length);
+
+    width: root.open ? 232px : 48px;
+    background: root.on-start ? Theme.launch-page : Theme.page;
+    clip: true;
+
+    VerticalLayout {
+        padding: 8px;
+        padding-top: 4px;
+        spacing: 2px;
+
+        NavItem {
+            glyph: Glyph.house;
+            text: I18n.t("nav.home");
+            bare: !root.open;
+            current: root.on-start && root.page == 0;
+            clicked => { root.go("home"); }
+        }
+        NavItem {
+            glyph: Glyph.folder;
+            text: I18n.t("nav.projects");
+            bare: !root.open;
+            current: root.on-start && root.page == 1;
+            clicked => { root.go("projects"); }
+        }
+        if !root.on-start: NavItem {
+            glyph: Glyph.film;
+            text: I18n.t("nav.assets");
+            bare: !root.open;
+            clicked => { root.go("assets"); }
+        }
+        NavItem {
+            glyph: Glyph.sparkle;
+            text: I18n.t("nav.agent");
+            bare: !root.open;
+            current: !root.on-start && root.ai-open;
+            clicked => { root.go("agent"); }
+        }
+        NavItem {
+            glyph: Glyph.plug;
+            text: I18n.t("nav.connectors");
+            bare: !root.open;
+            clicked => { root.go("connectors"); }
+        }
+
+        Rectangle { height: 10px; }
+
+        if !root.open: NavItem {
+            glyph: Glyph.plus;
+            text: I18n.t("start.newProject");
+            bare: true;
+            clicked => { root.go("new-project"); }
+        }
+        if root.open: Rectangle {
+            height: 28px;
+            Text {
+                x: 9px;
+                height: parent.height;
+                text: I18n.t("nav.recents");
+                color: Theme.fg-dim;
+                font-size: Theme.fs;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                x: parent.width - self.width - 2px;
+                width: 26px;
+                height: 26px;
+                y: 1px;
+                border-radius: Theme.r-sm;
+                background: plus.has-hover ? Theme.field-hover : transparent;
+                accessible-role: button;
+                accessible-label: I18n.t("start.newProject");
+                accessible-action-default => { root.go("new-project"); }
+                Icon {
+                    glyph: Glyph.plus;
+                    size: 15px;
+                    tint: plus.has-hover ? Theme.fg : Theme.fg-muted;
+                }
+                plus := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.go("new-project"); }
+                }
+                Tip {
+                    text: I18n.t("start.newProject");
+                    active: plus.has-hover;
+                }
+            }
+        }
+
+        list := Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            if root.open: flick := Flickable {
+                content-width: self.width;
+                content-height: Math.max(self.height, rows.preferred-height);
+                rows := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: flick.width;
+                    height: self.preferred-height;
+                    alignment: start;
+                    spacing: 1px;
+                    for project in root.projects: Rectangle {
+                        height: 30px;
+                        border-radius: Theme.r;
+                        background: project.current ? Theme.field
+                            : row.has-hover ? Theme.field-hover : transparent;
+                        opacity: project.missing ? 0.45 : 1.0;
+                        Text {
+                            x: 9px;
+                            width: parent.width - 18px;
+                            height: parent.height;
+                            text: project.name;
+                            color: project.current || row.has-hover ? Theme.fg : Theme.fg-muted;
+                            font-size: Theme.fs-lg;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        row := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                if (!project.current) { root.open-project(project.path); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        user := Rectangle {
+            height: 40px;
+            border-radius: Theme.r;
+            background: person.has-hover ? Theme.field-hover : transparent;
+            accessible-role: button;
+            accessible-label: root.signed-in ? I18n.t("account.account") : I18n.t("account.signIn");
+            accessible-action-default => {
+                root.account(user.absolute-position.x, user.absolute-position.y);
+            }
+
+            if root.signed-in: Avatar {
+                x: root.open ? 7px : (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                data: root.avatar;
+                size: 22px;
+            }
+            if !root.signed-in: Icon {
+                x: root.open ? 9px : (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                glyph: Glyph.user;
+                size: 16px;
+                tint: person.has-hover ? Theme.fg : Theme.fg-muted;
+            }
+            if root.open: HorizontalLayout {
+                padding-left: 37px;
+                padding-right: 9px;
+                spacing: 6px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.signed-in ? root.account-name : I18n.t("account.signIn");
+                    color: Theme.fg;
+                    font-size: Theme.fs-lg;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.signed-in && root.tokens != "": VerticalLayout {
+                    alignment: center;
+                    Icon { glyph: Glyph.sparkle; size: 12px; tint: #f59e0b; }
+                }
+                if root.signed-in && root.tokens != "": Text {
+                    text: root.tokens;
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                }
+            }
+            person := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.account(user.absolute-position.x, user.absolute-position.y); }
+            }
+            Tip {
+                text: root.open ? "" : root.signed-in ? root.account-name : I18n.t("account.signIn");
+                active: !root.open && person.has-hover;
+            }
+        }
+    }
+}

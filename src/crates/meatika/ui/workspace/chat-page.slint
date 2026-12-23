@@ -59,8 +59,8 @@ export global AiChat {
     in property <string> prompt;
     /// 0 the person's own AI app, 1 the chat here.
     in-out property <int> page;
-    /// Changed by Rust to bring this page up in the library.
-    in-out property <int> open-token;
+    /// The agent's column is up beside the panels.
+    in-out property <bool> shown;
 }
 
 /// A line that copies: what it is, what it holds, and a button that says
@@ -140,8 +140,28 @@ component OwnAi inherits VerticalLayout {
     // Clear of the scrollbar.
     padding-right: 8px;
 
+    CopyRow {
+        label: "ChatGPT / Codex";
+        shown: I18n.t("aiChat.promptForAiHint");
+        text: AiChat.prompt;
+        glyph: Glyph.copy;
+    }
+    CopyRow {
+        label: "Claude Code";
+        shown: I18n.t("aiChat.promptForAiHint");
+        text: AiChat.prompt;
+        glyph: Glyph.copy;
+    }
     Text {
-        text: "1.  " + I18n.t("aiChat.stepConnect");
+        text: I18n.t("aiChat.pasteHint");
+        color: Theme.fg-muted;
+        font-size: Theme.fs-sm;
+        wrap: word-wrap;
+    }
+
+    Rectangle { height: 4px; }
+    Text {
+        text: I18n.t("aiChat.connectApps");
         color: Theme.fg;
         font-size: Theme.fs;
         font-weight: 600;
@@ -195,21 +215,6 @@ component OwnAi inherits VerticalLayout {
         glyph: Glyph.link;
     }
 
-    Rectangle { height: 4px; }
-    Text {
-        text: "2.  " + I18n.t("aiChat.stepPrompt");
-        color: Theme.fg;
-        font-size: Theme.fs;
-        font-weight: 600;
-        wrap: word-wrap;
-    }
-    CopyRow {
-        label: I18n.t("aiChat.promptForAi");
-        shown: I18n.t("aiChat.promptForAiHint");
-        text: AiChat.prompt;
-        glyph: Glyph.sparkle;
-        primary: true;
-    }
     CopyRow {
         label: I18n.t("aiChat.projectPath");
         shown: AiChat.project-path;
