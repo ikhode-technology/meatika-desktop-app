@@ -1382,10 +1382,12 @@ pub struct Studio {
     pub feedback: crate::panes::feedback::FeedbackPane,
     /// The top-up sheet.
     pub top_up: crate::panes::top_up::TopUpPane,
-    pub ai_chat: crate::panes::ai_chat::ChatPane,
+    pub ai_agent: crate::panes::ai_agent::AiAgentPane,
     /// The media item the Rename sheet is renaming, by its id; none when
     /// the sheet is down.
     pub renaming: Option<String>,
+    /// The project the same sheet is renaming, by its folder.
+    pub renaming_project: Option<String>,
     /// The first launch's welcome: its step, 0 the welcome and 1 the
     /// folder; none once through.
     pub welcome: Option<u8>,
@@ -2936,6 +2938,8 @@ pub enum Confirm {
     /// Applying a new address for the server, which restarts it and so
     /// stops the `jobs` scripts and apps have running.
     StopServerJobs { jobs: usize },
+    /// Putting the project in the folder at `path` in the trash.
+    DeleteProject { path: String },
 }
 
 /// One clip on the clipboard: the clip as it was when copied, the place
@@ -3163,8 +3167,9 @@ impl Studio {
             account: crate::panes::account::AccountPane::default(),
             feedback: crate::panes::feedback::FeedbackPane::default(),
             top_up: crate::panes::top_up::TopUpPane::default(),
-            ai_chat: crate::panes::ai_chat::ChatPane::with_saved(&host.dirs.config),
+            ai_agent: Default::default(),
             renaming: None,
+            renaming_project: None,
             welcome,
             welcome_busy: false,
             gifs: crate::panes::gifs::GifsPane::default(),

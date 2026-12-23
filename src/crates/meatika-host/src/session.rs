@@ -150,7 +150,7 @@ impl Session {
     /// Opens a project folder as the editing session.
     ///
     /// A folder with a manifest and no document opens as an empty
-    /// project: one timeline in `settings.frame`, four lanes. A document
+    /// project: one timeline in `settings.frame`, two lanes. A document
     /// that is there opens through [`meatika_doc::save::open`] (a save left
     /// waiting beside it is taken up first); what it sets aside or puts
     /// right is in [`Session::notes`]. A project of an earlier Meatika is
@@ -195,7 +195,7 @@ impl Session {
                 log::warn!("project: {note}");
             }
         }
-        let (document, upgraded) = upgrade_links(document);
+        let (document, upgraded) = upgrade_links(crate::package::settle(document, root));
         Ok(Session {
             path: path.to_owned(),
             settings,

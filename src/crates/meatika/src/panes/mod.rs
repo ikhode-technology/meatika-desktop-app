@@ -32,7 +32,7 @@ pub mod speech;
 pub mod start;
 pub mod timeline;
 pub mod top_up;
-pub mod ai_chat;
+pub mod ai_agent;
 pub mod voiceover;
 
 /// One thing that happened, to one pane.
@@ -70,7 +70,6 @@ pub enum Msg {
     Gifs(gifs::GifsMsg),
     /// The top-up sheet.
     TopUp(top_up::TopUpMsg),
-    AiChat(ai_chat::ChatMsg),
 }
 
 /// What a message says in the log: the activity trail of what the person
@@ -110,8 +109,6 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
         | Msg::Gifs(gifs::GifsMsg::Still(..) | gifs::GifsMsg::Fetching(..))
         // A code ticks down every second and is checked on every third.
         | Msg::TopUp(top_up::TopUpMsg::Tick | top_up::TopUpMsg::Checked(..))
-        // What is said to the AI, and its key, are the user's.
-        | Msg::AiChat(_)
         | Msg::Export(ExportMsg::Progress { .. })
         | Msg::Captions(CaptionsMsg::Progress(_))
         | Msg::Speech(SpeechMsg::Progress(_))

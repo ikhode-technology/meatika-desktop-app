@@ -175,12 +175,19 @@ export component TitleBar inherits Rectangle {
     callback nav-toggled();
     /// A view was picked from the add-panel list.
     callback add-pane(kind: PaneKind);
+    /// Every panel back where the editor first opens with it.
+    callback reset-layout();
     callback export-clicked();
 
     height: 32px;
-    // The window's ground, not a panel's: the strip is the frame the panes
-    // float in, and it reads as one with the gutters between them.
+    // The window's ground, with a line under it: the panels start there.
     background: root.deep ? Theme.launch-page : Theme.page;
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line;
+    }
 
     property <bool> drag-armed: false;
     property <length> press-x: 0px;
@@ -294,6 +301,7 @@ export component TitleBar inherits Rectangle {
             alignment: center;
             AddPaneButton {
                 added(kind) => { root.add-pane(kind); }
+                reset => { root.reset-layout(); }
             }
         }
 

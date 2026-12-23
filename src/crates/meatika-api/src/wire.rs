@@ -807,6 +807,9 @@ pub struct TextStyle {
     pub line_height: f64,
     /// Letter spacing.
     pub tracking: f64,
+    /// Extra room between words, as a fraction of the frame's height.
+    #[serde(default)]
+    pub word_spacing: f64,
     /// Widest the block runs; zero for no limit.
     pub max_width: f64,
     /// Tallest; zero for no limit.
@@ -1088,6 +1091,7 @@ impl TextStyle {
             },
             line_height: title.line_height,
             tracking: title.tracking,
+            word_spacing: title.word_spacing,
             max_width: title.max_width,
             max_height: title.max_height,
             stroke_color: hex(title.stroke_color),
@@ -1166,6 +1170,7 @@ impl TextStyle {
             },
             line_height: self.line_height,
             tracking: self.tracking,
+            word_spacing: self.word_spacing,
             max_width: self.max_width,
             max_height: self.max_height,
             stroke_color: colour(&self.stroke_color)?,

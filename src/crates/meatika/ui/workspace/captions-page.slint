@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Meatika contributors
+
+// Captions, on one page: the words heard as a transcript, the styles to set
+// them in, and at the foot of both the language and the one button that
+// makes them. What most people never change - which sound, which model, how
+// many words a line, how a name is spelled - and a script typed instead of
+// a voice heard are behind the three dots.
+//
+// On a desk it is the Library's Captions page; in a window too narrow for
+// the library beside the work it is a sheet, CaptionsDialog, with the same
+// page in it. While captions are being made the foot is the progress: a
+// transcription knows how far through the sound it is, so it gets a real
+// bar and not a sweep.
+
+import { ResizeBox } from "../primitives/resize-box.slint";
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Button, CopyChip, DialogRow, DialogSection, Modal, Progress } from "../primitives/modal.slint";
+import { SegmentedControl } from "../primitives/segmented-control.slint";
+import { Select } from "../primitives/select.slint";
+import { IconButton } from "../primitives/panel.slint";
+import { PaneScroll } from "pane.slint";
+import { Card, PickRow, Transcript, TranscriptPage } from "transcript-page.slint";
+import { CaptionList, CaptionStylePicker, CaptionStyles, CaptionsSheetData } from "../dialogs/captions.slint";
+
+/// How many words a line of a caption holds, Auto first: for the captions
+/// there are, and those made later.
+export component WordsPerLine inherits Select {
+    options: [I18n.t("common.auto"), "1", "2", "3", "4", "5", "6", "7", "8"];
+    property <int> words: CaptionList.words-per-line;
+    current: self.words;
+    changed words => { self.current = self.words; }
+    changed(index) => { CaptionList.words-per-line-changed(index); }
+}
+
+export component CaptionsPage inherits Rectangle {
+    in property <CaptionsSheetData> data;
+    /// The installed transcriber models, by name.
+    in property <[string]> models;
+    /// "Auto-detect", then every language the transcriber knows, each by
+    /// its own name.
+    in property <[string]> languages;
+
+    callback voice-toggled(on: bool);
+    callback source-changed(index: int);
+    callback text-edited(text: string);
+    callback model-changed(index: int);
+    callback language-changed(index: int);
+    callback begin();
+    callback cancel();
+
+    /// The height it fills, its button always at the foot of it.
+    in property <length> fill-height: 560px;
+    height: root.fill-height;
+
+    property <int> view: Transcript.view;
+    /// One of the two pages behind the three dots.
+    property <bool> aside: root.view >= 2;
+
+    // The script being typed, held apart from `data.text`: a TextInput's
+    // binding is dropped on the first keystroke, so it is seeded again when
+    // the data changes and never while it is being typed into.
+    property <string> draft;
+    property <bool> typing;
+    changed data => {
+        if (!root.typing) { root.draft = root.data.text; }
+    }
+    init => { root.draft = root.data.text; }
+
+    VerticalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+
+        // ── the head: which of the two, and the rest ─────────────────────
+        head := HorizontalLayout {
+            height: 48px;
+            padding-left: root.aside ? 6px : 12px;
+            padding-right: 8px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 6px;
+
+            if !root.aside: VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                SegmentedControl {
+                    options: [I18n.t("transcript.transcript"), I18n.t("transcript.styles")];
+                    // Set again whenever it changes elsewhere: a press ends
+                    // a plain binding.
+                    property <int> shown: root.view;
+                    current: self.shown;
+                    changed shown => { self.current = self.shown; }
+                    changed(index) => { Transcript.view-changed(index); }
+                }
+            }
+            if !root.aside: VerticalLayout {
+                alignment: center;
+                dots := IconButton {
+                    glyph: Glyph.more;
+                    label: I18n.t("captions.moreOptions");
+                    clicked => { menu.show(); }
+                }
+            }
+
+            if root.aside: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    glyph: Glyph.chevron-left;
+                    label: I18n.t("captions.done");
+                    clicked => { Transcript.view-changed(Transcript.ready ? 0 : 1); }
+                }
+            }
+            if root.aside: Text {
+                horizontal-stretch: 1;
+                text: root.view == 2 ? I18n.t("captions.options") : I18n.t("captions.writeScript");
+                color: Theme.fg;
+                font-size: Theme.fs-lg;
+                font-weight: Theme.weight-title;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        // ── the page ─────────────────────────────────────────────────────
+        if root.view == 0: TranscriptPage {
+            fill-height: Math.max(0px, root.fill-height - 48px - foot.preferred-height);
+        }
+
+        if root.view == 1: PaneScroll {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 12px;
+                padding-top: 0px;
+                CaptionStylePicker { with-reach: false; }
+            }
+        }
+
+        if root.view == 2: PaneScroll {
+            vertical-stretch: 1;
+
+            DialogSection {
+                first: true;
+                DialogRow {
+                    label: I18n.t("common.audio");
+                    Select {
+                        options: root.data.sources;
+                        current: root.data.source;
+                        placeholder: I18n.t("captions.noVoiceOnTimeline");
+                        enabled: root.data.sources.length > 0;
+                        changed(index) => { root.source-changed(index); }
+                    }
+                }
+                DialogRow {
+                    label: I18n.t("common.model");
+                    Select {
+                        options: root.models;
+                        current: root.data.model;
+                        placeholder: I18n.t("common.noneInstalled");
+                        enabled: root.models.length > 0;
+                        changed(index) => { root.model-changed(index); }
+                    }
+                }
+                DialogRow {
+                    label: I18n.t("captions.wordsPerLine");
+                    WordsPerLine {}
+                }
+            }
+
+            // Names, brands and numbers as they are to be written.
+            DialogSection {
+                title: I18n.t("captions.confirmedSpelling");
+
+                Text {
+                    text: I18n.t("captions.confirmedSpellingHint");
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-sm;
+                    wrap: word-wrap;
+                }
+
+                spelling-box := ResizeBox {
+                    content-height: spelling.preferred-height;
+                    focused: spelling.has-focus;
+
+                    spelling := TextInput {
+                        x: 0;
+                        y: spelling-box.pad-y;
+                        width: spelling-box.view-width;
+                        height: Math.max(self.preferred-height, spelling-box.view-height);
+                        text: CaptionStyles.spelling;
+                        color: Theme.fg;
+                        font-size: Theme.fs;
+                        single-line: false;
+                        wrap: word-wrap;
+                        selection-background-color: Theme.accent;
+                        selection-foreground-color: Theme.on-accent;
+                        edited => { CaptionStyles.spelling-edited(self.text); }
+                    }
+
+                    if spelling.text == "" && !spelling.has-focus: Text {
+                        x: 0;
+                        y: spelling-box.pad-y;
+                        text: I18n.t("captions.confirmedSpellingPlaceholder");
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs;
+                    }
+                }
+
+                Text {
+                    horizontal-alignment: right;
+                    text: "\{spelling.text.character-count}/500";
+                    color: spelling.text.character-count > 500 ? Theme.danger : Theme.fg-dim;
+                    font-size: Theme.fs-sm;
+                }
+            }
+        }
+
+        if root.view == 3: PaneScroll {
+            vertical-stretch: 1;
+
+            DialogSection {
+                first: true;
+                script-box := ResizeBox {
+                    content-height: script.preferred-height;
+                    focused: script.has-focus;
+
+                    script := TextInput {
+                        x: 0;
+                        y: script-box.pad-y;
+                        width: script-box.view-width;
+                        height: Math.max(self.preferred-height, script-box.view-height);
+                        cursor-position-changed(at) => { script-box.reveal(at.y, self.font-size * 1.4); }
+                        text <=> root.draft;
+                        color: Theme.fg;
+                        font-size: Theme.fs-lg;
+                        single-line: false;
+                        wrap: word-wrap;
+                        selection-background-color: Theme.accent;
+                        selection-foreground-color: Theme.on-accent;
+                        changed has-focus => { root.typing = self.has-focus; }
+                        edited => { root.text-edited(self.text); }
+                        // Home and End are unbound in Slint on macOS and
+                        // would walk up to the window's playhead shortcuts.
+                        key-pressed(event) => {
+                            if (event.text == Key.Home) {
+                                self.set-selection-offsets(0, 0);
+                                return accept;
+                            }
+                            if (event.text == Key.End) {
+                                self.set-selection-offsets(1000000000, 1000000000);
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+
+                    if root.draft == "" && !script.has-focus: Text {
+                        x: 0;
+                        y: script-box.pad-y;
+                        text: I18n.t("captions.typeWordsPutScreen");
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-lg;
+                    }
+                }
+            }
+        }
+
+        // ── the foot: the language, and the button ───────────────────────
+        foot := VerticalLayout {
+            Rectangle {
+                height: 1px;
+                background: Theme.line;
+            }
+
+            VerticalLayout {
+                padding: 10px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+
+                if root.data.message != "": Rectangle {
+                    border-radius: Theme.r;
+                    background: Theme.danger-soft;
+
+                    HorizontalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.data.message;
+                            color: Theme.danger;
+                            font-size: Theme.fs-prose;
+                            wrap: word-wrap;
+                        }
+                        VerticalLayout {
+                            alignment: start;
+                            CopyChip { text: root.data.message; }
+                        }
+                    }
+                }
+
+                if root.data.running: VerticalLayout {
+                    spacing: 8px;
+
+                    row := HorizontalLayout {
+                        spacing: 8px;
+                        // The time left, once the work has been timed:
+                        // counted down from the last report, and gone in
+                        // the last second.
+                        property <int> left: Math.ceil(Math.max(0, root.data.left - bar.since / 1s));
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.data.stage;
+                            color: Theme.fg;
+                            font-size: Theme.fs;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if root.data.left >= 0 && row.left > 0: Text {
+                            text: I18n.t2("common.aboutLeft", "\{Math.floor(row.left / 60)}",
+                                (Math.mod(row.left, 60) < 10 ? "0" : "") + "\{Math.mod(row.left, 60)}");
+                            color: Theme.fg-dim;
+                            font-size: Theme.fs;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "\{Math.floor(bar.shown * 100)}%";
+                            color: Theme.fg-muted;
+                            font-family: Theme.font-technical;
+                            font-size: Theme.fs;
+                            vertical-alignment: center;
+                        }
+                        IconButton {
+                            glyph: Glyph.close;
+                            label: I18n.t("common.cancel");
+                            clicked => { root.cancel(); }
+                        }
+                    }
+
+                    bar := Progress {
+                        value: root.data.progress;
+                        ceiling: root.data.ceiling;
+                        step: root.data.step * 1s;
+                        live: true;
+                    }
+                }
+
+                // Nothing hears speech yet: the way to what does.
+                if !root.data.running && root.view != 3 && !root.data.ready: Button {
+                    block: true;
+                    primary: true;
+                    glyph: Glyph.import;
+                    label: I18n.t("captions.getTranscriber");
+                    clicked => { CaptionStyles.open-settings(); }
+                }
+
+                if !root.data.running && root.view != 3 && root.data.ready: HorizontalLayout {
+                    spacing: 8px;
+                    Select {
+                        horizontal-stretch: 1;
+                        min-width: 80px;
+                        options: root.languages;
+                        current: root.data.language;
+                        enabled: !root.data.language-fixed && root.languages.length > 1;
+                        changed(index) => { root.language-changed(index); }
+                    }
+                    Button {
+                        primary: true;
+                        glyph: Glyph.captions;
+                        label: I18n.t("captions.generateCaptions");
+                        enabled: root.data.sources.length > 0;
+                        clicked => {
+                            root.voice-toggled(true);
+                            root.begin();
+                        }
+                    }
+                }
+
+                if !root.data.running && root.view == 3: Button {
+                    block: true;
+                    primary: true;
+                    glyph: Glyph.captions;
+                    label: I18n.t("captions.addCaptions");
+                    enabled: root.draft != "";
+                    clicked => {
+                        root.voice-toggled(false);
+                        root.begin();
+                    }
+                }
+            }
+        }
+    }
+
+    menu := PopupWindow {
+        x: root.width - self.width - 8px;
+        y: 40px;
+        width: 190px;
+        height: 2 * 28px + 8px;
+        close-policy: close-on-click-outside;
+        Card {
+            VerticalLayout {
+                padding: 4px;
+                PickRow {
+                    text: I18n.t("captions.options");
+                    clicked => { menu.close(); Transcript.view-changed(2); }
+                }
+                PickRow {
+                    text: I18n.t("captions.writeScript");
+                    clicked => { menu.close(); Transcript.view-changed(3); }
+                }
+            }
+        }
+    }
+}
+
+export component CaptionsDialog inherits Modal {
+    in property <CaptionsSheetData> data;
+    in property <[string]> models;
+    in property <[string]> languages;
+
+    callback voice-toggled(on: bool);
+    callback source-changed(index: int);
+    callback text-edited(text: string);
+    callback model-changed(index: int);
+    callback language-changed(index: int);
+    callback begin();
+    callback cancel();
+
+    open: root.data.open;
+    title: I18n.t("captions.captions");
+    glyph: Glyph.text-mark;
+    surface-width: 480px;
+    dismissable: !root.data.running;
+
+    // Only while it is open: a drag over the library's words would choose
+    // by where they fall on this one too.
+    if root.data.open: CaptionsPage {
+        data: root.data;
+        models: root.models;
+        languages: root.languages;
+        voice-toggled(on) => { root.voice-toggled(on); }
+        source-changed(index) => { root.source-changed(index); }
+        text-edited(text) => { root.text-edited(text); }
+        model-changed(index) => { root.model-changed(index); }
+        language-changed(index) => { root.language-changed(index); }
+        begin => { root.begin(); }
+        cancel => { root.cancel(); }
+    }
+}

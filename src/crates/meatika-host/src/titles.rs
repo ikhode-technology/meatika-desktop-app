@@ -1465,6 +1465,7 @@ fn title_style(style: &Title) -> TitleStyle {
         max_width: style.max_width,
         max_height: style.max_height,
         tracking: style.tracking,
+        word_spacing: style.word_spacing,
         runs: runs
             .into_iter()
             .map(|run| TitleRun {

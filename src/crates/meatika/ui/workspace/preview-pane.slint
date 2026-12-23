@@ -994,8 +994,6 @@ export component PreviewPane inherits Rectangle {
     changed frames => { root.seed(); }
 
     Pane {
-        border-radius: root.full ? 0px : Theme.r-lg;
-
         if !root.full: PaneHeader {
             title: I18n.t("common.preview");
 

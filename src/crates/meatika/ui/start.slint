@@ -13,6 +13,7 @@ import { NumberField } from "primitives/number-field.slint";
 import { Select } from "primitives/select.slint";
 import { CanvasPicker } from "dialogs/canvas-picker.slint";
 import { SegmentedControl } from "primitives/segmented-control.slint";
+import { ContextMenu, MenuItemData, MenuMetrics, MenuRow } from "primitives/context-menu.slint";
 
 // The launch screen: the app's home, and the window's own ground under all
 // of it — no card around the whole thing, no shadow. A setup screen is not
@@ -107,7 +108,6 @@ export struct RecentProjectData {
 export struct StartData {
     /// 0 Home: what to begin with, and the last projects. 1 Projects:
     /// every one, to search and sort.
-    page: int,
     /// The sheet is up. Rust takes it down when the project it describes
     /// opens, so a create that fails leaves the form and its notice where
     /// they were.
@@ -686,6 +686,8 @@ component Pressable inherits Rectangle {
     callback clicked();
     /// Delete or Backspace with the ring on it.
     callback deleted();
+    /// The other button, and where in the window.
+    callback asked(at-x: length, at-y: length);
 
     border-radius: root.radius;
     accessible-role: button;
@@ -720,6 +722,12 @@ component Pressable inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                root.asked(self.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y + self.mouse-y);
+            }
+        }
 
         @children
     }
@@ -829,7 +837,7 @@ component FrameFact inherits HorizontalLayout {
     }
 }
 
-// A small round button over a poster: Show in folder, Remove from list.
+// A small round button over a poster: the project's menu.
 // Dark glass under a white mark whatever the theme, because what is under
 // it is a picture, not the page.
 component PosterAction inherits Rectangle {
@@ -837,6 +845,9 @@ component PosterAction inherits Rectangle {
     in property <string> label;
 
     callback clicked();
+    /// Under the button, where its menu goes, in the window.
+    out property <length> foot-x: self.absolute-position.x;
+    out property <length> foot-y: self.absolute-position.y + self.height + 4px;
 
     width: 28px;
     height: 28px;
@@ -872,19 +883,19 @@ component PosterAction inherits Rectangle {
 // running time over the poster's corner, and under it its name, when it
 // was last worked on, and its frame - drawn as a shape beside the numbers,
 // since the poster is cut to the card's shape and cannot say upright from
-// wide. Flat on the panel until the pointer is on it. Show in folder and Remove come up over the poster on hover - or
-// stay there, where there is no hover. A project whose folder has gone
-// keeps its card, greyed, saying so, with Remove always up.
+// wide. Flat on the panel until the pointer is on it. The button of its menu
+// comes up over the poster on hover - or stays there, where there is no
+// hover - and the other mouse button brings the same menu. A project whose folder has gone
+// keeps its card, greyed, saying so, with the button always up.
 component PosterCard inherits Pressable {
     in property <RecentProjectData> project;
     /// No pointer to hover with, so the actions stay out.
     in property <bool> touchy;
-    /// Show in folder: a desk's, which has a file manager to show it in.
-    in property <bool> can-reveal;
 
     callback opened();
     callback forgotten();
-    callback revealed();
+    /// Its menu, asked for at a place in the window.
+    callback menu(at-x: length, at-y: length);
 
     property <length> inset: 8px;
     // The buttons sit inside the card's own touch area, so `lit` holds
@@ -897,7 +908,8 @@ component PosterCard inherits Pressable {
     label: root.project.name;
     clicked => { root.opened(); }
     deleted => { root.forgotten(); }
-    radius: 22px;
+    asked(at-x, at-y) => { root.menu(at-x, at-y); }
+    radius: Theme.r-lg;
     background: root.lit ? Theme.launch-raised : Theme.launch-raised.with-alpha(0);
 
     animate background { duration: 120ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
@@ -909,7 +921,7 @@ component PosterCard inherits Pressable {
         // The frame is always this shape, poster or not, so a poster that
         // arrives late moves nothing on the page.
         height: self.width * 9 / 16;
-        border-radius: 15px;
+        border-radius: Theme.r;
         background: Theme.launch-well;
         clip: true;
 
@@ -978,16 +990,10 @@ component PosterCard inherits Pressable {
             width: self.preferred-width;
             spacing: 6px;
 
-            if root.can-reveal && !root.project.missing: PosterAction {
-                glyph: Glyph.folder;
-                label: I18n.t("start.showInFolder");
-                clicked => { root.revealed(); }
-            }
-
-            PosterAction {
-                glyph: Glyph.close;
-                label: I18n.t("start.removeFromList");
-                clicked => { root.forgotten(); }
+            more := PosterAction {
+                glyph: Glyph.more;
+                label: I18n.t("start.moreOptions");
+                clicked => { root.menu(more.foot-x, more.foot-y); }
             }
         }
     }
@@ -1038,11 +1044,10 @@ component ProjectsGrid inherits Rectangle {
     in property <[RecentProjectData]> recents;
     in property <bool> enabled: true;
     in property <bool> touchy;
-    in property <bool> can-reveal;
 
     callback opened(path: string);
     callback forgotten(path: string);
-    callback revealed(path: string);
+    callback menu(path: string, missing: bool, at-x: length, at-y: length);
 
     property <length> gap: 12px;
     property <length> min-card: 220px;
@@ -1069,10 +1074,9 @@ component ProjectsGrid inherits Rectangle {
         project: project;
         enabled: root.enabled;
         touchy: root.touchy;
-        can-reveal: root.can-reveal;
         opened => { root.opened(project.path); }
         forgotten => { root.forgotten(project.path); }
-        revealed => { root.revealed(project.path); }
+        menu(at-x, at-y) => { root.menu(project.path, project.missing, at-x, at-y); }
     }
 }
 
@@ -1084,11 +1088,13 @@ component ProjectRow inherits Pressable {
 
     callback opened();
     callback forgotten();
+    callback menu(at-x: length, at-y: length);
 
     label: root.project.name;
     radius: Theme.r;
     clicked => { root.opened(); }
     deleted => { root.forgotten(); }
+    asked(at-x, at-y) => { root.menu(at-x, at-y); }
     height: 68px;
     background: root.lit || root.down ? Theme.launch-raised : Colors.transparent;
 
@@ -1172,7 +1178,7 @@ component ProjectRow inherits Pressable {
             }
         }
 
-        // A thumb's target, though the cross is small: the whole square
+        // A thumb's target, though the dots are small: the whole square
         // at the row's end takes the press.
         Rectangle {
             width: 44px;
@@ -1180,14 +1186,16 @@ component ProjectRow inherits Pressable {
             Icon {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
-                glyph: Glyph.close;
+                glyph: Glyph.more;
                 size: 14px;
-                tint: forget.pressed || forget.has-hover ? Theme.fg : Theme.fg-dim;
+                tint: dots.pressed || dots.has-hover ? Theme.fg : Theme.fg-dim;
             }
 
-            forget := TouchArea {
+            dots := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { root.forgotten(); }
+                clicked => {
+                    root.menu(self.absolute-position.x, self.absolute-position.y + self.height);
+                }
             }
         }
     }
@@ -1729,7 +1737,6 @@ component NewsCard inherits Pressable {
 //   sidebar leaves and scrolls by itself, so the verbs and the links never
 //   leave the screen however many projects there are.
 component WideHome inherits Rectangle {
-    in property <int> page;
     /// Its own sidebar: where the window has no main navigation.
     in property <bool> own-side;
     in property <[RecentProjectData]> recents;
@@ -1746,32 +1753,31 @@ component WideHome inherits Rectangle {
     callback import-capcut();
     callback open-recent(path: string);
     callback forget-recent(path: string);
-    callback reveal-recent(path: string);
+    callback menu(path: string, missing: bool, at-x: length, at-y: length);
     callback search-edited(query: string);
     callback sort-changed(sort: int);
     callback link(name: string);
 
-    /// Between the panels, and between them and the window's edges.
-    property <length> gutter: 12px;
-    /// The title strip is the margin above; the panels start just under it.
-    property <length> top: 4px;
-    property <length> panel-h: root.height - root.top - root.gutter;
+    /// The panels touch, but for a line between them.
+    property <length> gutter: 1px;
+    property <length> panel-h: root.height;
     property <length> side-w: root.width >= 1180px ? 248px : 216px;
     /// The margin the projects keep from their panel's edges.
     property <length> inset: Math.max(20px, Math.min(36px, main.width / 28));
-    property <bool> searchable: root.page == 1 && root.recents-total > 0;
+    property <bool> searchable: root.recents-total > 0;
     property <length> greeting-size: Math.max(26px, Math.min(32px, main.width / 34));
     /// No room for the greeting and the tools on one row.
     property <bool> stacked: main.width < 820px;
 
+    background: Theme.line;
+
     // ── the sidebar ──────────────────────────────────────────────────
     side := Rectangle {
         visible: root.own-side;
-        x: root.own-side ? root.gutter : 0px;
-        y: root.top;
+        x: 0px;
+        y: 0;
         width: root.own-side ? root.side-w : 0px;
         height: root.panel-h;
-        border-radius: 18px;
         background: Theme.launch-panel;
 
         property <int> verbs: root.capcut ? 3 : 2;
@@ -1832,10 +1838,9 @@ component WideHome inherits Rectangle {
     // ── the projects ─────────────────────────────────────────────────
     main := Rectangle {
         x: root.own-side ? side.x + side.width + root.gutter : 0px;
-        y: root.top;
-        width: root.width - self.x - root.gutter;
+        y: 0;
+        width: root.width - self.x;
         height: root.panel-h;
-        border-radius: 18px;
         background: Theme.launch-panel;
         clip: true;
 
@@ -1866,8 +1871,7 @@ component WideHome inherits Rectangle {
                     Greeting {
                         returning: root.recents-total > 0;
                         font-size: root.greeting-size;
-                        text: root.page == 1 ? I18n.t("nav.projects")
-                            : self.returning ? I18n.t("start.welcomeBack") : I18n.t("start.welcome");
+                        text: self.returning ? I18n.t("start.welcomeBack") : I18n.t("start.welcome");
                     }
 
                     Rectangle { horizontal-stretch: 1; }
@@ -1972,10 +1976,10 @@ component WideHome inherits Rectangle {
                     }
                 }
                 if !root.own-side: Rectangle { height: 22px; }
-                if !root.own-side && root.page == 0 && root.recents-total > 0: SectionHead {
-                    text: I18n.t("nav.recents");
+                if !root.own-side && root.recents-total > 0: SectionHead {
+                    text: I18n.t("nav.projects");
                 }
-                if !root.own-side && root.page == 0 && root.recents-total > 0: Rectangle { height: 8px; }
+                if !root.own-side && root.recents-total > 0: Rectangle { height: 8px; }
 
                 if root.recents-total == 0: EmptyProjects { }
 
@@ -1989,14 +1993,13 @@ component WideHome inherits Rectangle {
                 ProjectsGrid {
                     recents: root.recents;
                     enabled: !root.busy;
-                    can-reveal: true;
                     opened(path) => { root.open-recent(path); }
                     forgotten(path) => { root.forget-recent(path); }
-                    revealed(path) => { root.reveal-recent(path); }
+                    menu(path, missing, at-x, at-y) => { root.menu(path, missing, at-x, at-y); }
                 }
 
-                if !root.own-side && root.page == 0: Rectangle { height: 26px; }
-                if !root.own-side && root.page == 0: HorizontalLayout {
+                if !root.own-side: Rectangle { height: 26px; }
+                if !root.own-side: HorizontalLayout {
                     alignment: start;
                     spacing: 4px;
                     for item in Links.desk: SideLink {
@@ -2038,6 +2041,7 @@ component NarrowHome inherits Rectangle {
     callback open-settings();
     callback open-recent(path: string);
     callback forget-recent(path: string);
+    callback menu(path: string, missing: bool, at-x: length, at-y: length);
     callback search-edited(query: string);
     callback link(name: string);
 
@@ -2165,6 +2169,7 @@ component NarrowHome inherits Rectangle {
                 enabled: !root.busy;
                 opened => { root.open-recent(project.path); }
                 forgotten => { root.forget-recent(project.path); }
+                menu(at-x, at-y) => { root.menu(project.path, project.missing, at-x, at-y); }
             }
 
             Rectangle { height: 32px; }
@@ -2205,7 +2210,6 @@ component NarrowHome inherits Rectangle {
 // over something; it *is* the window. Two shapes by the width it is given,
 // since a Slint layout has no wrap; see WideHome and NarrowHome.
 export component StartScreen inherits Rectangle {
-    in property <int> page;
     in property <bool> own-side;
     /// The projects the grid shows: the search applied and the sort.
     in property <[RecentProjectData]> recents;
@@ -2228,7 +2232,8 @@ export component StartScreen inherits Rectangle {
     callback import-capcut();
     callback open-recent(path: string);
     callback forget-recent(path: string);
-    callback reveal-recent(path: string);
+    /// A row of a project's menu; see `Studio::project_action` in Rust.
+    callback project-action(path: string, action: string);
     callback open-settings();
     callback search-edited(query: string);
     callback sort-changed(sort: int);
@@ -2240,10 +2245,27 @@ export component StartScreen inherits Rectangle {
     background: Theme.launch-page;
     clip: true;
 
+    property <string> menu-path;
+    property <bool> menu-missing;
+    function show-menu(path: string, missing: bool, at-x: length, at-y: length) {
+        root.menu-path = path;
+        root.menu-missing = missing;
+        menu.request-x = at-x - root.absolute-position.x;
+        menu.request-y = at-y - root.absolute-position.y;
+        menu.token += 1;
+    }
+    pure function entry(id: string, label: string, glyph: Glyph, danger: bool) -> MenuItemData {
+        return {
+            id: id, label: label, kind: MenuRow.action, glyph: glyph, shortcut: "",
+            // One whose folder has gone can only leave the list.
+            enabled: !root.menu-missing || id == "forget", danger: danger,
+            checkable: false, checked: false,
+        };
+    }
+
     if !root.narrow: WideHome {
         width: root.width;
         height: root.height;
-        page: root.page;
         own-side: root.own-side;
         recents: root.recents;
         recents-total: root.recents-total;
@@ -2257,7 +2279,7 @@ export component StartScreen inherits Rectangle {
         import-capcut => { root.import-capcut(); }
         open-recent(path) => { root.open-recent(path); }
         forget-recent(path) => { root.forget-recent(path); }
-        reveal-recent(path) => { root.reveal-recent(path); }
+        menu(path, missing, at-x, at-y) => { root.show-menu(path, missing, at-x, at-y); }
         search-edited(query) => { root.search-edited(query); }
         sort-changed(sort) => { root.sort-changed(sort); }
         link(name) => { root.link(name); }
@@ -2278,8 +2300,28 @@ export component StartScreen inherits Rectangle {
         open-settings => { root.open-settings(); }
         open-recent(path) => { root.open-recent(path); }
         forget-recent(path) => { root.forget-recent(path); }
+        menu(path, missing, at-x, at-y) => { root.show-menu(path, missing, at-x, at-y); }
         search-edited(query) => { root.search-edited(query); }
         link(name) => { root.link(name); }
+    }
+
+    // Over the page, as wide as it, so its menu folds back at the edges.
+    menu := ContextMenu {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        items: [
+            root.entry("window", I18n.t("start.openInWindow"), Glyph.arrow-up-right, false),
+            root.entry("package", I18n.t("start.exportPackage"), Glyph.export, false),
+            root.entry("reveal", I18n.t("start.showInFileManager"), Glyph.folder, false),
+            { kind: MenuRow.separator },
+            root.entry("rename", I18n.t("common.rename"), Glyph.text-mark, false),
+            root.entry("forget", I18n.t("start.removeFromRecents"), Glyph.close, false),
+            root.entry("delete", I18n.t("common.delete"), Glyph.trash, true),
+        ];
+        menu-height: 6 * MenuMetrics.action + MenuMetrics.separator + MenuMetrics.padding;
+        selected(id) => { root.project-action(root.menu-path, id); }
     }
 }
 

@@ -29,14 +29,17 @@ export struct TranscriptBlock {
     gap: bool,
     label: string,
     words: [TranscriptWord],
+    /// The word after it, for a silence.
+    next: int,
 }
 
 export global Transcript {
     in property <[TranscriptBlock]> blocks;
     /// There are words to show.
     in property <bool> ready;
-    /// The form captions are made with is up instead.
-    in property <bool> form;
+    /// What the page shows: 0 the words, 1 the styles, 2 the options, 3 a
+    /// script.
+    in property <int> view;
     /// The tracks with sound, and the one read.
     in property <[string]> tracks;
     in property <int> track;
@@ -51,13 +54,19 @@ export global Transcript {
     /// Where the playhead is.
     in property <float> at;
 
-    /// A press on a word being dragged over others, from the word pressed;
-    /// the pointer, in the window.
-    in-out property <bool> dragging;
-    in-out property <int> anchor;
+    /// A press being dragged over the words, from `ax, ay` to `px, py` in
+    /// the text's own coordinates, so a scroll under it moves nothing.
+    in-out property <bool> brushing;
+    in-out property <length> ax;
+    in-out property <length> ay;
     in-out property <length> px;
     in-out property <length> py;
 
+    /// A drag begun, a word it came over or left, and the drag ended - a
+    /// plain click when nothing was dragged.
+    callback brush-begun();
+    callback brush(index: int, on: bool);
+    callback brush-ended(clicked: bool);
     callback track-picked(index: int);
     callback by-caption-changed(on: bool);
     callback select(from: int, to: int);
@@ -67,7 +76,7 @@ export global Transcript {
     callback cut-gap(block: int);
     callback pauses(over: float, to: float);
     callback correct(index: int, text: string);
-    callback form-changed(on: bool);
+    callback view-changed(view: int);
 }
 
 /// A word in the toolbar that opens a list or a card under it.
@@ -78,10 +87,10 @@ component ToolWord inherits Rectangle {
     callback clicked();
     height: 24px;
     border-radius: Theme.r-sm;
-    background: hit.has-hover ? Theme.field-hover : transparent;
+    background: hit.has-hover ? Theme.field-hover : Theme.field;
     HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 6px;
+        padding-left: 8px;
+        padding-right: 8px;
         spacing: 5px;
         if root.glyph != Glyph.none: VerticalLayout {
             alignment: center;
@@ -105,7 +114,7 @@ component ToolWord inherits Rectangle {
     }
 }
 
-component PickRow inherits Rectangle {
+export component PickRow inherits Rectangle {
     in property <string> text;
     in property <bool> picked;
     callback clicked();
@@ -134,7 +143,7 @@ component PickRow inherits Rectangle {
     }
 }
 
-component Card inherits Rectangle {
+export component Card inherits Rectangle {
     background: Theme.raised;
     border-width: 1px;
     border-color: Theme.line-strong;
@@ -144,12 +153,14 @@ component Card inherits Rectangle {
 /// A silence: how long it is, and a bin that cuts it out.
 component GapBox inherits Rectangle {
     in property <string> label;
+    /// Between words chosen, so it goes with them.
+    in property <bool> chosen;
     callback closed();
     height: 32px;
     border-radius: Theme.r;
     border-width: 1px;
     border-color: Theme.line-strong;
-    background: Theme.field;
+    background: root.chosen ? Theme.accent-soft : Theme.field;
     Text {
         text: root.label;
         color: Theme.fg-muted;
@@ -170,30 +181,39 @@ component GapBox inherits Rectangle {
 
 component Word inherits Rectangle {
     in property <TranscriptWord> word;
-    /// A press on it: the page takes the keys.
+    /// Where the text begins, in the window.
+    in property <length> from-x;
+    in property <length> from-y;
+    /// Its writing is done: the page takes the keys.
     callback taken();
 
     property <bool> chosen: Transcript.from >= 0
         && root.word.index >= Transcript.from && root.word.index <= Transcript.to;
     property <bool> now: Transcript.at >= root.word.start && Transcript.at < root.word.end;
     property <bool> writing: Transcript.editing == root.word.index;
-    /// The pointer is over it while a press is dragged from another word.
-    property <bool> under: Transcript.dragging
-        && Transcript.px >= self.absolute-position.x
-        && Transcript.px < self.absolute-position.x + self.width
-        && Transcript.py >= self.absolute-position.y
-        && Transcript.py < self.absolute-position.y + self.height;
+
+    // In reading order against a point: a line under it or right of it on
+    // its line, and the other way. A word between the drag's two ends is
+    // chosen, wherever they are - in a margin, a silence, past a line's end.
+    property <length> at-x: self.absolute-position.x - root.from-x;
+    property <length> at-y: self.absolute-position.y - root.from-y;
+    pure function after(x: length, y: length) -> bool {
+        return root.at-y > y || (root.at-y + root.height > y && root.at-x + root.width > x);
+    }
+    pure function before(x: length, y: length) -> bool {
+        return root.at-y + root.height <= y || (root.at-y <= y && root.at-x <= x);
+    }
+    property <bool> under: Transcript.brushing
+        && ((root.after(Transcript.ax, Transcript.ay) && root.before(Transcript.px, Transcript.py))
+            || (root.after(Transcript.px, Transcript.py) && root.before(Transcript.ax, Transcript.ay)));
     changed under => {
-        if (root.under) {
-            Transcript.from = Math.min(Transcript.anchor, root.word.index);
-            Transcript.to = Math.max(Transcript.anchor, root.word.index);
-        }
+        if (Transcript.brushing) { Transcript.brush(root.word.index, root.under); }
     }
 
     // The space after it is its own, so a selection has no holes.
     width: Math.max(said.preferred-width, root.writing ? 60px : 0px) + 5px;
     height: 24px;
-    background: root.chosen ? Theme.accent-soft : hit.has-hover ? Theme.field-hover : transparent;
+    background: root.chosen ? Theme.accent-soft : transparent;
 
     said := Text {
         x: 2px;
@@ -212,39 +232,6 @@ component Word inherits Rectangle {
         height: 2px;
         border-radius: 1px;
         background: Theme.accent;
-    }
-
-    hit := TouchArea {
-        enabled: !root.writing;
-        mouse-cursor: text;
-        pointer-event(event) => {
-            if (event.button != PointerEventButton.left) { return; }
-            if (event.kind == PointerEventKind.down) {
-                root.taken();
-                if (event.modifiers.shift && Transcript.from >= 0) {
-                    Transcript.from = Math.min(Transcript.anchor, root.word.index);
-                    Transcript.to = Math.max(Transcript.anchor, root.word.index);
-                } else {
-                    Transcript.anchor = root.word.index;
-                    Transcript.from = root.word.index;
-                    Transcript.to = root.word.index;
-                }
-                Transcript.px = -1px;
-                Transcript.py = -1px;
-                Transcript.dragging = true;
-            } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
-                Transcript.dragging = false;
-                if (Transcript.from == Transcript.to) {
-                    Transcript.seek(root.word.index);
-                }
-                Transcript.select(Transcript.from, Transcript.to);
-            }
-        }
-        moved => {
-            Transcript.px = self.absolute-position.x + self.mouse-x;
-            Transcript.py = self.absolute-position.y + self.mouse-y;
-        }
-        double-clicked => { Transcript.editing = root.word.index; }
     }
 
     if root.writing: Rectangle {
@@ -291,12 +278,16 @@ component Word inherits Rectangle {
     }
 }
 
+/// The transcript: its bar, the words, and what can be done with those
+/// chosen.
 export component TranscriptPage inherits Rectangle {
     in property <length> fill-height;
     height: root.fill-height;
 
     property <float> over: 0.5;
     property <float> down-to: 0.2;
+    property <bool> choosing: Transcript.from >= 0;
+    property <length> text-height: Math.max(0px, root.fill-height - 38px - (root.choosing ? 45px : 0px));
 
     // Under everything, so the presses are the words' and the keys its own.
     keys := FocusScope {
@@ -340,95 +331,194 @@ export component TranscriptPage inherits Rectangle {
         spacing: 0px;
 
         bar := HorizontalLayout {
-            height: 34px;
-            padding-left: 8px;
-            padding-right: 8px;
+            height: 38px;
+            padding-left: 12px;
+            padding-right: 12px;
             padding-top: 4px;
-            padding-bottom: 6px;
-            spacing: 4px;
-            pauses := ToolWord {
-                glyph: Glyph.clock;
-                text: I18n.t("transcript.pauses");
-                opens: false;
-                clicked => { pauses-card.show(); }
+            padding-bottom: 10px;
+            spacing: 6px;
+            track := ToolWord {
+                glyph: Glyph.waveform;
+                text: Transcript.track >= 0 ? Transcript.tracks[Transcript.track] : "–";
+                clicked => { track-list.show(); }
             }
             view := ToolWord {
                 text: Transcript.by-caption ? I18n.t("transcript.captionView") : I18n.t("transcript.paragraphView");
                 clicked => { view-list.show(); }
             }
             Rectangle { horizontal-stretch: 1; }
-            track := ToolWord {
-                text: Transcript.track >= 0 ? Transcript.tracks[Transcript.track] : "";
-                clicked => { track-list.show(); }
-            }
-            IconButton {
-                glyph: Glyph.captions;
-                label: I18n.t("transcript.makeCaptions");
-                clicked => { Transcript.form-changed(true); }
+            pauses := ToolWord {
+                glyph: Glyph.clock;
+                text: I18n.t("transcript.pauses");
+                opens: false;
+                clicked => { pauses-card.show(); }
             }
         }
 
-        Rectangle {
-            height: 1px;
-            background: Theme.line;
-        }
-
-        PaneScroll {
+        if !Transcript.ready: Rectangle {
             vertical-stretch: 1;
             VerticalLayout {
-                padding: 12px;
-                padding-right: 14px;
-                spacing: 10px;
-                for block[index] in Transcript.blocks: VerticalLayout {
-                    if block.gap: GapBox {
-                        label: block.label;
-                        closed => { Transcript.cut-gap(index); }
+                x: 24px;
+                width: parent.width - 48px;
+                y: (parent.height - self.preferred-height) / 2;
+                height: self.preferred-height;
+                spacing: 6px;
+                Text {
+                    text: I18n.t("transcript.none");
+                    color: Theme.fg;
+                    font-size: Theme.fs-lg;
+                    font-weight: Theme.weight-title;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: I18n.t("transcript.noneHint");
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-prose;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        if Transcript.ready: scroll := PaneScroll {
+            vertical-stretch: 1;
+            text := Rectangle {
+                height: Math.max(root.text-height, blocks.preferred-height);
+
+                // One place for every press, under the words and past them,
+                // so a drag may begin and end anywhere.
+                area := TouchArea {
+                    mouse-cursor: MouseCursor.text;
+                    property <bool> dragged;
+                    property <bool> extends;
+                    property <bool> writes;
+                    /// Let go, and the last words still to be heard from.
+                    property <bool> ending;
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                            self.ending = Transcript.brushing;
+                            return;
+                        }
+                        if (event.kind != PointerEventKind.down || event.button != PointerEventButton.left) {
+                            return;
+                        }
+                        self.ending = false;
+                        keys.focus();
+                        self.extends = event.modifiers.shift && Transcript.from >= 0;
+                        self.dragged = false;
+                        if (!self.extends) {
+                            Transcript.ax = self.mouse-x;
+                            Transcript.ay = self.mouse-y;
+                        }
+                        Transcript.px = self.mouse-x;
+                        Transcript.py = self.mouse-y;
+                        Transcript.brush-begun();
+                        Transcript.brushing = true;
                     }
-                    if !block.gap: FlexboxLayout {
-                        flex-direction: row;
-                        flex-wrap: wrap;
-                        for word in block.words: Word {
-                            word: word;
-                            taken => { keys.focus(); }
+                    moved => {
+                        if (!self.pressed) { return; }
+                        if (Math.abs(self.mouse-x - Transcript.ax) > 3px || Math.abs(self.mouse-y - Transcript.ay) > 3px) {
+                            self.dragged = true;
+                        }
+                        Transcript.px = self.mouse-x;
+                        Transcript.py = self.mouse-y;
+                    }
+                    double-clicked => { self.writes = true; }
+                }
+
+                // The last word's change comes a turn after the press ends,
+                // so the drag is put down a moment later.
+                Timer {
+                    interval: 50ms;
+                    running: area.ending;
+                    triggered => {
+                        area.ending = false;
+                        Transcript.brushing = false;
+                        Transcript.brush-ended(!area.dragged && !area.extends);
+                        if (area.writes && Transcript.from >= 0) {
+                            Transcript.editing = Transcript.from;
+                        }
+                        area.writes = false;
+                    }
+                }
+
+                // Dragged past the top or the foot, the text comes along.
+                Timer {
+                    interval: 30ms;
+                    running: Transcript.brushing && area.pressed && area.dragged;
+                    triggered => {
+                        if (Transcript.py + scroll.at < 8px && scroll.at < 0px) {
+                            scroll.offset = scroll.at + 14px;
+                            Transcript.py = Math.max(0px, Transcript.py - 14px);
+                        } else if (Transcript.py + scroll.at > root.text-height - 8px && -scroll.at < scroll.overflow) {
+                            scroll.offset = scroll.at - 14px;
+                            Transcript.py = Math.min(text.height, Transcript.py + 14px);
+                        }
+                    }
+                }
+
+                blocks := VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: self.preferred-height;
+                    padding: 12px;
+                    padding-top: 2px;
+                    padding-right: 16px;
+                    spacing: 10px;
+                    for block[index] in Transcript.blocks: VerticalLayout {
+                        if block.gap: GapBox {
+                            label: block.label;
+                            chosen: Transcript.from >= 0 && Transcript.from < block.next && Transcript.to >= block.next;
+                            closed => { Transcript.cut-gap(index); }
+                        }
+                        if !block.gap: FlexboxLayout {
+                            flex-direction: row;
+                            flex-wrap: wrap;
+                            for word in block.words: Word {
+                                word: word;
+                                from-x: text.absolute-position.x;
+                                from-y: text.absolute-position.y;
+                                taken => { keys.focus(); }
+                            }
                         }
                     }
                 }
             }
         }
 
-        Rectangle {
+        if root.choosing: Rectangle {
             height: 1px;
             background: Theme.line;
         }
 
-        HorizontalLayout {
-            height: 40px;
+        if root.choosing: HorizontalLayout {
+            height: 44px;
             padding-left: 12px;
             padding-right: 8px;
-            padding-top: 6px;
-            padding-bottom: 6px;
-            spacing: 6px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 4px;
             Text {
                 horizontal-stretch: 1;
-                text: Transcript.from < 0 ? I18n.t("transcript.hint")
-                    : I18n.t2("transcript.selected", Transcript.to - Transcript.from + 1,
-                        Fmt.round-to(Transcript.selected-seconds, 1));
+                text: I18n.t2("transcript.selected", Transcript.to - Transcript.from + 1,
+                    Fmt.round-to(Transcript.selected-seconds, 1));
                 color: Theme.fg-muted;
                 font-size: Theme.fs-sm;
                 vertical-alignment: center;
                 overflow: elide;
             }
-            if Transcript.from >= 0: Button {
+            IconButton {
+                glyph: Glyph.copy;
                 label: I18n.t("common.copy");
-                ghost: true;
                 clicked => { clip.select-all(); clip.copy(); }
             }
-            if Transcript.from >= 0 && Transcript.from == Transcript.to: Button {
+            if Transcript.from == Transcript.to: IconButton {
+                glyph: Glyph.text-mark;
                 label: I18n.t("transcript.correct");
-                ghost: true;
                 clicked => { Transcript.editing = Transcript.from; }
             }
-            if Transcript.from >= 0: Button {
+            Button {
                 label: I18n.t("transcript.cut");
                 glyph: Glyph.trash;
                 danger: true;
@@ -439,7 +529,7 @@ export component TranscriptPage inherits Rectangle {
 
     view-list := PopupWindow {
         x: view.x;
-        y: 32px;
+        y: 30px;
         width: 170px;
         height: 2 * 28px + 8px;
         close-policy: close-on-click-outside;
@@ -461,8 +551,8 @@ export component TranscriptPage inherits Rectangle {
     }
 
     track-list := PopupWindow {
-        x: root.width - self.width - 8px;
-        y: 32px;
+        x: track.x;
+        y: 30px;
         width: 110px;
         height: Transcript.tracks.length * 28px + 8px;
         close-policy: close-on-click-outside;
@@ -479,8 +569,8 @@ export component TranscriptPage inherits Rectangle {
     }
 
     pauses-card := PopupWindow {
-        x: 8px;
-        y: 32px;
+        x: Math.max(8px, root.width - 252px);
+        y: 30px;
         width: 240px;
         height: 124px;
         close-policy: close-on-click-outside;

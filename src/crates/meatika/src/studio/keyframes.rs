@@ -1339,6 +1339,7 @@ impl Studio {
             plate_padding_y: text.plate_padding_y as f32,
             line_height: text.line_height as f32,
             tracking: text.tracking as f32,
+            word_spacing: text.word_spacing as f32,
             text_width: text.max_width as f32,
             text_height: text.max_height as f32,
             cutout: match cutout {
@@ -1850,8 +1851,6 @@ impl Studio {
             &models.recents,
             crate::panes::start::shown(&self.recents, &self.start.query, self.start.sort)
                 .into_iter()
-                // Home shows the last few; Projects, every one.
-                .take(if self.start.page == 0 { 8 } else { usize::MAX })
                 .map(|recent| {
                     let project = &recent.info;
                     RecentProjectData {
@@ -2032,8 +2031,8 @@ impl Studio {
         if self.captions.shown || self.captions.open || on_caption {
             sync(&models.caption_rows, self.captions.list_data(self));
         }
-        if self.captions.shown {
-            self.captions.transcript.publish(app, self, self.captions.running);
+        if self.captions.shown || self.captions.open {
+            self.captions.transcript.publish(app, self);
         }
         // The inspector is the captions' own while the Library's Captions
         // page is up with nothing selected, or while captions are selected.
@@ -2054,6 +2053,10 @@ impl Studio {
             let upper = crate::panes::captions::captions_upper(self);
             if list.get_upper() != upper {
                 list.set_upper(upper);
+            }
+            let words = self.prefs.caption_words_per_line.unwrap_or(0).min(8) as i32;
+            if list.get_words_per_line() != words {
+                list.set_words_per_line(words);
             }
         }
         // The captions' look: the caption styles as cards, built-in and
@@ -2266,19 +2269,22 @@ impl Studio {
         app.set_account(self.account.data());
         app.set_feedback(self.feedback.data());
         app.set_top_up(self.top_up.data());
-        self.ai_chat.publish(app, self);
+        self.ai_agent.publish(app, self);
         app.set_welcome_step(self.welcome.map_or(-1, i32::from));
         app.set_welcome_busy(self.welcome_busy);
         app.set_rename(crate::RenameSheetData {
-            open: self.renaming.is_some(),
-            name: self
-                .renaming
-                .as_deref()
-                .and_then(doc_view::parse::<MediaId>)
-                .and_then(|media| doc_view::media(self.doc(), media))
-                .map(|media| media.name.clone())
-                .unwrap_or_default()
-                .into(),
+            open: self.renaming.is_some() || self.renaming_project.is_some(),
+            name: if let Some(path) = &self.renaming_project {
+                self.recent_name(path).into()
+            } else {
+                self.renaming
+                    .as_deref()
+                    .and_then(doc_view::parse::<MediaId>)
+                    .and_then(|media| doc_view::media(self.doc(), media))
+                    .map(|media| media.name.clone())
+                    .unwrap_or_default()
+                    .into()
+            },
         });
         app.set_signed_in(self.account.signed_in());
         app.set_account_avatar(self.account.avatar());
@@ -2653,6 +2659,10 @@ impl Studio {
     /// The Rename sheet's answer: the media item it was opened on, called
     /// `name` from now on, as one edit that undoes.
     pub fn rename_media(&mut self, name: &str) {
+        if let Some(path) = self.renaming_project.take() {
+            self.rename_project(&path, name.trim());
+            return;
+        }
         let Some(id) = self.renaming.take() else {
             return;
         };
@@ -2799,6 +2809,14 @@ impl Studio {
                 ),
                 row("ai", t("studio.connectAi"), Glyph::Sparkle, "", true),
                 row("speech", t("studio.textToSpeech"), Glyph::Volume, "", true),
+                row("import-srt", t("studio.importSubtitles"), Glyph::Captions, "", true),
+                row(
+                    "export-srt",
+                    t("studio.exportSubtitles"),
+                    Glyph::Captions,
+                    "",
+                    !crate::panes::captions::list_rows(self).is_empty(),
+                ),
                 row(
                     "clear-cache",
                     t("studio.clearProjectCache"),

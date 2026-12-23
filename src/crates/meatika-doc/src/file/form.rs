@@ -1174,7 +1174,7 @@ over!(Picture = Picture::default();
     crop, cutout, stabilize, background, motion);
 over!(Title = Title::default();
     content, font_family, font_size, font_weight, italic, underline, strikethrough, color,
-    opacity, align, case, line_height, tracking, max_width, max_height, stroke_color,
+    opacity, align, case, line_height, tracking, word_spacing, max_width, max_height, stroke_color,
     stroke_width, shadow, plate, plate_padding_x, plate_padding_y, plate_radius, runs, words,
     word_looks);
 over!(ShapeStyle = ShapeStyle::default();

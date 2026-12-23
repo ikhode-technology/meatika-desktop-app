@@ -509,11 +509,8 @@ export global Editor {
     callback captions-text-edited(text: string);
     callback captions-model-changed(index: int);
     callback captions-language-changed(index: int);
-    callback captions-split-changed(index: int);
     callback captions-begin();
     callback captions-cancel();
-    callback captions-import-srt();
-    callback captions-export-srt();
     in-out property <bool> speech-open;
     in-out property <bool> voiceover-open;
     /// The microphone while the voiceover panel is open, as positions

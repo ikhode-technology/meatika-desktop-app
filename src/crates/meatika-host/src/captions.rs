@@ -476,6 +476,7 @@ mod tests {
     #[test]
     fn captions_are_one_lane_one_edit_and_one_look() {
         let mut doc = Doc::new();
+        doc.apply(Command::AddTrack { bottom: false });
         let lanes = doc.model().lanes.len();
         let cues = heard_cues(
             &[

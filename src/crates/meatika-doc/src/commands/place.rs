@@ -98,7 +98,9 @@ fn role_of(m: &Model, item: &Item) -> LaneRole {
 }
 
 /// Whether a lane takes something of `role`. An empty lane takes a sound
-/// only under every picture, and a picture only over every sound.
+/// only under every picture, and a picture only over every sound. The
+/// lowest lane is kept for sound while a picture is over it, and the
+/// highest for pictures while a sound is under it.
 fn takes(m: &Model, lane: LaneId, role: LaneRole, except: &[ItemId]) -> bool {
     let on = role_but(m, lane, except);
     if on != LaneRole::Empty {
@@ -111,8 +113,19 @@ fn takes(m: &Model, lane: LaneId, role: LaneRole, except: &[ItemId]) -> bool {
     let at = all.iter().position(|l| *l == lane).unwrap_or(0);
     let has = |lanes: &[LaneId], role| lanes.iter().any(|l| role_but(m, *l, except) == role);
     match role {
-        LaneRole::Sound => !has(&all[..at], LaneRole::Picture),
-        LaneRole::Picture => !has(&all[at + 1..], LaneRole::Sound),
+        LaneRole::Sound => {
+            let over = |l: &LaneId| {
+                matches!(role_but(m, *l, except), LaneRole::Picture | LaneRole::Empty)
+            };
+            let last = !all[at + 1..].iter().any(over);
+            let below = &all[..at];
+            let kept = last && has(below, LaneRole::Sound);
+            !kept && !has(below, LaneRole::Picture)
+        }
+        LaneRole::Picture => {
+            let kept = at == 0 && has(&all[1..], LaneRole::Picture);
+            !has(&all[at + 1..], LaneRole::Sound) && !kept
+        }
         LaneRole::Captions | LaneRole::Empty => false,
     }
 }
@@ -318,14 +331,16 @@ impl Ed<'_> {
     /// A lane made for something of `role`: a sound's under every other,
     /// a picture's over the pictures and under the captions, a caption's
     /// on top. An empty lane nobody has hidden or silenced is moved there
-    /// rather than a new one made.
+    /// rather than a new one made, but for the lowest and the last one over
+    /// it, which stay the sound's and the picture's.
     pub(crate) fn lane_made_for(
         &mut self,
         sequence: SequenceId,
         role: LaneRole,
     ) -> Result<LaneId, CommandError> {
         let all = lanes(self.d, sequence);
-        let spare = all.iter().rev().copied().find(|lane| {
+        let kept = if role == LaneRole::Picture { 1 } else { 2 };
+        let spare = all.iter().skip(kept).rev().copied().find(|lane| {
             role_but(self.d, *lane, &[]) == LaneRole::Empty
                 && self
                     .d

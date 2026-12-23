@@ -31,8 +31,6 @@ pub enum StartMsg {
     /// rate: its settings change them. Only one that cannot be made puts
     /// up the sheet, with the reason on it.
     Compose,
-    /// The launch screen's page: 0 Home, 1 Projects.
-    Page(i32),
     /// Take it down, keeping what was typed for next time.
     Dismiss,
     NameEdited(String),
@@ -62,8 +60,8 @@ pub enum StartMsg {
     ImportCapcut,
     OpenRecent(String),
     ForgetRecent(String),
-    /// Show a project's folder in the file manager.
-    RevealRecent(String),
+    /// A row of a project's menu, and the project's folder.
+    ProjectAction { path: String, action: String },
     /// What the projects' search field holds now.
     SearchEdited(String),
     /// How the projects are ordered: [`SORT_RECENT`] or [`SORT_NAME`].
@@ -156,8 +154,6 @@ pub struct StartPane {
     pub canvas: [u8; 4],
     pub busy: bool,
     pub error: String,
-    /// The launch screen's page: 0 Home, 1 Projects.
-    pub page: i32,
     /// The projects' search, as typed; empty shows them all.
     pub query: String,
     /// [`SORT_RECENT`] or [`SORT_NAME`].
@@ -185,7 +181,6 @@ impl Default for StartPane {
             canvas: [0, 0, 0, 255],
             busy: false,
             error: String::new(),
-            page: 0,
             query: String::new(),
             sort: SORT_RECENT,
             dropped: Vec::new(),
@@ -252,10 +247,6 @@ impl StartPane {
                 }
                 self.create(studio);
                 self.composing = !self.error.is_empty();
-            }
-            StartMsg::Page(page) => {
-                self.page = page.clamp(0, 1);
-                self.query.clear();
             }
             StartMsg::Dismiss => {
                 self.composing = false;
@@ -376,11 +367,7 @@ impl StartPane {
                 }
                 studio.recents = projects::recents(&studio.host.dirs.config);
             }
-            StartMsg::RevealRecent(path) => {
-                if let Err(error) = platform::reveal(&path) {
-                    studio.notify(&error, true);
-                }
-            }
+            StartMsg::ProjectAction { path, action } => studio.project_action(&path, &action),
             StartMsg::SearchEdited(query) => self.query = query,
             StartMsg::Sort(sort) => {
                 self.sort = if sort == SORT_NAME {
@@ -616,7 +603,6 @@ impl StartPane {
         let (width, height) = self.frame();
         let (num, den) = self.rate();
         StartData {
-            page: self.page,
             composing: self.composing,
             name: self.name.as_str().into(),
             location: self.location.as_str().into(),

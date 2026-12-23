@@ -106,6 +106,7 @@ pub(crate) fn title(
         Some(other) => TextCase::Unknown(build.raw(&Value::String(other.to_owned()))),
     };
     let tracking = f.f64_or("tracking", base.tracking);
+    let word_spacing = f.f64_or("wordSpacing", base.word_spacing);
     let max_width = f.f64_or("maxWidth", base.max_width).max(0.0);
     let max_height = f.f64_or("maxHeight", base.max_height).max(0.0);
     let stroke_color = colour_or(build, place, &mut f, "strokeColor", base.stroke_color);
@@ -167,6 +168,7 @@ pub(crate) fn title(
         case,
         line_height,
         tracking,
+        word_spacing,
         max_width,
         max_height,
         stroke_color,

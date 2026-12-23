@@ -59,7 +59,9 @@ import { FeedbackDialog, FeedbackPhase, FeedbackSheetData } from "dialogs/feedba
 import { TopUpDialog, TopUpPhase, TopUpPlanData, TopUpSheetData } from "dialogs/top-up.slint";
 import { RenameDialog, RenameSheetData } from "dialogs/rename.slint";
 import { WelcomeScreen } from "dialogs/welcome.slint";
-import { CaptionsDialog, CaptionsSheetData } from "dialogs/captions.slint";
+import { CaptionsSheetData } from "dialogs/captions.slint";
+import { CaptionsDialog } from "workspace/captions-page.slint";
+import { UpdateNotice } from "primitives/update-notice.slint";
 import { Speech, SpeechDialog, SpeechSheetData } from "dialogs/speech.slint";
 import { NewVoiceData, NewVoiceDialog } from "dialogs/new-voice.slint";
 import { AvatarData } from "primitives/avatar.slint";
@@ -94,7 +96,7 @@ import { WordsInPlace } from "primitives/words-editor.slint";
 import { CaptionCardFrame, CaptionList, CaptionRowData, CaptionStyleCard, CaptionStyles } from "dialogs/captions.slint";
 import { CaptionHighlight } from "inspector/caption-panel.slint";
 import { MainNav, NavProject } from "nav.slint";
-import { AiChat, ChatLine, ChatPage } from "workspace/chat-page.slint";
+import { AgentPage, AiAgent } from "agent-page.slint";
 import { Transcript, TranscriptBlock, TranscriptWord } from "workspace/transcript-page.slint";
 import { Meters } from "timeline/vu-meter.slint";
 import { MotionPose, MotionTile, MotionTiles } from "inspector/motion-picker.slint";
@@ -159,12 +161,11 @@ export {
     CaptionStyles,
     WordsInPlace,
     CaptionHighlight,
-    AiChat,
+    AiAgent,
     NavProject,
     Transcript,
     TranscriptBlock,
     TranscriptWord,
-    ChatLine,
     Meters,
     MotionPose,
     MotionTile,
@@ -265,6 +266,8 @@ export component App inherits Window {
     // until a press lands on a pane's floor. Each of those teardowns hands
     // the focus back here on the way out.
     changed on-start => {
+        // A project just opened, or closed, is what there is to see.
+        AiAgent.shown = false;
         if (!root.on-start) {
             keys.focus();
         }
@@ -323,7 +326,9 @@ export component App inherits Window {
     callback start-import-capcut();
     callback start-open-recent(path: string);
     callback start-forget-recent(path: string);
-    callback start-reveal-recent(path: string);
+    /// A row of a project's menu: "window", "package", "reveal",
+    /// "forget", "rename" or "delete".
+    callback start-project-action(path: string, action: string);
     callback start-search-edited(query: string);
     callback start-sort-changed(sort: int);
     /// One of the launch screen's links, by name; see `start::link`.
@@ -334,13 +339,18 @@ export component App inherits Window {
     in property <[NavProject]> nav-projects;
     in-out property <bool> nav-wanted: true;
     callback nav-toggled(open: bool);
+    /// Every panel back where the editor first opens with it.
+    callback layout-reset();
+    /// A release newer than this one, once GitHub has said and until the
+    /// notice of it is answered.
+    in property <string> update-version;
+    callback update-opened();
+    callback update-dismissed();
     in property <string> account-name;
     property <bool> has-nav: root.width >= 860px;
-    property <bool> ai-shown: !root.on-start && root.has-nav && AiChat.shown;
-    property <length> ai-w: 340px;
     /// Folded by itself where it would take the panels' room.
     property <bool> nav-open: root.nav-wanted
-        && (root.on-start || root.width - 232px - (root.ai-shown ? root.ai-w : 0px) >= 860px);
+        && (root.on-start || root.width - 232px >= 860px);
     /// How many projects the recents list holds, before the search: the
     /// grid's search and sort come up past a page of them.
     in property <int> recents-total;
@@ -507,11 +517,8 @@ export component App inherits Window {
     callback captions-text-edited(text: string);
     callback captions-model-changed(index: int);
     callback captions-language-changed(index: int);
-    callback captions-split-changed(index: int);
     callback captions-begin();
     callback captions-cancel();
-    callback captions-import-srt();
-    callback captions-export-srt();
 
     // Text to speech is the Speech global's (dialogs/speech.slint), which
     // the sheet below and the dock's pane both read.
@@ -841,15 +848,11 @@ export component App inherits Window {
                 }
                 nav: root.has-nav;
                 nav-toggled => {
-                    if (root.nav-wanted && !root.nav-open) {
-                        // Folded for want of room: the AI column gives its.
-                        AiChat.shown = false;
-                    } else {
-                        root.nav-wanted = !root.nav-wanted;
-                        root.nav-toggled(root.nav-wanted);
-                    }
+                    root.nav-wanted = !root.nav-wanted;
+                    root.nav-toggled(root.nav-wanted);
                 }
                 add-pane(kind) => { Editor.dock-add(kind); }
+                reset-layout => { root.layout-reset(); }
                 export-clicked => { root.export-clicked(); }
             }
 
@@ -859,21 +862,24 @@ export component App inherits Window {
                 if root.has-nav && !(Editor.preview-full && !root.on-start): MainNav {
                     open: root.nav-open;
                     on-start: root.on-start;
-                    page: root.start.page;
-                    ai-open: root.ai-shown;
+                    agent: AiAgent.shown;
                     projects: root.nav-projects;
                     signed-in: root.signed-in;
                     avatar: root.account-avatar;
                     account-name: root.account-name;
                     tokens: root.account-tokens;
                     go(action) => {
-                        if (action == "agent" && root.ai-shown) {
-                            AiChat.shown = false;
+                        // A second press gives the project back.
+                        if (action == "agent" && AiAgent.shown && !root.on-start) {
+                            AiAgent.shown = false;
                         } else {
                             root.app-menu-selected(action);
                         }
                     }
-                    open-project(path) => { root.start-open-recent(path); }
+                    open-project(path) => {
+                        AiAgent.shown = false;
+                        root.start-open-recent(path);
+                    }
                     account(at-x, at-y) => {
                         if (root.signed-in) {
                             // Over its row, as the menu turns back up near
@@ -888,83 +894,41 @@ export component App inherits Window {
                     }
                 }
 
-                // The AI agent, in a column of its own beside the panels.
-                if root.ai-shown && !Editor.preview-full: Rectangle {
-                    width: root.ai-w;
-                    VerticalLayout {
-                        x: 0;
-                        y: 0;
-                        width: parent.width;
-                        height: parent.height;
-                        padding-left: 4px;
-                        padding-top: 8px;
-                        padding-bottom: 7px;
-                        ai-card := Rectangle {
-                            background: Theme.panel;
-                            border-radius: Theme.r-lg;
-                            clip: true;
-                            VerticalLayout {
-                                x: 0;
-                                y: 0;
-                                width: parent.width;
-                                height: parent.height;
-                                HorizontalLayout {
-                                    height: 40px;
-                                    padding-left: 12px;
-                                    padding-right: 8px;
-                                    Text {
-                                        horizontal-stretch: 1;
-                                        text: I18n.t("nav.agent");
-                                        color: Theme.fg;
-                                        font-size: Theme.fs-lg;
-                                        font-weight: Theme.weight-title;
-                                        vertical-alignment: center;
-                                    }
-                                    IconButton {
-                                        glyph: Glyph.close;
-                                        label: I18n.t("feedback.close");
-                                        clicked => { AiChat.shown = false; }
-                                    }
-                                }
-                                ChatPage {
-                                    fill-height: Math.max(0px, ai-card.height - 40px);
-                                }
-                            }
-                        }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+
+                    if root.on-start: StartScreen {
+                        own-side: !root.has-nav;
+                        recents: root.recents;
+                        recents-total: root.recents-total;
+                        query: root.start.query;
+                        sort: root.start.sort;
+                        busy: root.start.busy;
+                        version: root.app-version;
+                        capcut: root.capcut;
+
+                        compose => { root.start-compose(); }
+                        open => { root.start-open(); }
+                        import-capcut => { root.start-import-capcut(); }
+                        open-settings => { root.open-settings(); }
+                        open-recent(path) => { root.start-open-recent(path); }
+                        forget-recent(path) => { root.start-forget-recent(path); }
+                        project-action(path, action) => { root.start-project-action(path, action); }
+                        search-edited(query) => { root.start-search-edited(query); }
+                        sort-changed(sort) => { root.start-sort-changed(sort); }
+                        link(name) => { root.start-link(name); }
                     }
-                }
 
-                if root.on-start: StartScreen {
-                    horizontal-stretch: 1;
+                    // Everything the workspace shows now reads the Editor global, so
+                    // nothing is passed to it: it is a box with four seats in it, and
+                    // the views inside those seats reach the state directly. See
+                    // editor.slint.
+                    if !root.on-start: Workspace { }
 
-                    page: root.start.page;
-                    own-side: !root.has-nav;
-                    recents: root.recents;
-                    recents-total: root.recents-total;
-                    query: root.start.query;
-                    sort: root.start.sort;
-                    busy: root.start.busy;
-                    version: root.app-version;
-                    capcut: root.capcut;
-
-                    compose => { root.start-compose(); }
-                    open => { root.start-open(); }
-                    import-capcut => { root.start-import-capcut(); }
-                    open-settings => { root.open-settings(); }
-                    open-recent(path) => { root.start-open-recent(path); }
-                    forget-recent(path) => { root.start-forget-recent(path); }
-                    reveal-recent(path) => { root.start-reveal-recent(path); }
-                    search-edited(query) => { root.start-search-edited(query); }
-                    sort-changed(sort) => { root.start-sort-changed(sort); }
-                    link(name) => { root.start-link(name); }
-                }
-
-                // Everything the workspace shows now reads the Editor global, so
-                // nothing is passed to it: it is a box with four seats in it, and
-                // the views inside those seats reach the state directly. See
-                // editor.slint.
-                if !root.on-start: Workspace {
-                    horizontal-stretch: 1;
+                    // Over whichever is up, which stays as it was: a
+                    // project open is still open under it.
+                    if AiAgent.shown && !Editor.preview-full: AgentPage { }
                 }
             }
         }
@@ -1037,11 +1001,8 @@ export component App inherits Window {
             text-edited(text) => { root.captions-text-edited(text); }
             model-changed(index) => { root.captions-model-changed(index); }
             language-changed(index) => { root.captions-language-changed(index); }
-            split-changed(index) => { root.captions-split-changed(index); }
             begin => { root.captions-begin(); }
             cancel => { root.captions-cancel(); }
-            import-srt => { root.captions-import-srt(); }
-            export-srt => { root.captions-export-srt(); }
         }
 
         SpeechDialog {
@@ -1422,6 +1383,16 @@ export component App inherits Window {
         gone(token) => { root.toast-gone(token); }
         // The same action as Settings › About's, by the same callback.
         show-log => { root.settings-show-log(); }
+    }
+
+    // A newer release, said once at the top right, where no notice of the
+    // work's own is covered by it.
+    if root.update-version != "": UpdateNotice {
+        x: root.width - self.width - 16px - root.safe-area-insets.right;
+        y: 44px + root.safe-area-insets.top;
+        version: root.update-version;
+        opened => { root.update-opened(); }
+        dismissed => { root.update-dismissed(); }
     }
 
     // Over the workspace and both sheets, under the menus. A tooltip has to

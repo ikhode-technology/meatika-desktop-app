@@ -119,6 +119,7 @@ impl Studio {
                     crate::panes::settings::SettingsMsg::ServerApply { stop_jobs: true },
                 ));
             }
+            Some(Confirm::DeleteProject { path }) => self.trash_project(&path),
             Some(Confirm::QuitWithoutSaving { .. }) => {
                 crate::closing("by Quit without saving");
                 log::warn!(
@@ -165,6 +166,13 @@ impl Studio {
                 title: t("close.unsavedTitle").into(),
                 message: tf("close.unsavedMessage", &[error]).into(),
                 action: t("close.quitWithoutSaving").into(),
+                ..Default::default()
+            },
+            Confirm::DeleteProject { path } => crate::ui::ConfirmData {
+                open: true,
+                title: tf("start.deleteTitle", &[&self.recent_name(path)]).into(),
+                message: tf("start.deleteMessage", &[path]).into(),
+                action: t("common.delete").into(),
                 ..Default::default()
             },
             Confirm::Restart => crate::ui::ConfirmData {

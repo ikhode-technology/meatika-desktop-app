@@ -190,6 +190,7 @@ fn text_style_field(field: ClipField) -> bool {
             | ClipField::Shadow
             | ClipField::LineHeight
             | ClipField::Tracking
+            | ClipField::WordSpacing
             | ClipField::TextWidth
             | ClipField::TextHeight
             | ClipField::StrokeOpacity
@@ -506,6 +507,7 @@ fn set_title(text: &mut Title, field: ClipField, value: f64) {
         ClipField::Shadow => text.shadow = value != 0.0,
         ClipField::LineHeight => text.line_height = value.clamp(0.7, 2.5),
         ClipField::Tracking => text.tracking = value.clamp(-0.05, 0.3),
+        ClipField::WordSpacing => text.word_spacing = value.clamp(-0.02, 0.15),
         ClipField::TextWidth => text.max_width = value.clamp(0.0, 2.0),
         ClipField::TextHeight => text.max_height = value.clamp(0.0, 2.0),
         // The outline's opacity is its colour's alpha.

@@ -12,8 +12,8 @@ pub const SEAT_MIN_H: f32 = 140.0;
 /// find its corner button with, which is the only way back from a layout that
 /// has been squeezed too far.
 pub const SEAT_MIN_GRAB: f32 = 64.0;
-/// The gutter between the halves of a split, and the margin round the lot.
-pub const SEAT_GAP: f32 = 8.0;
+/// The line between the halves of a split: the panels touch but for it.
+pub const SEAT_GAP: f32 = 1.0;
 
 pub enum Dock {
     /// One view, filling its box.

@@ -50,6 +50,7 @@ const TEXT_FIELDS: &[(&str, &str)] = &[
     ("backgroundPaddingY", "number"),
     ("lineHeight", "number"),
     ("tracking", "number"),
+    ("wordSpacing", "number"),
     ("maxWidth", "number"),
     ("maxHeight", "number"),
 ];

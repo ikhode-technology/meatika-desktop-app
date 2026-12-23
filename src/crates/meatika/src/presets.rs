@@ -119,6 +119,7 @@ struct PresetStyle {
     background_padding_y: Option<f64>,
     line_height: Option<f64>,
     tracking: Option<f64>,
+    word_spacing: Option<f64>,
     max_width: Option<f64>,
     max_height: Option<f64>,
     /// Some of the words in a look of their own; see `Title::runs`.
@@ -249,6 +250,7 @@ impl PresetStyle {
                 .max(0.0),
             line_height: self.line_height.unwrap_or(base.line_height).max(0.5),
             tracking: self.tracking.unwrap_or(0.0),
+            word_spacing: self.word_spacing.unwrap_or(0.0),
             max_width: self.max_width.unwrap_or(0.0).max(0.0),
             max_height: self.max_height.unwrap_or(0.0).max(0.0),
             words: Vec::new(),

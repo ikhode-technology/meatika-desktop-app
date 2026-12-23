@@ -130,11 +130,8 @@ export component Seat inherits Rectangle {
             captions-text-edited(text) => { Editor.captions-text-edited(text); }
             captions-model-changed(index) => { Editor.captions-model-changed(index); }
             captions-language-changed(index) => { Editor.captions-language-changed(index); }
-            captions-split-changed(index) => { Editor.captions-split-changed(index); }
             captions-begin => { Editor.captions-begin(); }
             captions-cancel => { Editor.captions-cancel(); }
-            captions-import-srt => { Editor.captions-import-srt(); }
-            captions-export-srt => { Editor.captions-export-srt(); }
 
             import-media => { Editor.import-media(); }
             filter-changed(filter) => { Editor.media-filter-changed(filter); }
@@ -569,7 +566,6 @@ export component Seat inherits Rectangle {
             ? root.width / 2 : root.width;
         height: (landing.side == DockSide.top || landing.side == DockSide.bottom)
             ? root.height / 2 : root.height;
-        border-radius: Theme.r-lg;
         background: Theme.accent-soft;
         border-width: 2px;
         border-color: Theme.accent;

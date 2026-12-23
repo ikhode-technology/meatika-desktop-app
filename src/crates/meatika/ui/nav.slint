@@ -67,9 +67,8 @@ component NavItem inherits Rectangle {
 export component MainNav inherits Rectangle {
     in property <bool> open: true;
     in property <bool> on-start;
-    /// The launch screen's page: 0 Home, 1 Projects.
-    in property <int> page;
-    in property <bool> ai-open;
+    /// The AI agent page is up.
+    in property <bool> agent;
     in property <[NavProject]> projects;
     in property <bool> signed-in;
     in property <AvatarData> avatar;
@@ -86,43 +85,29 @@ export component MainNav inherits Rectangle {
     background: root.on-start ? Theme.launch-page : Theme.page;
     clip: true;
 
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.line;
+    }
+
     VerticalLayout {
         padding: 8px;
-        padding-top: 4px;
         spacing: 2px;
 
         NavItem {
             glyph: Glyph.house;
             text: I18n.t("nav.home");
             bare: !root.open;
-            current: root.on-start && root.page == 0;
+            current: root.on-start && !root.agent;
             clicked => { root.go("home"); }
-        }
-        NavItem {
-            glyph: Glyph.folder;
-            text: I18n.t("nav.projects");
-            bare: !root.open;
-            current: root.on-start && root.page == 1;
-            clicked => { root.go("projects"); }
-        }
-        if !root.on-start: NavItem {
-            glyph: Glyph.film;
-            text: I18n.t("nav.assets");
-            bare: !root.open;
-            clicked => { root.go("assets"); }
         }
         NavItem {
             glyph: Glyph.sparkle;
             text: I18n.t("nav.agent");
             bare: !root.open;
-            current: !root.on-start && root.ai-open;
+            current: root.agent;
             clicked => { root.go("agent"); }
-        }
-        NavItem {
-            glyph: Glyph.plug;
-            text: I18n.t("nav.connectors");
-            bare: !root.open;
-            clicked => { root.go("connectors"); }
         }
 
         Rectangle { height: 10px; }
@@ -186,7 +171,7 @@ export component MainNav inherits Rectangle {
                     for project in root.projects: Rectangle {
                         height: 30px;
                         border-radius: Theme.r;
-                        background: project.current ? Theme.field
+                        background: project.current && !root.agent ? Theme.field
                             : row.has-hover ? Theme.field-hover : transparent;
                         opacity: project.missing ? 0.45 : 1.0;
                         Text {
@@ -202,7 +187,7 @@ export component MainNav inherits Rectangle {
                         row := TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
-                                if (!project.current) { root.open-project(project.path); }
+                                if (!project.current || root.agent) { root.open-project(project.path); }
                             }
                         }
                     }

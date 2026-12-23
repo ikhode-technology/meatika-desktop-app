@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Meatika contributors
 
-// A caption's own drawers in the Text tab: the caption styles to set every
-// caption in at once, and how the word being said stands out - its colour,
+// A caption's own drawer in the Text tab: how the word being said stands
+// out - its colour,
 // a box behind it, how it moves in, and how the words still to come show.
 // Each is the caption lane's look, so it reaches every caption on the lane
 // and the captions placed there later.
@@ -12,7 +12,6 @@ import { Theme } from "../theme/theme.slint";
 import { Row, Section, SectionBody, SectionHeader } from "../primitives/panel.slint";
 import { Select } from "../primitives/select.slint";
 import { ColourField, Param, ParamFormat, SwitchRow } from "controls.slint";
-import { CaptionStylePicker } from "../dialogs/captions.slint";
 
 /// The selected caption's lane: how its spoken word stands out.
 export global CaptionHighlight {
@@ -39,20 +38,6 @@ export global CaptionHighlight {
     callback motion-changed(index: int);
     callback scale-changed(scale: float);
     callback upcoming-changed(index: int);
-}
-
-/// The caption styles, for every caption at once: the Library's grid,
-/// beside the caption it restyles.
-export component CaptionStyleSection inherits Section {
-    header := SectionHeader {
-        title: I18n.t("captions.captionStyle");
-        collapsible: true;
-        open: true;
-    }
-
-    if header.open: SectionBody {
-        CaptionStylePicker {}
-    }
 }
 
 /// How the word being said stands out.

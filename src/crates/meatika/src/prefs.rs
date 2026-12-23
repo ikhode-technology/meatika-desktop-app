@@ -85,6 +85,7 @@ pub struct TitleLook {
     pub case: String,
     pub line_height: f64,
     pub tracking: f64,
+    pub word_spacing: f64,
     pub max_width: f64,
     pub max_height: f64,
     pub stroke_color: String,
@@ -148,6 +149,7 @@ impl TitleLook {
             .to_owned(),
             line_height: title.line_height,
             tracking: title.tracking,
+            word_spacing: title.word_spacing,
             max_width: title.max_width,
             max_height: title.max_height,
             stroke_color: hex(title.stroke_color),
@@ -233,6 +235,7 @@ impl TitleLook {
             },
             line_height: finite(self.line_height, base.line_height).max(0.5),
             tracking: finite(self.tracking, 0.0),
+            word_spacing: finite(self.word_spacing, 0.0),
             max_width: finite(self.max_width, 0.0).max(0.0),
             max_height: finite(self.max_height, 0.0).max(0.0),
             stroke_color: colour(&self.stroke_color, base.stroke_color),
@@ -357,6 +360,9 @@ pub struct Preferences {
     /// The caption style captions are set in, by id; `None` and a style no
     /// longer installed are Classic.
     pub caption_look: Option<String>,
+    /// How many words a line of a caption holds; `None` is as its style
+    /// lays them.
+    pub caption_words_per_line: Option<u32>,
     /// The chosen speech model id.
     pub tts_model: Option<String>,
     /// The chosen voice id.
@@ -480,9 +486,9 @@ pub struct Preferences {
     /// the panels where this one left them, and the window at its size.
     /// `None` is on; read it through [`Preferences::remembers_layout`].
     pub remember_layout: Option<bool>,
-    /// The main navigation is folded to its rail.
-    #[serde(default)]
-    pub nav_folded: bool,
+    /// The main navigation is open, not folded to its rail. Folded until
+    /// someone opens it: the editor has the window's room to begin with.
+    pub nav_open: bool,
     /// The arrangement that is remembered, while the switch is on.
     pub layout: Option<SavedLayout>,
     /// Rebound shortcuts, by action id: the chord each was given, or ""

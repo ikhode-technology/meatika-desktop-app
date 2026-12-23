@@ -1191,6 +1191,7 @@ fn title(cx: &mut Check<'_>, id: AnyId, title: &Title) {
         Domain::Between(0.5, f64::MAX),
     );
     cx.number(id, "title.tracking", title.tracking, Domain::Any);
+    cx.number(id, "title.word_spacing", title.word_spacing, Domain::Any);
     cx.number(id, "title.max_width", title.max_width, Domain::NonNegative);
     cx.number(
         id,

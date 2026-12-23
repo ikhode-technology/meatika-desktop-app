@@ -29,6 +29,16 @@ export component RenameDialog inherits Modal {
     changed data => {
         if (root.data.open) {
             root.draft = root.data.name;
+            ready.running = true;
+        }
+    }
+    // Ready to be typed over, once the sheet itself has taken the keys.
+    ready := Timer {
+        interval: 30ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            name.take-focus();
         }
     }
     closed => { root.dismissed(); }
@@ -37,9 +47,12 @@ export component RenameDialog inherits Modal {
         padding: 16px;
         spacing: 14px;
 
-        Field {
+        name := Field {
             value: root.data.name;
             edited(text) => { root.draft = text; }
+            accepted(text) => {
+                if (text != "") { root.renamed(text); }
+            }
         }
 
         HorizontalLayout {

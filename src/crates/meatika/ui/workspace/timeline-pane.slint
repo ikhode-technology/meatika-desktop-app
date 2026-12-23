@@ -18,6 +18,7 @@ import { TimelineTray } from "../timeline/tray.slint";
 import { TrackHeaders } from "../timeline/track-header.slint";
 import { Lanes } from "../timeline/lanes.slint";
 import { VuMeter } from "../timeline/vu-meter.slint";
+import { Fmt } from "../util.slint";
 
 // The timeline pane: tabs, tray, and then the lane grid — a fixed header
 // column beside the lanes themselves, and the VU meters at their far edge.
@@ -238,6 +239,11 @@ export component TimelinePane inherits Rectangle {
     /// overlays stacked above it. Read from the head, a project with more
     /// lanes than the pane holds opened on its top lanes, empty, with the
     /// video under the fold - as the phone did until 1e683882.
+    /// The room over a stack shorter than the pane: it stands in the
+    /// middle. Taken off the offset both sides draw by, so the rows and
+    /// what is under the pointer move as one.
+    property <length> lead: Math.max(0px,
+        (lanes.height - root.ruler-height - root.stack-h) / 2);
     property <length> at: Math.max(0px,
         root.overflow - Math.min(root.overflow, root.track-scroll));
 
@@ -525,8 +531,9 @@ export component TimelinePane inherits Rectangle {
 
                 tracks: root.tracks;
                 ruler-height: root.ruler-height;
-                track-scroll: root.at;
+                track-scroll: root.at - root.lead;
                 overflow: root.overflow;
+                time: Fmt.frames-timecode(root.playhead, root.frame-rate);
 
                 scrolled(to) => {
                     root.track-scroll = Math.max(0px, Math.min(root.overflow, root.overflow - to));
@@ -568,7 +575,7 @@ export component TimelinePane inherits Rectangle {
                 frame-rate: root.frame-rate;
                 scroll-left: root.scroll-left;
                 seconds-per-pixel: root.seconds-per-pixel;
-                track-scroll: root.at;
+                track-scroll: root.at - root.lead;
                 ruler-height: root.ruler-height;
                 pan-mode: root.pan-mode;
                 click-moves-playhead: root.click-moves-playhead;

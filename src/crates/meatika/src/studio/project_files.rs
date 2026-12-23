@@ -69,6 +69,129 @@ impl Studio {
         self.open_project(info)
     }
 
+    /// The name the recents list has for the project in the folder `path`.
+    pub(super) fn recent_name(&self, path: &str) -> String {
+        self.recents
+            .iter()
+            .find(|recent| recent.info.path == path)
+            .map_or_else(|| file_name_of(path).to_owned(), |recent| recent.info.name.clone())
+    }
+
+    /// A row of a project's menu on the launch screen, for the project in
+    /// the folder `path`.
+    pub fn project_action(&mut self, path: &str, action: &str) {
+        log::debug!("start: {action} asked of a project");
+        let folder = std::path::Path::new(path);
+        let gone = !projects::is_project(folder);
+        if gone && action != "forget" {
+            self.notify(&tf("start.folderMissing", &[&path]), true);
+            self.recents = projects::recents(&self.host.dirs.config);
+            return;
+        }
+        match action {
+            "window" => {
+                if let Err(error) = meatika_host::updates::open_beside(folder) {
+                    self.notify(&error, true);
+                }
+            }
+            "package" => self.export_package(path),
+            "reveal" => {
+                if let Err(error) = crate::platform::reveal(path) {
+                    self.notify(&error, true);
+                }
+            }
+            "forget" => self.handle(crate::panes::Msg::Start(
+                crate::panes::start::StartMsg::ForgetRecent(path.to_owned()),
+            )),
+            "rename" => self.renaming_project = Some(path.to_owned()),
+            "delete" => {
+                self.confirm = Some(Confirm::DeleteProject { path: path.to_owned() });
+            }
+            other => log::warn!("start: a project's menu has no {other:?}"),
+        }
+    }
+
+    /// Whether nobody has the project in the folder `path` open, saying so
+    /// where somebody does: another window would save over what is done to
+    /// it here.
+    fn is_free(&mut self, path: &str) -> bool {
+        let open = &self.host.open_projects;
+        match open.claim(path, meatika_api::Holder::Window) {
+            Ok(()) => {
+                open.release(path);
+                true
+            }
+            Err(_) => {
+                self.notify(&t("start.projectInUse"), true);
+                false
+            }
+        }
+    }
+
+    pub(super) fn rename_project(&mut self, path: &str, name: &str) {
+        if name.is_empty() || name == self.recent_name(path) || !self.is_free(path) {
+            return;
+        }
+        if let Err(error) = projects::rename(&self.host.dirs.config, path, name) {
+            self.notify(&error, true);
+        }
+        self.recents = projects::recents(&self.host.dirs.config);
+    }
+
+    pub(super) fn trash_project(&mut self, path: &str) {
+        if !self.is_free(path) {
+            return;
+        }
+        let name = self.recent_name(path);
+        match projects::trash(&self.host.dirs.config, path) {
+            Ok(()) => {
+                log::info!("start: a project was moved to the trash");
+                self.notify(&tf("start.deleted", &[&name]), false);
+            }
+            Err(error) => {
+                log::warn!("start: moving a project to the trash failed: {error}");
+                self.notify(&tf("start.couldNotDelete", &[&error]), true);
+            }
+        }
+        self.recents = projects::recents(&self.host.dirs.config);
+    }
+
+    /// Asks where the project's package goes, then writes it on a worker:
+    /// every file the project uses is copied into it.
+    fn export_package(&mut self, path: &str) {
+        let title = t("start.exportPackage");
+        let file = format!("{}.zip", projects::folder_name(&self.recent_name(path)));
+        let beside = std::path::Path::new(path)
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
+        let project = std::path::PathBuf::from(path);
+        crate::host::after_dialog(
+            move || crate::platform::save_file(&title, &beside, &file, ("ZIP", &["zip"])),
+            move |studio, _, _, to| {
+                studio.notify(&t("start.packaging"), false);
+                crate::host::spawn_long(
+                    move || (meatika_host::package::export(&project, &to), to),
+                    |studio, _, _, (written, to)| match written {
+                        Ok(missing) => {
+                            log::info!("start: a project package was written, {missing} files missing");
+                            let shown = to.to_string_lossy();
+                            if missing == 0 {
+                                studio.notify(&tf("start.packaged", &[&shown]), false);
+                            } else {
+                                studio.notify(&tf("start.packagedMissing", &[&shown, &missing]), true);
+                            }
+                        }
+                        Err(error) => {
+                            log::warn!("start: writing a project package failed: {error}");
+                            studio.notify(&tf("start.couldNotPackage", &[&error]), true);
+                        }
+                    },
+                );
+            },
+        );
+    }
+
     /// Starts a new project from a saved template, asking for one file for
     /// each placeholder slot before unpacking it.
     pub fn use_template(&mut self, path: &str) {
@@ -561,11 +684,6 @@ impl Studio {
                 let mut pane = std::mem::take(&mut self.feedback);
                 pane.update(msg, self);
                 self.feedback = pane;
-            }
-            crate::panes::Msg::AiChat(msg) => {
-                let mut pane = std::mem::take(&mut self.ai_chat);
-                pane.update(msg, self);
-                self.ai_chat = pane;
             }
             crate::panes::Msg::TopUp(msg) => {
                 let mut pane = std::mem::take(&mut self.top_up);

@@ -5,8 +5,8 @@
 ; person double-clicks, and it puts Meatika in the Start menu and can take
 ; it out again. Everything it needs is handed in on the command line:
 ;
-;   iscc /DVersion=1.0.17 /DArch=x64compatible /DSuffix=x86_64 ^
-;        /DStage=C:\...\stage\Meatika-1.0.17-windows-x86_64 /DOut=C:\...\stage ^
+;   iscc /DVersion=1.0.18 /DArch=x64compatible /DSuffix=x86_64 ^
+;        /DStage=C:\...\stage\Meatika-1.0.18-windows-x86_64 /DOut=C:\...\stage ^
 ;        assets\windows\meatika.iss
 ;
 ; Arch is Inno's own word for the machine: x64compatible for the x86_64

@@ -118,6 +118,9 @@ pub struct TitleStyle {
     pub line_height: f64,
     /// Extra advance after every glyph, as a fraction of frame height.
     pub tracking: f64,
+    /// Extra room at each space between words, as a fraction of the frame's
+    /// height.
+    pub word_spacing: f64,
     /// The widest a line may run, as a fraction of frame width, before its
     /// words wrap; zero for no limit. With a limit the block is a box that
     /// wide - a word no line can hold still widens it - and the lines
@@ -1195,6 +1198,7 @@ struct Setter<'a> {
     /// The title's em; a look's is this times its scale.
     em: f32,
     tracking: f32,
+    word_spacing: f32,
     looks: &'a [Look],
     /// Per look, its own face's ascent and descent at the look's size.
     metrics: &'a [(f32, f32)],
@@ -1391,6 +1395,12 @@ impl Setter<'_> {
                         look,
                     ));
                     pen += advance + self.tracking;
+                    // Room between words goes on at the space, whichever
+                    // way the run reads.
+                    let at = piece.start + info.cluster as usize;
+                    if para.text[at..].starts_with([' ', '\u{a0}']) {
+                        pen += self.word_spacing;
+                    }
                 }
             }
         }
@@ -1710,6 +1720,7 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
     let frame_h = height as f32;
     let em = (style.font_size.clamp(0.005, 1.0) as f32) * frame_h;
     let tracking = style.tracking as f32 * frame_h;
+    let word_spacing = style.word_spacing as f32 * frame_h;
     let line_height = style.line_height.max(0.5) as f32;
 
     // The title's own look and its runs', and which each byte is in.
@@ -1797,6 +1808,7 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
         pictures: &fonts.pictures,
         em,
         tracking,
+        word_spacing,
         looks: &looks,
         metrics: &metrics,
     };
@@ -2481,6 +2493,7 @@ mod tests {
             background_padding_y: 0.018,
             line_height: 1.2,
             tracking: 0.0,
+            word_spacing: 0.0,
             max_width: 0.0,
             max_height: 0.0,
             runs: Vec::new(),

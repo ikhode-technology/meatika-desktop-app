@@ -17,7 +17,8 @@ import {
 import {
     ClipField, ClipTextField, SelectedClipData, TextAlignment,
 } from "../timeline/model.slint";
-import { CaptionHighlight, CaptionHighlightSection, CaptionStyleSection } from "caption-panel.slint";
+import { CaptionHighlight, CaptionHighlightSection } from "caption-panel.slint";
+import { WordsPerLine } from "../workspace/captions-page.slint";
 
 // The Text tab.
 //
@@ -83,6 +84,7 @@ export component TextPanel inherits VerticalLayout {
     property <bool> pad-locked: false;
     property <float> line-height;
     property <float> tracking;
+    property <float> word-spacing;
     property <float> box-w;
     property <float> box-h;
     /// Each side's unit: 0 is pixels, 1 is Auto, which is zero in the
@@ -113,6 +115,7 @@ export component TextPanel inherits VerticalLayout {
         root.plate-pad-y = root.selected.plate-padding-y * root.frame-h;
         root.line-height = root.selected.line-height;
         root.tracking = root.selected.tracking;
+        root.word-spacing = root.selected.word-spacing;
         root.box-w = root.selected.text-width * root.frame-w;
         root.box-h = root.selected.text-height * root.frame-h;
         root.w-mode = root.box-w > 0 ? 0 : 1;
@@ -182,7 +185,7 @@ export component TextPanel inherits VerticalLayout {
     }
 
     // ── content ──────────────────────────────────────────────────────────
-    if !root.batch: Section {
+    if !root.batch && !CaptionHighlight.shown: Section {
         first: true;
         // The field cannot take the caret folded away.
         property <bool> wanted: root.focus-wanted;
@@ -376,8 +379,35 @@ export component TextPanel inherits VerticalLayout {
         }
     }
 
-    // ── a caption: its styles and its spoken word ───────────────────────
-    if CaptionHighlight.shown && !root.batch: CaptionStyleSection {}
+    // ── a caption: its words and the one being spoken ───────────────────────
+    // How the words are set out: so many a line, and how far apart.
+    if CaptionHighlight.shown: Section {
+        words := SectionHeader {
+            title: I18n.t("captions.words");
+            collapsible: true;
+            open: true;
+        }
+
+        if words.open: SectionBody {
+            Row {
+                label: I18n.t("captions.wordsPerLine");
+                label-width: 110px;
+                WordsPerLine {}
+            }
+            Param {
+                label: I18n.t("textPanel.wordSpacing");
+                value <=> root.word-spacing;
+                minimum: -0.02;
+                maximum: 0.15;
+                step: 0.002;
+                default-value: 0;
+                fmt: ParamFormat.outline;
+                unit: "%";
+                unit-scale: 100;
+                changed(v) => { root.set(ClipField.word-spacing, v); root.commit(); }
+            }
+        }
+    }
     if CaptionHighlight.shown && !root.batch: CaptionHighlightSection {}
 
     // ── typography ───────────────────────────────────────────────────────
@@ -436,7 +466,7 @@ export component TextPanel inherits VerticalLayout {
 
         // This look, kept: what new titles and generated captions start
         // from. The words stay this title's own.
-        Row {
+        if !CaptionHighlight.shown: Row {
             label: "";
             label-width: root.label-w;
             Button {
@@ -825,6 +855,19 @@ export component TextPanel inherits VerticalLayout {
             unit: "%";
             unit-scale: 100;
             changed(v) => { root.set(ClipField.tracking, v); root.commit(); }
+        }
+
+        if !CaptionHighlight.shown: Param {
+            label: I18n.t("textPanel.wordSpacing");
+            value <=> root.word-spacing;
+            minimum: -0.02;
+            maximum: 0.15;
+            step: 0.002;
+            default-value: 0;
+            fmt: ParamFormat.outline;
+            unit: "%";
+            unit-scale: 100;
+            changed(v) => { root.set(ClipField.word-spacing, v); root.commit(); }
         }
         }
     }

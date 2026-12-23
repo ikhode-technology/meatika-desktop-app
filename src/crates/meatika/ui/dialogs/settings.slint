@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Meatika contributors
 
 import { I18n } from "../i18n.slint";
+import { ConnectorList } from "../agent-page.slint";
 import { Theme } from "../theme/theme.slint";
 import { NumberField } from "../primitives/number-field.slint";
 import { Glyph, Icon } from "../icons.slint";
@@ -146,6 +147,8 @@ export struct SettingsData {
     /// Install is live: a release is listed and this build came from a
     /// package that can be put in place; and why not, when not
     can-install: bool,
+    /// The version chosen is the one running: there is nothing to install.
+    is-current: bool,
     install-note: string,
     /// The Shortcuts page's rows, in the order the page draws them.
     shortcuts: [ShortcutData],
@@ -1475,6 +1478,13 @@ export component SettingsDialog inherits Sheet {
 
                 DialogSection {
                     ruled: false;
+                    title: I18n.t("nav.connectors");
+                    hint: I18n.t("connectors.note");
+                    ConnectorList { }
+                }
+
+                DialogSection {
+                    ruled: false;
                     title: I18n.t("settings.scriptsAndApps");
                     hint: I18n.t("settings.servesMeatikaApiWhile");
                     switchable: true;
@@ -1798,7 +1808,7 @@ export component SettingsDialog inherits Sheet {
                                 changed(index) => { root.version-chosen(index); }
                             }
 
-                            if !root.data.installing: Button {
+                            if !root.data.installing && !root.data.is-current: Button {
                                 label: I18n.t("settings.install");
                                 glyph: Glyph.import;
                                 primary: true;

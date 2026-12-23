@@ -1460,7 +1460,7 @@ pub fn new_mask_id() -> MaskId {
 }
 
 /// A document to run the window's commands on in a test, without a
-/// session or a folder: one timeline of four lanes to start.
+/// session or a folder: one timeline of two lanes to start.
 #[cfg(test)]
 pub mod bench {
     use meatika_doc::commands::{self, Applied, Command};
@@ -1473,7 +1473,7 @@ pub mod bench {
     }
 
     impl Bench {
-        /// One timeline, four lanes, nothing in the bin.
+        /// One timeline, two lanes, nothing in the bin.
         pub fn new() -> Bench {
             let mut bench = Bench {
                 document: Document::new(),

@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { IconButton } from "panel.slint";
+
+/// A newer release is out. The whole card opens the page that installs it,
+/// and its cross puts it away for the run.
+export component UpdateNotice inherits Rectangle {
+    in property <string> version;
+    callback opened();
+    callback dismissed();
+
+    width: 300px;
+    height: 60px;
+    border-radius: Theme.r-lg;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.accent : Theme.line-strong;
+    background: Theme.raised;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000059;
+
+    accessible-role: button;
+    accessible-label: I18n.t1("update.ready", root.version);
+    accessible-action-default => { root.opened(); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.opened(); }
+    }
+
+    Rectangle {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
+        background: Theme.accent-soft;
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            glyph: Glyph.import;
+            size: 15px;
+            tint: Theme.accent;
+        }
+    }
+
+    Text {
+        x: 56px;
+        y: 12px;
+        width: parent.width - self.x - 40px;
+        text: I18n.t1("update.ready", root.version);
+        color: Theme.fg;
+        font-size: Theme.fs;
+        font-weight: Theme.weight-title;
+        overflow: elide;
+    }
+    Text {
+        x: 56px;
+        y: 31px;
+        width: parent.width - self.x - 40px;
+        text: I18n.t("update.open");
+        color: Theme.fg-muted;
+        font-size: Theme.fs-sm;
+        overflow: elide;
+    }
+
+    IconButton {
+        x: parent.width - self.width - 6px;
+        y: 6px;
+        width: 26px;
+        height: 26px;
+        glyph: Glyph.close;
+        icon-size: 12px;
+        label: I18n.t("voiceover.close");
+        clicked => { root.dismissed(); }
+    }
+}

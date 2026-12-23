@@ -104,6 +104,9 @@ fn without_view(model: &Model) -> Model {
 fn project() -> Hist {
     let mut h = History::new(Document::new(), Budget::default());
     exec(&mut h, Command::AddTimeline);
+    // Two more than a new timeline has, for what needs room above.
+    exec(&mut h, Command::AddTrack { bottom: false });
+    exec(&mut h, Command::AddTrack { bottom: false });
     h.clear();
     h
 }
@@ -153,12 +156,52 @@ fn end(i: &Item) -> Tick {
 // ----- The project -----
 
 #[test]
-fn a_new_timeline_has_four_lanes_and_shows() {
-    let h = project();
-    assert_eq!(lanes(&h).len(), 4);
+fn a_new_timeline_has_a_picture_lane_and_a_sound_lane_and_shows() {
+    let mut h = History::new(Document::new(), Budget::default());
+    exec(&mut h, Command::AddTimeline);
+    assert_eq!(lanes(&h).len(), 2);
     let s = m(&h).sequences.get(showing(&h)).unwrap();
     assert_eq!(s.name, "Timeline 1");
     assert_eq!(m(&h).view.tabs, vec![showing(&h)]);
+}
+
+/// Sound under, pictures over it, captions over them, however the two
+/// lanes of a new timeline fill up.
+#[test]
+fn the_two_lanes_stay_the_sounds_and_the_pictures() {
+    let mut h = History::new(Document::new(), Budget::default());
+    exec(&mut h, Command::AddTimeline);
+    let start = lanes(&h);
+    let film = add_media(&mut h, video("a", 2.0));
+    let first: ItemId = created(&exec(
+        &mut h,
+        Command::AddClip { media: film, lane: start[1], start: Tick::ZERO, ripple: false },
+    ));
+    let second: ItemId = created(&exec(
+        &mut h,
+        Command::AddClipAtFirstFree { media: film, start: Tick::ZERO },
+    ));
+    let l = lanes(&h);
+    assert_eq!(l.len(), 3, "a lane is made over the picture");
+    assert_eq!((item(&h, first).lane, item(&h, second).lane), (l[1], l[2]));
+    let captions: LaneId = created(&exec(
+        &mut h,
+        Command::PlaceCaptions {
+            cues: vec![Cue {
+                start: secs(0.0),
+                len: len(1.0),
+                words: "words".into(),
+                times: Vec::new(),
+                heard: None,
+            }],
+            look: CaptionLook::default(),
+            lane: None,
+        },
+    ));
+    let l = lanes(&h);
+    assert_eq!(l.last(), Some(&captions));
+    assert_eq!(l[0], start[0], "the lowest is kept for sound");
+    assert!(m(&h).items.index().on_lane(l[0]).next().is_none());
 }
 
 #[test]

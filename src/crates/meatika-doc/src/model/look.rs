@@ -43,6 +43,9 @@ pub struct Title {
     pub line_height: f64,
     /// Extra space between letters, in shares of the frame's height.
     pub tracking: f64,
+    /// Extra room at each space between words, in shares of the frame's
+    /// height; below zero draws them closer.
+    pub word_spacing: f64,
     /// The longest a line runs before it wraps, as a share of the
     /// frame's width; zero is no limit.
     pub max_width: f64,
@@ -92,6 +95,7 @@ impl Default for Title {
             case: TextCase::Original,
             line_height: 1.2,
             tracking: 0.0,
+            word_spacing: 0.0,
             max_width: 0.0,
             max_height: 0.0,
             stroke_color: Color::BLACK,

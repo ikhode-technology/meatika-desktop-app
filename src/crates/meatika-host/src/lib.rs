@@ -49,6 +49,7 @@ pub mod models;
 pub mod net;
 /// The HTTP client `net` answers with, for a caller that reads a failure's body.
 pub use ureq;
+pub mod package;
 pub mod packs;
 pub mod playback;
 pub mod preview;
@@ -61,6 +62,7 @@ pub mod reverse;
 mod route;
 pub mod session;
 pub mod sounds;
+pub mod spacing;
 pub mod srt;
 pub mod stabilize;
 pub mod templates;

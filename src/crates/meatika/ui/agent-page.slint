@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Meatika contributors
+
+// The AI agent page, over the whole window beside the main navigation:
+// the person's own AI app - Claude, ChatGPT, Gemini and the rest -
+// connected to Meatika, what to copy into it, and the services Meatika
+// will reach. No chat of its own: the AI app is the chat.
+
+import { I18n } from "i18n.slint";
+import { Theme } from "theme/theme.slint";
+import { Glyph, Icon } from "icons.slint";
+import { Button } from "primitives/modal.slint";
+import { ThinScrollbar } from "primitives/scrollbar.slint";
+
+export global AiAgent {
+    /// A project is open to edit.
+    in property <bool> project-open;
+    /// Meatika added to one of the AI apps, by its place in `apps`, which
+    /// then edits the project on screen.
+    callback connect(index: int);
+    /// Something to give an AI was copied: the window lets it in.
+    callback let-in();
+    /// The AI apps Meatika knows, and whether it is in each one's setup.
+    in property <[string]> apps;
+    in property <[bool]> apps-connected;
+    /// The setup for an app it does not know, the project's folder, and
+    /// what to tell an AI so it starts on this project: copied as they are.
+    in property <string> setup;
+    in property <string> project-path;
+    in property <string> prompt;
+    /// The page is up.
+    in-out property <bool> shown;
+}
+
+/// A line that copies: what it is, what it holds, and a button that says
+/// when it has. Slint reaches the clipboard through a TextInput alone, so
+/// one rides under it holding the text.
+component CopyRow inherits Rectangle {
+    in property <string> label;
+    in property <string> shown;
+    in property <string> text;
+    in property <Glyph> glyph;
+    in property <bool> primary;
+    property <bool> done;
+
+    border-radius: Theme.r;
+    background: Theme.field;
+    min-height: 48px;
+
+    hidden := TextInput {
+        x: 0;
+        y: 0;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+        text: root.text;
+        single-line: false;
+        read-only: true;
+    }
+    Timer {
+        interval: 2s;
+        running: root.done;
+        triggered => { root.done = false; }
+    }
+    HorizontalLayout {
+        padding: 8px;
+        padding-left: 10px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: root.label;
+                color: Theme.fg;
+                font-size: Theme.fs;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.shown;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                label: root.done ? I18n.t("modal.copied") : I18n.t("common.copy");
+                glyph: root.done ? Glyph.check : root.glyph;
+                primary: root.primary;
+                enabled: root.text != "";
+                clicked => {
+                    hidden.select-all();
+                    hidden.copy();
+                    AiAgent.let-in();
+                    root.done = true;
+                }
+            }
+        }
+    }
+}
+
+
+/// A heading and the line under it.
+component Section inherits VerticalLayout {
+    in property <string> title;
+    in property <string> note;
+    spacing: 4px;
+    Text {
+        text: root.title;
+        color: Theme.fg;
+        font-size: Theme.fs-xl;
+        font-weight: Theme.weight-title;
+        wrap: word-wrap;
+    }
+    if root.note != "": Text {
+        text: root.note;
+        color: Theme.fg-muted;
+        font-size: Theme.fs-prose;
+        wrap: word-wrap;
+    }
+}
+
+/// The services Meatika will bring files from and publish to: named, and
+/// none of them in yet.
+export component ConnectorList inherits Rectangle {
+    property <[string]> names: ["Google Drive", "YouTube", "TikTok", "Facebook", "Instagram", "Dropbox", "OneDrive"];
+    property <int> cols: Math.max(1, Math.floor((root.width + 8px) / 228px));
+    property <length> cell: (root.width - (root.cols - 1) * 8px) / root.cols;
+    height: Math.ceil(root.names.length / root.cols) * 52px - 8px;
+
+    for name[index] in root.names: Rectangle {
+        x: Math.mod(index, root.cols) * (root.cell + 8px);
+        y: Math.floor(index / root.cols) * 52px;
+        width: root.cell;
+        height: 44px;
+        border-radius: Theme.r;
+        background: Theme.field;
+        accessible-role: list-item;
+        accessible-label: name + ", " + I18n.t("connectors.soon");
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 10px;
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                text: name;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-prose;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: soon.preferred-width + 14px;
+                    height: 20px;
+                    border-radius: 10px;
+                    background: Theme.raised;
+                    soon := Text {
+                        text: I18n.t("connectors.soon");
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AgentPage inherits Rectangle {
+    background: Theme.launch-panel;
+    clip: true;
+
+    // Nothing under the page is pressed or scrolled through it.
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+
+    property <length> inset: Math.max(20px, Math.min(36px, root.width / 28));
+
+    flick := Flickable {
+        content-width: self.width;
+        content-height: Math.max(self.height, body.preferred-height);
+        interactive: body.preferred-height > self.height;
+
+        body := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: Math.min(flick.width, 860px + 2 * root.inset);
+            height: self.preferred-height;
+            padding: root.inset;
+            alignment: start;
+            spacing: 10px;
+
+            HorizontalLayout {
+                Text {
+                    horizontal-stretch: 1;
+                    text: I18n.t("nav.agent");
+                    color: Theme.fg;
+                    font-size: 28px;
+                    font-weight: Theme.weight-display;
+                    letter-spacing: -0.6px;
+                }
+                if AiAgent.project-open: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        label: I18n.t("agent.back");
+                        glyph: Glyph.chevron-left;
+                        clicked => { AiAgent.shown = false; }
+                    }
+                }
+            }
+            Text {
+                text: I18n.t("agent.intro");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-lg;
+                wrap: word-wrap;
+            }
+
+            Rectangle { height: 10px; }
+            Section {
+                title: I18n.t("agent.connectTitle");
+                note: I18n.t("aiChat.connectApps");
+            }
+            grid := Rectangle {
+                property <int> cols: Math.max(1, Math.floor((self.width + 8px) / 228px));
+                property <length> cell: (self.width - (self.cols - 1) * 8px) / self.cols;
+                height: Math.ceil(AiAgent.apps.length / self.cols) * 52px - 8px;
+                for app[index] in AiAgent.apps: slot := Rectangle {
+                    property <bool> joined: index < AiAgent.apps-connected.length && AiAgent.apps-connected[index];
+                    x: Math.mod(index, grid.cols) * (grid.cell + 8px);
+                    y: Math.floor(index / grid.cols) * 52px;
+                    width: grid.cell;
+                    height: 44px;
+                    border-radius: Theme.r;
+                    border-width: 1px;
+                    border-color: slot.joined ? Theme.green : row-touch.has-hover ? Theme.accent : Theme.line;
+                    background: row-touch.has-hover ? Theme.field-hover : Theme.field;
+                    accessible-role: button;
+                    accessible-label: app;
+                    accessible-action-default => { AiAgent.connect(index); }
+                    row-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { AiAgent.connect(index); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 10px;
+                        spacing: 6px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: app;
+                            color: Theme.fg;
+                            font-size: Theme.fs-prose;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: slot.joined ? I18n.t("connectAi.connected") : I18n.t("connectAi.connect");
+                            color: slot.joined ? Theme.green : Theme.accent;
+                            font-size: Theme.fs-sm;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                glyph: slot.joined ? Glyph.check : Glyph.plus;
+                                size: 12px;
+                                tint: slot.joined ? Theme.green : Theme.accent;
+                            }
+                        }
+                    }
+                }
+            }
+            CopyRow {
+                label: I18n.t("aiChat.otherAi");
+                shown: I18n.t("aiChat.otherAiHint");
+                text: AiAgent.setup;
+                glyph: Glyph.link;
+            }
+
+            Rectangle { height: 10px; }
+            Section {
+                title: I18n.t("agent.copyTitle");
+                note: AiAgent.project-path == "" ? I18n.t("aiChat.openProject") : I18n.t("aiChat.pasteHint");
+            }
+            CopyRow {
+                label: "ChatGPT / Codex";
+                shown: I18n.t("aiChat.promptForAiHint");
+                text: AiAgent.prompt;
+                glyph: Glyph.copy;
+            }
+            CopyRow {
+                label: "Claude Code";
+                shown: I18n.t("aiChat.promptForAiHint");
+                text: AiAgent.prompt;
+                glyph: Glyph.copy;
+            }
+            CopyRow {
+                label: I18n.t("aiChat.projectPath");
+                shown: AiAgent.project-path;
+                text: AiAgent.project-path;
+                glyph: Glyph.copy;
+            }
+            Text {
+                text: I18n.t("aiChat.canDo");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-prose;
+                wrap: word-wrap;
+            }
+
+            Rectangle { height: 10px; }
+            Section {
+                title: I18n.t("nav.connectors");
+                note: I18n.t("connectors.note");
+            }
+            ConnectorList { }
+        }
+    }
+
+    if flick.interactive: ThinScrollbar {
+        x: parent.width - self.width - 3px;
+        y: 0;
+        height: parent.height;
+        viewport: parent.height;
+        content: flick.content-height;
+        offset: -flick.content-y;
+        scrolled(to) => { flick.content-y = -to; }
+    }
+}

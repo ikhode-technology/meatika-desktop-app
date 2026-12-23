@@ -693,6 +693,61 @@ pub fn forget(config: &Path, path: &str) -> Result<(), String> {
     write_recents(config, &entries)
 }
 
+/// Calls the project in the folder at `path` by another name. The folder
+/// keeps its own, as other things may point at it, and the file its time:
+/// a new name is not an edit.
+pub fn rename(config: &Path, path: &str, name: &str) -> Result<(), String> {
+    let root = Path::new(path);
+    let manifest = manifest_path(root);
+    {
+        let state = write_state(&project_key(root));
+        let _writing = state
+            .writing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let bytes = std::fs::read(&manifest)
+            .map_err(|error| format!("could not read {}: {error}", manifest.display()))?;
+        let edited = std::fs::metadata(&manifest).and_then(|meta| meta.modified()).ok();
+        let mut document: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("{} is not a Meatika project: {error}", manifest.display()))?;
+        document["name"] = name.into();
+        let encoded = serde_json::to_vec_pretty(&document)
+            .map_err(|error| format!("could not encode the manifest: {error}"))?;
+        write_manifest(root, &encoded)?;
+        if let Some(edited) = edited
+            && let Ok(file) = std::fs::File::options().write(true).open(manifest_path(root))
+        {
+            let _ = file.set_modified(edited);
+        }
+    }
+    let _changing = recents_lock(config);
+    let mut entries = read_recents(config);
+    for entry in &mut entries {
+        if same_path(&entry.path, path) {
+            entry.name = name.to_owned();
+        }
+    }
+    write_recents(config, &entries)
+}
+
+/// Puts the project's whole folder in the system's trash, where it can be
+/// had back, and takes it off the list. Only ever a folder that holds a
+/// project, and never one with a person's other folders in it.
+pub fn trash(config: &Path, path: &str) -> Result<(), String> {
+    let root = Path::new(path);
+    if !is_project(root) {
+        return Err(format!("{path} is not a Meatika project"));
+    }
+    let whole = root.canonicalize().map_err(|error| error.to_string())?;
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    let holds = |other: &Path| other.canonicalize().is_ok_and(|other| other.starts_with(&whole));
+    if whole.parent().is_none() || holds(config) || home.is_some_and(|home| holds(Path::new(&home))) {
+        return Err(format!("{path} holds more than the project"));
+    }
+    trash::delete(root).map_err(|error| error.to_string())?;
+    forget(config, path)
+}
+
 fn read_recents(config: &Path) -> Vec<ProjectInfo> {
     // A missing or corrupt list is not an error worth showing anyone; it just
     // means there is no history yet.

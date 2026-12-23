@@ -819,6 +819,27 @@ pub fn restart(project: Option<&Path>) -> Result<(), String> {
     )
 }
 
+/// Opens the project in the folder `project` in a window of its own, beside
+/// this one.
+pub fn open_beside(project: &Path) -> Result<(), String> {
+    if cfg!(target_os = "macos")
+        && let Some(bundle) = own_bundle()
+    {
+        return detach(
+            Command::new("open")
+                .arg("-n")
+                .arg(bundle)
+                .args(["--args", "--project"])
+                .arg(project),
+        );
+    }
+    let target = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+        .ok_or_else(|| "could not tell what to start".to_owned())?;
+    detach(Command::new(target).arg("--project").arg(project))
+}
+
 /// Runs a command to its end and reads its failure off standard error.
 fn run(command: &mut Command) -> Result<(), String> {
     let program = command.get_program().to_string_lossy().into_owned();

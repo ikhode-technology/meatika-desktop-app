@@ -36,6 +36,12 @@ pub enum TranscriptMsg {
     Select(i32, i32),
     /// Every word chosen.
     SelectAll,
+    /// A drag over the words ended; a click on one, when nothing was
+    /// dragged, takes the playhead to it.
+    Brushed {
+        /// Pressed and let go in one place.
+        clicked: bool,
+    },
     /// The playhead to this word.
     Seek(i32),
     /// The words chosen taken out of the video.
@@ -51,8 +57,33 @@ pub enum TranscriptMsg {
     },
     /// The word at this place written another way.
     Correct(i32, String),
-    /// The form captions are made with, over the transcript, or back.
-    Form(bool),
+    /// What the Captions page shows.
+    View(View),
+}
+
+/// What the Captions page shows, in the order the window counts them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    /// The words heard, as text.
+    Words,
+    /// The caption styles.
+    Styles,
+    /// How captions are made: which sound, how it is heard and laid.
+    Options,
+    /// A script typed instead of a voice heard.
+    Script,
+}
+
+impl View {
+    /// The view the window counts as `index`.
+    pub fn at(index: i32) -> View {
+        match index {
+            1 => View::Styles,
+            2 => View::Options,
+            3 => View::Script,
+            _ => View::Words,
+        }
+    }
 }
 
 /// One word, where it is said on the timeline.
@@ -86,7 +117,11 @@ pub struct Transcript {
     lane: Option<LaneId>,
     by_caption: bool,
     chosen: Option<(usize, usize)>,
-    pub form: bool,
+    /// The view asked for; none is the words once there are any, and the
+    /// styles to make them in before that.
+    pub view: Option<View>,
+    /// The words the drag under way is over.
+    over: std::collections::BTreeSet<usize>,
     read: std::cell::RefCell<Read>,
 }
 
@@ -239,6 +274,30 @@ impl Transcript {
         rows
     }
 
+    /// A word the drag under way came over, or left: the words chosen now,
+    /// first and last. Every word between those is, so a drag through a
+    /// silence or past a line's end leaves no holes.
+    pub fn brush(&mut self, word: usize, on: bool) -> Option<(usize, usize)> {
+        if on {
+            self.over.insert(word);
+        } else {
+            self.over.remove(&word);
+        }
+        self.chosen = self.over.first().copied().zip(self.over.last().copied());
+        self.chosen
+    }
+
+    /// The drag is over, and what it chose stays chosen.
+    pub fn brushed(&mut self) {
+        self.over.clear();
+    }
+
+    /// A drag begun: nothing is chosen but what it is over already.
+    pub fn brush_begun(&mut self) -> Option<(usize, usize)> {
+        self.chosen = self.over.first().copied().zip(self.over.last().copied());
+        self.chosen
+    }
+
     /// Applies one message.
     pub fn update(&mut self, msg: TranscriptMsg, studio: &mut Studio) {
         match msg {
@@ -248,9 +307,15 @@ impl Transcript {
                 self.chosen = None;
             }
             TranscriptMsg::ByCaption(on) => self.by_caption = on,
-            TranscriptMsg::Form(on) => self.form = on,
+            TranscriptMsg::View(view) => self.view = Some(view),
             TranscriptMsg::Select(a, b) => {
                 self.chosen = usize::try_from(a.min(b)).ok().zip(usize::try_from(a.max(b)).ok());
+            }
+            TranscriptMsg::Brushed { clicked } => {
+                self.brushed();
+                if clicked && let Some((word, _)) = self.chosen {
+                    self.update(TranscriptMsg::Seek(word as i32), studio);
+                }
             }
             TranscriptMsg::SelectAll => {
                 let count = self.read.borrow().words.len();
@@ -349,7 +414,7 @@ impl Transcript {
 
     /// Reads the transcript off the timeline and shows it. Called while
     /// the Captions page is up.
-    pub fn publish(&self, app: &crate::ui::App, studio: &Studio, running: bool) {
+    pub fn publish(&self, app: &crate::ui::App, studio: &Studio) {
         use slint::{ComponentHandle, ModelRc, VecModel};
         let page = app.global::<crate::ui::Transcript>();
         let (lanes, lane) = self.sounding(studio);
@@ -370,7 +435,8 @@ impl Transcript {
         );
         page.set_by_caption(self.by_caption);
         page.set_ready(!now.words.is_empty());
-        page.set_form(self.form || running);
+        let view = self.view.unwrap_or(if now.words.is_empty() { View::Styles } else { View::Words });
+        page.set_view(view as i32);
         let chosen = self.chosen.filter(|(_, b)| *b < now.words.len());
         page.set_from(chosen.map_or(-1, |(a, _)| a as i32));
         page.set_to(chosen.map_or(-1, |(_, b)| b as i32));
@@ -402,6 +468,8 @@ impl Transcript {
                         gap: true,
                         label: tf("transcript.gap", &[&format!("{:.1}", b - a)]).into(),
                         words: ModelRc::default(),
+                        next: now.words.iter().position(|word| word.start >= b - 1e-6).unwrap_or(now.words.len())
+                            as i32,
                     },
                     Block::Words(range) => TranscriptBlock {
                         gap: false,
@@ -424,6 +492,7 @@ impl Transcript {
                                 })
                                 .collect::<Vec<_>>(),
                         )),
+                        next: 0,
                     },
                 })
                 .collect::<Vec<_>>(),
@@ -498,6 +567,18 @@ mod tests {
         let gaps = [(0, 1.0, 3.0), (1, 5.0, 5.4)];
         assert_eq!(tightened(&gaps, 0.5, 0.2), vec![(1.1, 2.9)]);
         assert_eq!(tightened(&gaps, 0.0, 0.0), vec![(1.0, 3.0), (5.0, 5.4)]);
+    }
+
+    #[test]
+    fn a_drag_chooses_every_word_between_its_ends() {
+        let mut page = Transcript::default();
+        assert_eq!(page.brush(4, true), Some((4, 4)));
+        assert_eq!(page.brush(7, true), Some((4, 7)));
+        assert_eq!(page.brush(7, false), Some((4, 4)));
+        page.brushed();
+        assert_eq!(page.chosen, Some((4, 4)));
+        // The next one starts afresh.
+        assert_eq!(page.brush(1, true), Some((1, 1)));
     }
 
     #[test]

@@ -177,11 +177,11 @@ mod tests {
 
     #[test]
     fn locked_lanes_are_not_targets_even_when_only_one_unlocked_clip_remains() {
-        let (bench, ids) = placed(&[MediaKind::Audio, MediaKind::Audio], &[]);
+        let (mut bench, ids) = placed(&[MediaKind::Audio, MediaKind::Audio], &[]);
         let main = bench.main_lane().to_string();
         assert!(targets(bench.doc(), &ids, |lane| lane == main).is_empty());
-        let mut bench = bench;
-        let other = bench.lane(0);
+        bench.apply(&Command::AddTrack { bottom: true });
+        let other = bench.main_lane();
         let second: meatika_doc::model::ItemId = doc_view::parse(&ids[1]).unwrap();
         let start = bench.doc().items.get(second).unwrap().start;
         bench.apply(&Command::MoveClips {

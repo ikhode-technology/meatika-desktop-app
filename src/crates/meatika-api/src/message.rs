@@ -476,7 +476,7 @@ pub enum Request {
     /// frame's height), fontWeight, italic, textCase ("upper", "lower",
     /// "title"), underline, strikethrough, color, align, opacity,
     /// strokeWidth, strokeColor, shadow, background, backgroundRadius,
-    /// backgroundPaddingX, backgroundPaddingY, lineHeight, tracking,
+    /// backgroundPaddingX, backgroundPaddingY, lineHeight, tracking, wordSpacing,
     /// maxWidth, maxHeight, and `runs` - words of the content in a look
     /// of their own ({start, end} in characters, with color, fontWeight,
     /// italic, underline, strikethrough, fontScale, strokeColor). Colours

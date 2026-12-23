@@ -18,10 +18,10 @@ import { SourcePreview } from "source-preview.slint";
 import { Sounds, SoundList, VoiceList } from "audio-page.slint";
 import { GifShelf, Gifs } from "gif-shelf.slint";
 import { GraphicShelf } from "graphics-shelf.slint";
-import { CaptionsForm, CaptionsSheetData } from "../dialogs/captions.slint";
+import { CaptionsSheetData } from "../dialogs/captions.slint";
 import { SpeechForm } from "../dialogs/speech.slint";
 import { Button } from "../primitives/modal.slint";
-import { Transcript, TranscriptPage } from "transcript-page.slint";
+import { CaptionsPage } from "captions-page.slint";
 
 export { SourcePreview }
 
@@ -1610,11 +1610,8 @@ export component MediaPane inherits Rectangle {
     callback captions-text-edited(text: string);
     callback captions-model-changed(index: int);
     callback captions-language-changed(index: int);
-    callback captions-split-changed(index: int);
     callback captions-begin();
     callback captions-cancel();
-    callback captions-import-srt();
-    callback captions-export-srt();
 
     callback import-media();
     callback filter-changed(filter: MediaFilter);
@@ -2659,42 +2656,18 @@ export component MediaPane inherits Rectangle {
                 // The looks. Each card is a title in that look, placed at
                 // the playhead on a click or dragged onto a lane; a preset
                 // that brings a font installs it on the way.
-                if root.tab == 9 && Transcript.ready && !Transcript.form: TranscriptPage {
+                if root.tab == 9: CaptionsPage {
                     fill-height: pages.height;
-                }
-                if root.tab == 9 && !(Transcript.ready && !Transcript.form): VerticalLayout {
-                    padding-top: 4px;
-                    if Transcript.ready && !root.captions.running: HorizontalLayout {
-                        alignment: start;
-                        padding-left: 8px;
-                        height: 32px;
-                        Button {
-                            label: I18n.t("transcript.back");
-                            glyph: Glyph.chevron-left;
-                            ghost: true;
-                            clicked => { Transcript.form-changed(false); }
-                        }
-                    }
-                    CaptionsForm {
-                        // The list is the inspector's while this page is up.
-                        with-list: false;
-                        horizontal-stretch: 1;
-                        fill-height: Math.max(0px, pages.height
-                            - (Transcript.ready && !root.captions.running ? 36px : 4px));
-                        data: root.captions;
-                        models: root.caption-models;
-                        languages: root.caption-languages;
-                        voice-toggled(on) => { root.captions-voice-toggled(on); }
-                        source-changed(index) => { root.captions-source-changed(index); }
-                        text-edited(text) => { root.captions-text-edited(text); }
-                        model-changed(index) => { root.captions-model-changed(index); }
-                        language-changed(index) => { root.captions-language-changed(index); }
-                        split-changed(index) => { root.captions-split-changed(index); }
-                        begin => { root.captions-begin(); }
-                        cancel => { root.captions-cancel(); }
-                        import-srt => { root.captions-import-srt(); }
-                        export-srt => { root.captions-export-srt(); }
-                    }
+                    data: root.captions;
+                    models: root.caption-models;
+                    languages: root.caption-languages;
+                    voice-toggled(on) => { root.captions-voice-toggled(on); }
+                    source-changed(index) => { root.captions-source-changed(index); }
+                    text-edited(text) => { root.captions-text-edited(text); }
+                    model-changed(index) => { root.captions-model-changed(index); }
+                    language-changed(index) => { root.captions-language-changed(index); }
+                    begin => { root.captions-begin(); }
+                    cancel => { root.captions-cancel(); }
                 }
                 if root.tab == 10: HorizontalLayout {
                     padding-top: 4px;

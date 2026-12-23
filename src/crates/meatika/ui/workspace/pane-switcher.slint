@@ -422,6 +422,51 @@ export component PaneSwitcher inherits Rectangle {
     }
 }
 
+// "Reset layout": every panel back where the editor first opens with it.
+component ResetRow inherits Rectangle {
+    callback chosen();
+
+    height: 26px;
+
+    Rectangle {
+        x: 4px;
+        y: 0;
+        width: parent.width - 8px;
+        height: parent.height;
+        border-radius: Theme.r-sm;
+        background: touch.has-hover ? Theme.field-hover : Colors.transparent;
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 8px;
+
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    glyph: Glyph.reset;
+                    size: 13px;
+                    tint: Theme.fg-muted;
+                }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: I18n.t("paneSwitcher.resetLayout");
+                color: Theme.fg;
+                font-size: Theme.fs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.chosen(); }
+        }
+    }
+}
+
 // "Add a panel", for the window's own top-right corner.
 //
 // The same list as a seat's own dropdown, minus the tick and the remove row:
@@ -431,11 +476,14 @@ export component PaneSwitcher inherits Rectangle {
 // manager places a new window.
 export component AddPaneButton inherits Rectangle {
     callback added(kind: PaneKind);
+    /// Every panel back where the editor first opens with it.
+    callback reset();
 
     property <length> menu-w: 168px;
-    /// Six view rows and the surface's padding; held to the room under the
+    /// Six view rows, the rule and the row that resets, and the surface's
+    /// padding; held to the room under the
     /// button the way the seat's own menu is.
-    property <length> list-h: 6 * 26px + 8px;
+    property <length> list-h: 7 * 26px + 9px + 8px;
     property <length> menu-h: Math.min(root.list-h, Math.max(3 * 26px + 8px,
         Panes.room-below(root.absolute-position.y + root.height + 4px)));
 
@@ -514,6 +562,12 @@ export component AddPaneButton inherits Rectangle {
                     SwitchRow {
                         kind: PaneKind.timeline;
                         chosen => { menu.close(); root.added(PaneKind.timeline); }
+                    }
+
+                    SwitchDivider { }
+
+                    ResetRow {
+                        chosen => { menu.close(); root.reset(); }
                     }
                 }
             }

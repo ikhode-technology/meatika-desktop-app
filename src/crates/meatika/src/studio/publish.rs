@@ -80,6 +80,13 @@ impl Studio {
     /// save changes. The autosave publishes only this - a whole publish a
     /// second and a half after every edit was all cost (#622).
     pub fn publish_status(&self, app: &App) {
+        app.set_update_version(
+            self.settings
+                .newer
+                .map(|version| version.to_string())
+                .unwrap_or_default()
+                .into(),
+        );
         app.set_project_status(
             if self.dirty {
                 "unsaved changes"
@@ -127,6 +134,17 @@ impl Studio {
                 });
             },
         );
+    }
+
+    /// The panels, the navigation and the AI column as a first launch has
+    /// them, whichever dock is showing.
+    pub fn reset_layout(&mut self) {
+        let (wide, compact) = (crate::dock::default_dock(), crate::dock::compact_dock());
+        (self.dock, self.dock_aside) = if self.compact { (compact, wide) } else { (wide, compact) };
+        self.speech_from_dock();
+        self.prefs.nav_open = false;
+        self.prefs.save(&self.host.dirs);
+        self.remember_layout_soon();
     }
 
     /// Writes the docks and the window's size into the settings, when they
@@ -195,12 +213,7 @@ impl Studio {
         if width > SEAT_GAP * 2.0 && height > SEAT_GAP * 2.0 {
             lay_out(
                 &self.dock,
-                (
-                    SEAT_GAP,
-                    SEAT_GAP,
-                    width - 2.0 * SEAT_GAP,
-                    height - 2.0 * SEAT_GAP,
-                ),
+                (0.0, 0.0, width, height),
                 &mut out,
             );
         }
@@ -365,7 +378,7 @@ impl Studio {
                         fade_out: doc_view::dur_secs(clip.sound.fade_out) as f32,
                         volume: clip.sound.volume.value as f32,
                         text_body: doc_view::title(clip)
-                            .map(|text| text.content.as_str())
+                            .map(|text| crate::panes::captions::flat(&text.content))
                             .unwrap_or_default()
                             .into(),
                         wave: wave.0,

@@ -932,8 +932,8 @@ pub enum Command {
     },
 
     // ----- Timelines -----
-    /// `addTimeline`: a sequence of four lanes, "Timeline N" after the
-    /// highest in use, in the frame of the one showing, shown in a tab
+    /// `addTimeline`: a sequence of two lanes, the sound's and the
+    /// picture's over it, "Timeline N" after the highest in use, in the frame of the one showing, shown in a tab
     /// of its own. Answers with the sequence.
     AddTimeline,
     /// `removeTimeline`: a sequence with its lanes and clips; the tab

@@ -137,6 +137,11 @@ pub enum SettingsMsg {
     },
     /// The Version page asks GitHub for the releases.
     CheckUpdates,
+    /// The notice of a newer release was pressed: the page that installs
+    /// it.
+    OpenUpdate,
+    /// The notice was put away.
+    DismissUpdate,
     /// The releases, newest first, or why they could not be had.
     UpdatesFetched(Result<Vec<Release>, String>),
     /// A release picked from the Version page's list.
@@ -316,6 +321,8 @@ pub struct SettingsPane {
     /// What the Version page says under the version: looking, up to date,
     /// a newer release, or why it could not look.
     pub update_status: String,
+    /// A release newer than this one, until its notice is answered.
+    pub newer: Option<Version>,
     /// GitHub has been asked and has not answered yet.
     pub checking: bool,
     /// GitHub has answered this run: the page asks once when it is opened,
@@ -542,7 +549,7 @@ impl SettingsPane {
                     Ok(file) => {
                         log::info!("settings: Meatika added to {} in {}", app.name(), file.display());
                         studio.notify(&tf("connectAi.done", &[&app.name()]), false);
-                        studio.ai_chat.look_again();
+                        studio.ai_agent.look_again();
                         self.let_ai_in(studio);
                     }
                     Err(why) => {
@@ -701,13 +708,26 @@ impl SettingsPane {
                 self.refresh(studio);
             }
             SettingsMsg::CheckUpdates => self.check_updates(),
+            SettingsMsg::OpenUpdate => {
+                self.newer = None;
+                self.version_choice = 0;
+                self.update(SettingsMsg::Open, studio);
+                self.update(SettingsMsg::PageChanged(VERSION_PAGE), studio);
+            }
+            SettingsMsg::DismissUpdate => self.newer = None,
             SettingsMsg::UpdatesFetched(result) => {
                 self.checking = false;
                 match result {
                     Ok(releases) => {
                         self.checked = true;
                         let current = Version::current();
-                        self.update_status = match updates::standing(current, &releases) {
+                        let standing = updates::standing(current, &releases);
+                        self.newer = match &standing {
+                            // Not over the page that says so already.
+                            Standing::Behind(newer) if !self.open => Some(*newer),
+                            _ => None,
+                        };
+                        self.update_status = match standing {
                             Standing::Latest => tf("settings.upToDate", &[&current]),
                             Standing::Behind(newer) => {
                                 tf("settings.updateAvailable", &[&newer, &current])
@@ -1442,6 +1462,10 @@ impl SettingsPane {
                 None => String::new(),
             }
             .into(),
+            is_current: self
+                .releases
+                .get(self.version_choice)
+                .is_none_or(|release| release.version == Version::current()),
             can_install: self.install.is_none()
                 && !self.releases.is_empty()
                 && updates::installed_as().is_ok(),

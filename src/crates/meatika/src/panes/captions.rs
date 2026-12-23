@@ -35,6 +35,7 @@ use crate::doc_view::{self, Kind};
 use crate::srt;
 use meatika_host::caption_styles::CaptionPackage;
 use meatika_host::captions::{Layout, LayoutChange};
+use meatika_host::spacing::spaced;
 use meatika_speech::JobStage;
 use meatika_speech::transcribe::Segment;
 use meatika_speech::words::captions;
@@ -75,8 +76,6 @@ pub enum CaptionsMsg {
     /// Row in the language list: 0 is "Auto-detect", then
     /// [`meatika_speech::transcribe::LANGUAGES`] in its order.
     LanguageChanged(i32),
-    /// Row in the words-on-screen choice: see [`CaptionsPane::split`].
-    SplitChanged(i32),
     /// Run the pass the sheet describes.
     Begin,
     Cancel,
@@ -189,6 +188,11 @@ pub enum CaptionsMsg {
     RowDelete(ItemId),
     /// The Content tab's Segmentation: 0 auto, 1 phrase, 2 word.
     Segment(i32),
+    /// How many words a line of every caption holds; 0 as the style lays
+    /// them. Captions made later take it too.
+    WordsPerLine(i32),
+    /// A space put between the words of a language that writes none.
+    SpaceWords,
     /// The Content tab's Punctuation: false keeps it, true takes it out.
     StripPunctuation,
     /// The Content tab's Capitalization: upper case, or as written.
@@ -516,9 +520,6 @@ pub struct CaptionsPane {
     /// `Preferences::caption_language`, so a person who captions in
     /// Indonesian says so once. An English-only model ignores it.
     pub language: Option<String>,
-    /// How heard words are laid on screen: 0 as the style lays them, 1 a
-    /// short line, 2 two lines, 3 one word.
-    pub split: usize,
     pub running: bool,
     /// How far the running transcription looks.
     pub pace: Pace,
@@ -719,7 +720,6 @@ impl CaptionsPane {
                 studio.prefs.caption_language = self.language.clone();
                 studio.prefs.save(&studio.host.dirs);
             }
-            CaptionsMsg::SplitChanged(index) => self.split = (index.max(0) as usize).min(3),
             CaptionsMsg::Begin => {
                 if self.from_voice {
                     self.run_sound(studio);
@@ -750,9 +750,10 @@ impl CaptionsPane {
                             return;
                         };
                         confirm_spelling(&mut segments, &self.spelling);
+                        space_segments(&mut segments);
                         // Each caption with its words timed, where they
                         // were heard.
-                        let layout = caption_layout(studio, self.split);
+                        let layout = caption_layout(studio);
                         let heard: Vec<Heard> = in_split(segments, layout)
                             .into_iter()
                             .map(|segment| Heard {
@@ -843,7 +844,8 @@ impl CaptionsPane {
                 if let Some(row) = list_rows(studio).into_iter().find(|row| row.id == item) {
                     if text.trim().is_empty() {
                         edit_captions(studio, vec![CaptionEdit::Delete { items: vec![item] }]);
-                    } else if text != row.text {
+                    } else if text.trim() != flat(&row.text) {
+                        let text = with_breaks(&row.text, text.trim());
                         edit_captions(studio, vec![CaptionEdit::SetText { item, text }]);
                     }
                 }
@@ -926,7 +928,7 @@ impl CaptionsPane {
                 studio.prefs.save(&studio.host.dirs);
                 self.restyle(studio, &id);
             }
-            CaptionsMsg::GroupChanged(group) => self.group = group.clamp(0, 4),
+            CaptionsMsg::GroupChanged(group) => self.group = group.clamp(0, 3),
             CaptionsMsg::ApplyAllToggled(on) => self.selected_only = !on,
             CaptionsMsg::Translate(index) => {
                 let Some((code, _)) = usize::try_from(index)
@@ -1002,7 +1004,7 @@ impl CaptionsPane {
                         Some(Cue {
                             start,
                             len: (end - start).to_len()?,
-                            words,
+                            words: spaced(&words),
                             times: Vec::new(),
                             heard: None,
                         })
@@ -1109,6 +1111,38 @@ impl CaptionsPane {
                 edit_captions(studio, vec![CaptionEdit::Delete { items: vec![item] }]);
             }
             CaptionsMsg::Segment(mode) => self.segment(studio, mode),
+            CaptionsMsg::WordsPerLine(words) => {
+                let words = words.clamp(0, 12) as u32;
+                studio.prefs.caption_words_per_line = (words > 0).then_some(words);
+                studio.prefs.save(&studio.host.dirs);
+                let layout = caption_layout(studio);
+                let edits: Vec<CaptionEdit> = list_rows(studio)
+                    .into_iter()
+                    .filter_map(|row| {
+                        let text = in_lines(&row.text, layout);
+                        (text != row.text).then_some(CaptionEdit::SetText { item: row.id, text })
+                    })
+                    .collect();
+                if !edits.is_empty() {
+                    edit_captions(studio, edits);
+                }
+            }
+            CaptionsMsg::SpaceWords => {
+                let edits: Vec<CaptionEdit> = list_rows(studio)
+                    .into_iter()
+                    .filter_map(|row| {
+                        let text = spaced(&row.text);
+                        (text != row.text).then_some(CaptionEdit::SetText { item: row.id, text })
+                    })
+                    .collect();
+                let count = edits.len();
+                if count == 0 {
+                    studio.notify(&t("captionContent.alreadySpaced"), false);
+                } else {
+                    edit_captions(studio, edits);
+                    studio.notify(&tf("captionContent.spacedCount", &[&count]), false);
+                }
+            }
             CaptionsMsg::StripPunctuation => {
                 let edits: Vec<CaptionEdit> = list_rows(studio)
                     .into_iter()
@@ -1239,7 +1273,8 @@ impl CaptionsPane {
                 let Some(Content::Title(own)) = doc.items.get(item).map(|i| &i.content) else {
                     continue;
                 };
-                let look = CaptionLook::of(&title, 0.0);
+                let mut look = CaptionLook::of(&title, 0.0);
+                look.title.word_spacing = own.word_spacing;
                 commands.push(Command::UpdateClip {
                     item,
                     patch: ItemPatch {
@@ -1265,14 +1300,15 @@ impl CaptionsPane {
                 }
             }
             for lane in lanes {
-                let offset_y = doc
-                    .lanes
-                    .get(lane)
-                    .and_then(|l| l.captions.as_ref())
-                    .map_or(self.look().0, |look| look.offset_y);
+                let held = doc.lanes.get(lane).and_then(|l| l.captions.as_ref());
+                let offset_y = held.map_or(self.look().0, |look| look.offset_y);
+                let mut look = CaptionLook::of(&title, offset_y).with_motion(style.motion.clone());
+                // How far apart the words stand is the language's, not the
+                // style's: it stays.
+                look.title.word_spacing = held.map_or(0.0, |look| look.title.word_spacing);
                 commands.push(Command::SetCaptionLook {
                     lane,
-                    look: Some(CaptionLook::of(&title, offset_y).with_motion(style.motion.clone())),
+                    look: Some(look),
                 });
             }
         }
@@ -1309,10 +1345,12 @@ impl CaptionsPane {
         let commands: Vec<Command> = lanes
             .into_iter()
             .filter_map(|lane| {
-                let offset_y = doc.lanes.get(lane)?.captions.as_ref()?.offset_y;
+                let held = doc.lanes.get(lane)?.captions.as_ref()?;
+                let mut look = CaptionLook::of(&title, held.offset_y).with_motion(style.motion.clone());
+                look.title.word_spacing = held.title.word_spacing;
                 Some(Command::SetCaptionLook {
                     lane,
-                    look: Some(CaptionLook::of(&title, offset_y).with_motion(style.motion.clone())),
+                    look: Some(look),
                 })
             })
             .collect();
@@ -1414,7 +1452,7 @@ impl CaptionsPane {
                 id: row.id.to_string().into(),
                 index: index as i32,
                 time: caption_time(row.start).into(),
-                text: row.text.as_str().into(),
+                text: flat(&row.text).into(),
                 selected: self.list_selected.contains(&row.id),
             })
             .collect()
@@ -1437,7 +1475,7 @@ impl CaptionsPane {
                     "captions: reading the subtitles in {} failed: {error}; no captions were placed",
                     crate::studio::file_name_of(&path.to_string_lossy())
                 );
-                self.message = tf("captions.couldNotReadSubtitles", &[&error]);
+                studio.notify(&tf("captions.couldNotReadSubtitles", &[&error]), true);
                 return;
             }
         };
@@ -1453,7 +1491,7 @@ impl CaptionsPane {
             .map(|command| meatika_host::captions::moving(command, &motion))
             .collect();
         if commands.is_empty() {
-            self.message = t("captions.noSubtitlesInFile");
+            studio.notify(&t("captions.noSubtitlesInFile"), true);
             return;
         }
         self.open = false;
@@ -1472,7 +1510,7 @@ impl CaptionsPane {
     /// the phone to put where its file manager shows it.
     fn ask_export_srt(&mut self, studio: &mut Studio) {
         if export_lane(studio).is_none() {
-            self.message = t("captions.noCaptionsToExport");
+            studio.notify(&t("captions.noCaptionsToExport"), true);
             return;
         }
         let name = format!("{}.srt", file_stem(studio));
@@ -1511,7 +1549,7 @@ impl CaptionsPane {
     /// where.
     fn export_srt(&mut self, studio: &mut Studio, path: &Path) {
         let Some(lane) = export_lane(studio) else {
-            self.message = t("captions.noCaptionsToExport");
+            studio.notify(&t("captions.noCaptionsToExport"), true);
             return;
         };
         let cues = srt::title_cues(studio.doc(), Some(lane.lane));
@@ -1540,7 +1578,7 @@ impl CaptionsPane {
                 "captions: writing the subtitles to {} failed: {error}; nothing was exported",
                 crate::studio::file_name_of(&path.to_string_lossy())
             );
-            self.message = tf("captions.couldNotWriteSubtitles", &[&error]);
+            studio.notify(&tf("captions.couldNotWriteSubtitles", &[&error]), true);
             return;
         }
         log::info!(
@@ -1657,6 +1695,7 @@ impl CaptionsPane {
     /// The script as titles, one after another from the playhead.
     fn run_script(&mut self, studio: &mut Studio) {
         let lines = script_captions(&self.text);
+        self.transcript.view = None;
         if lines.is_empty() {
             self.message = t("captions.nothingToCaptionYet");
             return;
@@ -1795,7 +1834,7 @@ impl CaptionsPane {
             return;
         };
         self.open = false;
-        self.transcript.form = false;
+        self.transcript.view = None;
         self.message.clear();
         log::info!(
             "captions: placed {count} captions from {} of {} clips",
@@ -1999,7 +2038,6 @@ impl CaptionsPane {
                 language_row(self.language.as_deref()) as i32
             },
             language_fixed: english_only,
-            split: self.split as i32,
             running: self.running,
             progress: before + share * self.pace.floor,
             ceiling: before + share * self.pace.ceiling,
@@ -2320,17 +2358,18 @@ fn card_motion(studio: &Studio) -> meatika_doc::model::Motion {
 }
 
 /// How heard words are laid on screen: the picked style's layout - a
-/// short line for a text preset - or the one the sheet's words-on-screen
-/// row picks over it.
-fn caption_layout(studio: &Studio, row: usize) -> Layout {
+/// short line for a text preset - with as many words a line as were asked
+/// for.
+fn caption_layout(studio: &Studio) -> Layout {
     let base = picked_style(studio).map_or(Layout::SHORT, |style| style.layout);
-    let over = match row {
-        1 => Layout::SHORT,
-        2 => Layout::TWO_LINES,
-        3 => Layout::ONE_WORD,
-        _ => return base,
-    };
-    base.with(LayoutChange::of(over))
+    match studio.prefs.caption_words_per_line {
+        // A word a line is a word a screen, not a column of them.
+        Some(1) => base.with(LayoutChange::of(Layout::ONE_WORD)),
+        words_per_line => base.with(LayoutChange {
+            words_per_line,
+            ..LayoutChange::default()
+        }),
+    }
 }
 
 /// The lines heard laid out afresh in `layout`: each run of lines that
@@ -2381,7 +2420,8 @@ const CAPTION_CHARS: usize = 42;
 /// within a paragraph a sentence is a caption, and a long sentence wraps
 /// at its words.
 fn script_captions(text: &str) -> Vec<(String, f64)> {
-    text.lines()
+    spaced(text)
+        .lines()
         .flat_map(sentences)
         .flat_map(|sentence| wrap_caption(&sentence))
         .map(|line| {
@@ -2556,6 +2596,95 @@ fn unpunctuated(text: &str) -> String {
         .join(" ")
 }
 
+/// A caption's words on one line, as its clip and the caption list show them: where
+/// its lines break is how it is laid on screen, and not part of its words.
+pub fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `new` words broken into lines where `old` was: after as many words.
+fn with_breaks(old: &str, new: &str) -> String {
+    let mut breaks = Vec::new();
+    let mut count = 0;
+    for line in old.lines() {
+        count += line.split_whitespace().count();
+        breaks.push(count);
+    }
+    breaks.pop();
+    broken(new, |index| breaks.contains(&index))
+}
+
+/// The words of `text`, a line break before each word `starts` names and a
+/// space before every other.
+fn broken(text: &str, starts: impl Fn(usize) -> bool) -> String {
+    let mut out = String::new();
+    for (index, word) in text.split_whitespace().enumerate() {
+        if index > 0 {
+            out.push(if starts(index) { '\n' } else { ' ' });
+        }
+        out.push_str(word);
+    }
+    out
+}
+
+/// A caption's words in lines as `layout` has them: so many words a line,
+/// or as many as its characters hold, the lines as even as can be.
+fn in_lines(text: &str, layout: Layout) -> String {
+    if let Some(most) = layout.words_per_line {
+        let most = most.max(1) as usize;
+        return broken(text, |index| index % most == 0);
+    }
+    let words: Vec<usize> = text.split_whitespace().map(|word| word.chars().count()).collect();
+    let whole: usize = words.iter().sum::<usize>() + words.len().saturating_sub(1);
+    let lines = whole.div_ceil(layout.chars_per_line.max(1) as usize).max(1);
+    let mut starts = Vec::new();
+    let mut said = 0;
+    for (index, word) in words.iter().enumerate() {
+        // The next line begins at the word nearest its even share.
+        let line = starts.len() + 1;
+        if line < lines && index > 0 && said + word / 2 >= whole * line / lines {
+            starts.push(index);
+        }
+        said += word + 1;
+    }
+    broken(text, |index| starts.contains(&index))
+}
+
+/// The words heard set apart where their language runs them together: each
+/// a word of its own, with its share of the time by how long it is written.
+fn space_segments(segments: &mut [Segment]) {
+    for segment in segments {
+        if !meatika_host::spacing::has_khmer(&segment.text) {
+            continue;
+        }
+        segment.text = spaced(&segment.text);
+        segment.words = std::mem::take(&mut segment.words)
+            .into_iter()
+            .flat_map(|word| {
+                let apart = spaced(&word.text);
+                let pieces: Vec<&str> = apart.split_whitespace().collect();
+                let letters: usize = pieces.iter().map(|piece| piece.chars().count()).sum();
+                let long = (word.end - word.start) / letters.max(1) as f64;
+                let mut at = word.start;
+                pieces
+                    .into_iter()
+                    .map(|piece| {
+                        let start = at;
+                        at += long * piece.chars().count() as f64;
+                        meatika_speech::words::Word {
+                            start,
+                            end: at,
+                            text: piece.to_owned(),
+                            confidence: word.confidence,
+                            keyword: word.keyword,
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+    }
+}
+
 fn edit_captions(studio: &mut Studio, edits: Vec<CaptionEdit>) {
     studio.apply(Command::EditCaptions { edits });
 }
@@ -2611,6 +2740,45 @@ mod tests {
     }
 
     #[test]
+    fn a_caption_edited_as_one_line_keeps_where_its_lines_break() {
+        assert_eq!(flat("one two\nthree"), "one two three");
+        assert_eq!(with_breaks("one two\nthree", "one 2 three four"), "one 2\nthree four");
+        assert_eq!(with_breaks("one two\nthree", "one"), "one");
+        assert_eq!(with_breaks("one two", "one two three"), "one two three");
+    }
+
+    #[test]
+    fn lines_hold_so_many_words_or_as_many_as_fit() {
+        let three = Layout { words_per_line: Some(3), ..Layout::SHORT };
+        assert_eq!(in_lines("a b c d e f g", three), "a b c\nd e f\ng");
+        assert_eq!(in_lines("a b\nc", Layout::SHORT), "a b c");
+        let narrow = Layout { chars_per_line: 12, ..Layout::SHORT };
+        assert_eq!(in_lines("one two three four", narrow), "one two\nthree four");
+    }
+
+    #[test]
+    fn khmer_heard_or_written_has_its_words_set_apart() {
+        let mut heard = vec![Segment {
+            start: 0.0,
+            end: 2.0,
+            text: "ខ្ញុំទៅសាលារៀន".to_owned(),
+            words: vec![meatika_speech::words::Word {
+                start: 0.0,
+                end: 2.0,
+                text: "ខ្ញុំទៅសាលារៀន".to_owned(),
+                confidence: 1.0,
+                keyword: false,
+            }],
+        }];
+        space_segments(&mut heard);
+        assert_eq!(heard[0].text, "ខ្ញុំ ទៅ សាលារៀន");
+        let words: Vec<&str> = heard[0].words.iter().map(|word| word.text.as_str()).collect();
+        assert_eq!(words, ["ខ្ញុំ", "ទៅ", "សាលារៀន"]);
+        assert!((heard[0].words[2].end - 2.0).abs() < 1e-9);
+        assert_eq!(spoken_lines("ខ្ញុំទៅសាលារៀន", 3.0)[0].words.len(), 3);
+    }
+
+    #[test]
     fn punctuation_comes_off_the_ends_of_words_only() {
         assert_eq!(super::unpunctuated("Hello, everyone — don't stop!"), "Hello everyone don't stop");
         assert_eq!(super::unpunctuated("well-known, right?"), "well-known right");
@@ -2635,7 +2803,7 @@ mod tests {
         assert!(!super::ends_sentence("Today, we will talk"));
     }
 
-    use super::{every_row, newly_selected, script_captions, source_label, within};
+    use super::*;
 
     /// A file's cues land as one edit, a short one and a two-line one
     /// kept as they were, and the captions written out read back as the

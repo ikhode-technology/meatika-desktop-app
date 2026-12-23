@@ -491,7 +491,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }
     let dark = studio.prefs.dark.unwrap_or(true);
     app.global::<Theme>().set_dark(dark);
-    app.set_nav_wanted(!studio.prefs.nav_folded);
+    app.set_nav_wanted(studio.prefs.nav_open);
     motion_tiles::install(&app);
     // Windows puts a dialog's OK before its Cancel; macOS and Linux after.
     app.global::<Theme>().set_ok_first(cfg!(windows));
@@ -623,6 +623,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             .studio
             .borrow_mut()
             .handle(Msg::Account(AccountMsg::Recall));
+        // Whether a newer release is out, so the window can say so.
+        shell
+            .studio
+            .borrow_mut()
+            .handle(Msg::Settings(SettingsMsg::CheckUpdates));
     }
 
     // Handed over once, here, and never replaced: a fresh model is a reset,
@@ -972,7 +977,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
 
     // ── the main navigation ──
     app.on_nav_toggled(on_window!(|state, open: bool| {
-        state.prefs.nav_folded = !open;
+        state.prefs.nav_open = open;
         state.prefs.save(&state.host.dirs);
     }));
 
@@ -1036,8 +1041,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_start_forget_recent(on_window!(|state, path: SharedString| {
         state.handle(Msg::Start(StartMsg::ForgetRecent(path.to_string())));
     }));
-    app.on_start_reveal_recent(on_window!(|state, path: SharedString| {
-        state.handle(Msg::Start(StartMsg::RevealRecent(path.to_string())));
+    app.on_start_project_action(on_window!(|state, path: SharedString, action: SharedString| {
+        state.handle(Msg::Start(StartMsg::ProjectAction {
+            path: path.to_string(),
+            action: action.to_string(),
+        }));
     }));
     app.on_start_search_edited(on_window!(|state, query: SharedString| {
         state.handle(Msg::Start(StartMsg::SearchEdited(query.to_string())));
@@ -1113,6 +1121,15 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             add_pane(&mut state, PaneKind::Keyframes);
         }
     }));
+    // Every panel back where the editor first opens with it.
+    app.on_layout_reset(|| {
+        Shell::with(|shell, app| {
+            shell.studio.borrow_mut().reset_layout();
+            app.set_nav_wanted(false);
+            app.global::<crate::ui::AiAgent>().set_shown(false);
+            shell.studio.borrow().publish(&app, &shell.models);
+        });
+    });
     editor.on_dock_remove(on_window!(|state, seat: i32| {
         let Some(path) = state.dock.leaf_path(seat.max(0) as usize) else {
             return;
@@ -1842,8 +1859,33 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             page.on_correct(on_window!(|state, index: i32, text: SharedString| {
                 state.handle(Msg::Captions(M::Transcript(T::Correct(index, text.to_string()))));
             }));
-            page.on_form_changed(on_window!(|state, on: bool| {
-                state.handle(Msg::Captions(M::Transcript(T::Form(on))));
+            page.on_view_changed(on_window!(|state, view: i32| {
+                let view = crate::panes::transcript::View::at(view);
+                state.handle(Msg::Captions(M::Transcript(T::View(view))));
+            }));
+            // A drag over the words says so word by word, dozens at once:
+            // the words chosen are shown here, and the window is published
+            // once, when the drag ends.
+            fn chosen(app: &App, words: Option<(usize, usize)>) {
+                let page = app.global::<crate::ui::Transcript>();
+                page.set_from(words.map_or(-1, |(a, _)| a as i32));
+                page.set_to(words.map_or(-1, |(_, b)| b as i32));
+            }
+            page.on_brush_begun(|| {
+                Shell::with(|shell, app| {
+                    let mut state = shell.studio.borrow_mut();
+                    chosen(&app, state.captions.transcript.brush_begun());
+                });
+            });
+            page.on_brush(|index, on| {
+                Shell::with(|shell, app| {
+                    let mut state = shell.studio.borrow_mut();
+                    let word = usize::try_from(index).unwrap_or(0);
+                    chosen(&app, state.captions.transcript.brush(word, on));
+                });
+            });
+            page.on_brush_ended(on_window!(|state, clicked: bool| {
+                state.handle(Msg::Captions(M::Transcript(T::Brushed { clicked })));
             }));
         }
         list.on_row_deleted(on_window!(|state, id: SharedString| {
@@ -1853,6 +1895,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         }));
         list.on_segment(on_window!(|state, mode: i32| {
             state.handle(Msg::Captions(M::Segment(mode)));
+        }));
+        list.on_words_per_line_changed(on_window!(|state, words: i32| {
+            state.handle(Msg::Captions(M::WordsPerLine(words)));
+        }));
+        list.on_space_words(on_window!(|state| {
+            state.handle(Msg::Captions(M::SpaceWords));
         }));
         list.on_strip_punctuation(on_window!(|state| {
             state.handle(Msg::Captions(M::StripPunctuation));
@@ -2582,6 +2630,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_rename_dismissed(on_window!(|state| {
         state.renaming = None;
+        state.renaming_project = None;
     }));
     app.on_rename_done(on_window!(|state, name: SharedString| {
         state.rename_media(&name);
@@ -2866,30 +2915,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         )));
     }));
     {
-        use crate::panes::ai_chat::ChatMsg as C;
-        let chat = app.global::<crate::ui::AiChat>();
-        chat.on_send(on_window!(|state, text: SharedString| {
-            state.handle(Msg::AiChat(C::Send(text.to_string())));
-        }));
-        chat.on_stop(on_window!(|state| {
-            state.handle(Msg::AiChat(C::Stop));
-        }));
-        chat.on_clear(on_window!(|state| {
-            state.handle(Msg::AiChat(C::Clear));
-        }));
-        chat.on_provider_changed(on_window!(|state, index: i32| {
-            state.handle(Msg::AiChat(C::Provider(index)));
-        }));
-        chat.on_model_edited(on_window!(|state, text: SharedString| {
-            state.handle(Msg::AiChat(C::Model(text.to_string())));
-        }));
-        chat.on_key_edited(on_window!(|state, text: SharedString| {
-            state.handle(Msg::AiChat(C::Key(text.to_string())));
-        }));
-        chat.on_let_in(on_window!(|state| {
+        let agent = app.global::<crate::ui::AiAgent>();
+        agent.on_let_in(on_window!(|state| {
             state.handle(Msg::Settings(SettingsMsg::LetAiIn));
         }));
-        chat.on_connect(on_window!(|state, index: i32| {
+        agent.on_connect(on_window!(|state, index: i32| {
             state.handle(Msg::Settings(crate::panes::settings::SettingsMsg::ConnectAi(index)));
         }));
     }
@@ -2923,6 +2953,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_settings_server_revert(on_window!(|state| {
         state.handle(Msg::Settings(SettingsMsg::ServerRevert));
+    }));
+    app.on_update_opened(on_window!(|state| {
+        state.handle(Msg::Settings(SettingsMsg::OpenUpdate));
+    }));
+    app.on_update_dismissed(on_window!(|state| {
+        state.handle(Msg::Settings(SettingsMsg::DismissUpdate));
     }));
     app.on_settings_check_updates(on_window!(|state| {
         state.handle(Msg::Settings(SettingsMsg::CheckUpdates));
@@ -3032,20 +3068,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_captions_language_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Captions(CaptionsMsg::LanguageChanged(index)));
     }));
-    app.on_captions_split_changed(on_window!(|state, index: i32| {
-        state.handle(Msg::Captions(CaptionsMsg::SplitChanged(index)));
-    }));
     app.on_captions_begin(on_window!(|state| {
         state.handle(Msg::Captions(CaptionsMsg::Begin));
     }));
     app.on_captions_cancel(on_window!(|state| {
         state.handle(Msg::Captions(CaptionsMsg::Cancel));
-    }));
-    app.on_captions_import_srt(on_window!(|state| {
-        state.handle(Msg::Captions(CaptionsMsg::ImportSrt));
-    }));
-    app.on_captions_export_srt(on_window!(|state| {
-        state.handle(Msg::Captions(CaptionsMsg::ExportSrt));
     }));
     // The same answers from the library's Captions page, on a desk.
     editor.on_captions_shown(on_window!(|state, shown: bool| {
@@ -3066,20 +3093,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_captions_language_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Captions(CaptionsMsg::LanguageChanged(index)));
     }));
-    editor.on_captions_split_changed(on_window!(|state, index: i32| {
-        state.handle(Msg::Captions(CaptionsMsg::SplitChanged(index)));
-    }));
     editor.on_captions_begin(on_window!(|state| {
         state.handle(Msg::Captions(CaptionsMsg::Begin));
     }));
     editor.on_captions_cancel(on_window!(|state| {
         state.handle(Msg::Captions(CaptionsMsg::Cancel));
-    }));
-    editor.on_captions_import_srt(on_window!(|state| {
-        state.handle(Msg::Captions(CaptionsMsg::ImportSrt));
-    }));
-    editor.on_captions_export_srt(on_window!(|state| {
-        state.handle(Msg::Captions(CaptionsMsg::ExportSrt));
     }));
     app.global::<Speech>().on_closed(on_window!(|state| {
         state.handle(Msg::Speech(SpeechMsg::Close));
@@ -3183,42 +3201,23 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                             },
                         ),
                         "export" => state.handle(Msg::Export(ExportMsg::Open)),
+                        "import-srt" => state.handle(Msg::Captions(CaptionsMsg::ImportSrt)),
+                        "export-srt" => state.handle(Msg::Captions(CaptionsMsg::ExportSrt)),
                         "template" => state.save_template(),
-                        "ai" => {
-                            let chat = app.global::<crate::ui::AiChat>();
-                            chat.set_page(0);
-                            chat.set_shown(true);
+                        "ai" | "agent" => {
+                            app.global::<crate::ui::AiAgent>().set_shown(true);
                         }
-                        // The main navigation's places. Leaving a project
+                        // The main navigation's Home. Leaving a project
                         // saves it, as Close project does.
-                        place @ ("home" | "projects") => {
-                            let page = i32::from(place == "projects");
-                            if state.on_start || state.close_project().is_ok() {
-                                state.handle(Msg::Start(StartMsg::Page(page)));
+                        "home" => {
+                            let left = state.on_start || state.close_project().is_ok();
+                            if left {
+                                app.global::<crate::ui::AiAgent>().set_shown(false);
                             }
                         }
-                        "new-project" => state.handle(Msg::Start(StartMsg::Compose)),
-                        // The agent edits a project: with none open, a new
-                        // one is.
-                        "agent" => {
-                            if state.on_start {
-                                state.handle(Msg::Start(StartMsg::Compose));
-                            }
-                            if !state.on_start {
-                                app.global::<crate::ui::AiChat>().set_shown(true);
-                            }
-                        }
-                        "assets" => {
-                            if !state.dock.contains(PaneKind::Media) {
-                                add_pane(&mut state, PaneKind::Media);
-                                state.remember_layout_soon();
-                            }
-                            state.media_jump += 1;
-                        }
-                        "connectors" => {
-                            use crate::panes::settings::SERVER_PAGE;
-                            state.handle(Msg::Settings(SettingsMsg::Open));
-                            state.handle(Msg::Settings(SettingsMsg::PageChanged(SERVER_PAGE)));
+                        "new-project" => {
+                            app.global::<crate::ui::AiAgent>().set_shown(false);
+                            state.handle(Msg::Start(StartMsg::Compose));
                         }
                         "speech" => state.handle(Msg::Speech(SpeechMsg::Open)),
                         "clear-cache" => state.clear_project_cache(),
