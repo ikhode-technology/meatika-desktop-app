@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Meatika contributors
 
+import { WordsEditor, WordsInPlace } from "../primitives/words-editor.slint";
 import { Wave } from "../primitives/wave.slint";
 import { Theme } from "../theme/theme.slint";
 import { Fmt, Payload } from "../util.slint";
@@ -174,6 +175,8 @@ component Clip inherits Rectangle {
     /// A press and release that never travelled, on the body rather than
     /// an edge: a click, at this x in the clip. The playhead goes there.
     callback clicked(x: length);
+    /// A double-click on the body: a caption's or a title's words open.
+    callback words-requested();
     callback context-requested();
     /// The pointer over this clip, at this x in it, and then not. For the
     /// preview axis: a hover belongs to the surface under the pointer, and
@@ -658,6 +661,12 @@ component Clip inherits Rectangle {
                     && root.tool == TimelineTool.select) {
                     root.clicked(self.mouse-x);
                 }
+            }
+        }
+
+        double-clicked => {
+            if (root.item.kind == ClipKind.text && root.tool == TimelineTool.select && !self.travelled) {
+                root.words-requested();
             }
         }
 
@@ -1284,6 +1293,9 @@ export component Lanes inherits Rectangle {
     /// The quick split riding the playhead was clicked: the same cut the
     /// tray's button and the key make, at the playhead where it already is.
     callback split-requested();
+    /// A clip was clicked a moment ago, and the playhead went there: the
+    /// quick split keeps out from under a second press.
+    property <bool> just-clicked;
 
     /// Where the pointer is, for the preview axis, and whether it is here
     /// at all. Every surface reports through `hover-at` - the floor, the
@@ -1333,6 +1345,12 @@ export component Lanes inherits Rectangle {
     in property <[MenuItemData]> menu-items;
     in property <length> menu-height;
     in property <int> menu-token;
+
+    /// The clip whose words were opened here, and where it was then.
+    property <string> words-id;
+    property <float> words-start;
+    property <float> words-seconds;
+    property <int> words-row;
 
     /// The token, but only for the Lanes that asked.
     ///
@@ -1682,8 +1700,16 @@ export component Lanes inherits Rectangle {
             // `click-moves-playhead`): the click selects.
             clicked(x) => {
                 if (root.click-moves-playhead) {
+                    root.just-clicked = true;
                     root.scrubbed(Math.max(0, root.seconds-at(self.x + x)));
                 }
+            }
+            words-requested => {
+                root.words-id = entry.id;
+                root.words-start = entry.start;
+                root.words-row = entry.row;
+                root.words-seconds = entry.duration;
+                WordsInPlace.opened(entry.id);
             }
             hovered(x) => { root.hover-at(self.x + x); }
             hover-ended => { root.hover-off(); }
@@ -1698,6 +1724,14 @@ export component Lanes inherits Rectangle {
                 root.asked = true;
                 root.clip-context(entry.id);
             }
+        }
+
+        // ── the words being typed on a clip ───────────────────────────────
+        if WordsInPlace.place == 2 && WordsInPlace.id != "" && WordsInPlace.id == root.words-id: WordsEditor {
+            width: Math.min(root.width - 8px, Math.max(240px, root.words-seconds * root.px-per-second));
+            x: Math.clamp(root.at(root.words-start), 4px, Math.max(4px, root.width - self.width - 4px));
+            y: Math.clamp(root.row-y(root.words-row), root.ruler-height, Math.max(root.ruler-height, root.height - self.height));
+            min-height: 28px;
         }
 
         // ── the band being drawn ─────────────────────────────────────────
@@ -2069,9 +2103,17 @@ export component Lanes inherits Rectangle {
         // are any, every unlocked clip under the playhead when there are
         // none - so button, key and menu stay one verb.
         // upstream #468
-        if root.at(root.playhead) >= 0px
+        Timer {
+            interval: 700ms;
+            running: root.just-clicked;
+            triggered => { root.just-clicked = false; }
+        }
+        if !root.just-clicked && root.at(root.playhead) >= 0px
             && root.at(root.playhead) <= root.width: Rectangle {
-            x: root.at(root.playhead) - self.width / 2;
+            // Beside the line and not on it: a click moves the playhead under
+            // the pointer, and the second press of a double-click must reach
+            // the clip, not cut it.
+            x: root.at(root.playhead) + 5px;
             y: root.ruler-height + 6px;
             width: 18px;
             height: 18px;

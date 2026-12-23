@@ -510,6 +510,17 @@ impl Studio {
         }
         editor.set_inspector_jump_token(self.inspector_jump.0);
         editor.set_words_edit_token(self.words_edit);
+        {
+            let words = app.global::<crate::ui::WordsInPlace>();
+            let (id, place, text) = self
+                .words_open
+                .as_ref()
+                .map_or(("", 0, ""), |(id, place, text)| (id, *place, text));
+            // The words before the place: the box reads them as it opens.
+            words.set_text(text.into());
+            words.set_id(id.into());
+            words.set_place(place);
+        }
         editor.set_library_audition(self.audition_of().unwrap_or("").into());
         editor.set_inspector_jump_tab(self.inspector_jump.1.into());
         editor.set_inspector_jump_section(self.inspector_jump.2.into());

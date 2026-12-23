@@ -27,13 +27,20 @@
 //! window *hangs* from it: it keeps the moments the clip would play there
 //! were it longer, and goes on moving with it whole, never cut by the
 //! window. Its text can change and it stays heard.
+//!
+//! A caption nobody heard - typed, from a script, a subtitle file or a
+//! copy - is mapped to the sound under it all the same (see
+//! [`sound_under`]), when it is placed, when it is moved, and at the
+//! latest when that sound is edited, so every caption follows its audio.
+//! One whose words were never timed is the user's own writing: it stays
+//! on the timeline when its clip is taken away, mapped to nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{Content, Heard, Item, ItemId, LaneId, Model, TimeCurve, TimeMap, TimedWord};
 use crate::time::{TICKS_PER_SECOND, Tick, TickLen};
 
-use super::place::is_free;
+use super::place::{is_free, is_sound_clip, lanes};
 use super::{CommandError, Ed};
 
 /// How far a caption may be from where its clip plays its moments and
@@ -76,6 +83,71 @@ fn moments(m: &Model, clip: ItemId, start: Tick, len: TickLen) -> Option<Heard> 
     let to = source(map, content_at(item, end))?;
     let (from, to) = (Tick::new(from.round() as i64), Tick::new(to.round() as i64));
     (from != to).then_some(Heard { clip, from, to })
+}
+
+/// Whether a clip is heard: it cuts a file with sound, and neither it
+/// nor its lane is silenced.
+fn sounds(m: &Model, item: &Item) -> bool {
+    let Content::Media(cut) = &item.content else {
+        return false;
+    };
+    is_sound_clip(m, item)
+        || (m.media.get(cut.media).is_some_and(|media| media.has_sound)
+            && !item.sound.muted
+            && m.lanes.get(item.lane).is_some_and(|lane| !lane.muted))
+}
+
+/// The clip whose sound a caption on `lane` over `[start, start + len)`
+/// is laid to: one that plays under half of it or more. Of several, one
+/// on the lane the captions beside it are heard in, then the one under
+/// most of it, then a sound clip before a video, then the shorter, as a
+/// voice is beside the music under it.
+fn sound_under(m: &Model, lane: LaneId, start: Tick, len: TickLen) -> Option<Heard> {
+    let end = start.get().checked_add(len.get())?;
+    let sequence = m.lanes.get(lane)?.sequence;
+    let index = m.items.index();
+    let beside = index
+        .on_lane(lane)
+        .filter_map(|(id, at, _)| {
+            let heard = m.items.get(id)?.heard?;
+            Some((at.get().abs_diff(start.get()), m.items.get(heard.clip)?.lane))
+        })
+        .min_by_key(|(far, _)| *far)
+        .map(|(_, lane)| lane);
+    lanes(m, sequence)
+        .into_iter()
+        .flat_map(|under| index.overlapping(under, start, Tick::new(end)))
+        .filter_map(|(id, from, to)| {
+            let clip = m.items.get(id)?;
+            let over = to.get().min(end) - from.get().max(start.get());
+            if over.checked_mul(2)? < len.get() || !sounds(m, clip) {
+                return None;
+            }
+            let heard = moments(m, id, start, len)?;
+            let rank = (
+                beside == Some(clip.lane),
+                over,
+                is_sound_clip(m, clip),
+                std::cmp::Reverse(clip.len.get()),
+            );
+            Some((rank, heard))
+        })
+        .max_by_key(|(rank, heard)| (*rank, heard.clip))
+        .map(|(_, heard)| heard)
+}
+
+/// Whether an item is a caption: a title on a caption lane.
+fn is_caption(m: &Model, item: &Item) -> bool {
+    matches!(item.content, Content::Title(_))
+        && m.lanes
+            .get(item.lane)
+            .is_some_and(|lane| lane.captions.is_some())
+}
+
+/// Whether a caption's words were timed, as those heard or read aloud
+/// are; one without is the user's own writing.
+fn is_timed(caption: &Item) -> bool {
+    matches!(&caption.content, Content::Title(title) if !title.words.is_empty())
 }
 
 /// The clip's time map, when it cuts a file.
@@ -378,6 +450,65 @@ struct Plan {
 }
 
 impl Ed<'_> {
+    /// Maps to the sound under it every caption heard in nothing that the
+    /// command placed or moved, and every one laid over a sound the
+    /// command moved, from where it lay before.
+    fn map_unheard(&mut self, base: &Model) -> Result<(), CommandError> {
+        let changes = self.d.changes().items;
+        let loose = |item: &Item| item.heard.is_none() && is_caption(self.d, item);
+        let mut placed: Vec<ItemId> = changes
+            .added
+            .iter()
+            .filter(|(_, item)| loose(item))
+            .map(|(id, _)| *id)
+            .collect();
+        placed.extend(
+            changes
+                .replaced
+                .iter()
+                .filter(|r| loose(&r.new) && placed_differently(&r.old, &r.new))
+                .map(|r| r.id),
+        );
+        let mut mapped: Vec<(ItemId, Heard)> = placed
+            .iter()
+            .filter_map(|id| {
+                let item = self.d.items.get(*id)?;
+                Some((*id, sound_under(self.d, item.lane, item.start, item.len)?))
+            })
+            .collect();
+        for sound in &changes.replaced {
+            if !moved(&sound.old, &sound.new) || !sounds(base, &sound.old) {
+                continue;
+            }
+            let Some((lane, end)) = base.lanes.get(sound.old.lane).zip(sound.old.end()) else {
+                continue;
+            };
+            for over in lanes(base, lane.sequence) {
+                if base.lanes.get(over).is_none_or(|l| l.captions.is_none()) {
+                    continue;
+                }
+                for (id, _, _) in base.items.index().overlapping(over, sound.old.start, end) {
+                    let (Some(was), Some(is)) = (base.items.get(id), self.d.items.get(id)) else {
+                        continue;
+                    };
+                    if placed.contains(&id) || !loose(is) || placed_differently(was, is) {
+                        continue;
+                    }
+                    if let Some(heard) = sound_under(base, was.lane, was.start, was.len)
+                        && heard.clip == sound.id
+                    {
+                        mapped.push((id, heard));
+                    }
+                }
+            }
+        }
+        drop(changes);
+        for (id, heard) in mapped {
+            self.d.items.update(id, |item| item.heard = Some(heard))?;
+        }
+        Ok(())
+    }
+
     /// The pass: every caption heard in a clip the command moved,
     /// trimmed, split, re-timed or took away, placed again where its clip
     /// now plays its moments; every caption the command placed by hand
@@ -385,6 +516,7 @@ impl Ed<'_> {
     /// a caption is heard in and no such caption.
     pub(crate) fn follow_heard(&mut self) -> Result<(), CommandError> {
         let base = self.d.base().clone();
+        self.map_unheard(&base)?;
         let changes = self.d.changes().items;
         // The clips whose moments moved, and the captions the command
         // touched itself.
@@ -517,7 +649,10 @@ impl Ed<'_> {
                 };
                 let hung = id
                     .and_then(|id| base.items.get(id))
-                    .is_some_and(|before| hangs(&base, before));
+                    .is_some_and(|before| {
+                        // One mapped only now lies where it did.
+                        hangs(&base, if before.heard.is_some() { before } else { &caption })
+                    });
                 let middle = (heard.from.get() as f64 + heard.to.get() as f64) / 2.0;
                 let holder = family
                     .iter()
@@ -674,9 +809,13 @@ impl Ed<'_> {
                 id, item, holder, ..
             } = plan;
             let Some(holder) = holder else {
-                // Its clip went: so does it.
+                // Its clip went: so does it, unless the user wrote it.
                 if let Some(id) = id {
-                    self.d.items.remove(id)?;
+                    if is_timed(&item) {
+                        self.d.items.remove(id)?;
+                    } else {
+                        self.d.items.update(id, |caption| caption.heard = None)?;
+                    }
                 }
                 continue;
             };

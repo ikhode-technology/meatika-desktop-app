@@ -236,6 +236,26 @@ pub fn put_bytes(
     })
 }
 
+/// A request of `method` to `url`, with `body` of its type when it has
+/// one: the PATCH and the DELETE an account's own things take.
+pub fn request_bytes(
+    method: &str,
+    url: &str,
+    connect: Duration,
+    read: Duration,
+    trust: Trust,
+    prepare: &dyn Fn(ureq::Request) -> ureq::Request,
+    body: Option<(&str, &[u8])>,
+) -> Result<ureq::Response, Box<Failure>> {
+    through(url, &|route| {
+        let request = prepare(agent(route, connect, read, trust).request(method, url));
+        match body {
+            Some((kind, bytes)) => request.set("Content-Type", kind).send_bytes(bytes),
+            None => request.call(),
+        }
+    })
+}
+
 /// `send` through the proxy named for `url`, and directly when there is
 /// none or it cannot carry the request.
 fn through(

@@ -177,6 +177,36 @@ impl Api {
         text(sent)
     }
 
+    /// PATCHes `path` with `parts` as `multipart/form-data`.
+    pub fn patch_multipart(&self, path: &str, parts: &[Part]) -> Result<String, Failure> {
+        let url = self.url(path);
+        let (kind, body) = multipart(parts);
+        text(crate::net::request_bytes(
+            "PATCH",
+            &url,
+            CONNECT,
+            READ,
+            Trust::System,
+            &|request| self.prepare(&url, request),
+            Some((&kind, &body)),
+        ))
+    }
+
+    /// DELETEs `path`.
+    pub fn delete(&self, path: &str) -> Result<(), Failure> {
+        let url = self.url(path);
+        text(crate::net::request_bytes(
+            "DELETE",
+            &url,
+            CONNECT,
+            READ,
+            Trust::System,
+            &|request| self.prepare(&url, request),
+            None,
+        ))
+        .map(|_| ())
+    }
+
     /// PUTs `body` as plain bytes to `path`, as a part of an upload is.
     pub fn put_bytes(&self, path: &str, body: &[u8]) -> Result<String, Failure> {
         let url = self.url(path);

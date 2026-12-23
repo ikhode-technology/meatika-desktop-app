@@ -2177,7 +2177,9 @@ impl Studio {
             self.speech.model_detail_rows(self),
         );
         sync(&models.speakers, self.speech.speaker_rows());
-        sync(&models.speaker_details, self.speech.speaker_detail_rows());
+        sync(&models.speaker_details, self.speech.speaker_detail_rows(self));
+        sync(&models.speaker_mine, self.speech.speaker_mine_rows(self));
+        sync(&models.speaker_cards, self.speech.speaker_card_rows());
         sync(&models.speech_languages, self.speech.language_rows());
         sync(&models.speaker_avatars, self.speech.speaker_avatar_rows());
         sync(&models.speech_samples, self.speech.sample_rows(self));
@@ -2768,6 +2770,7 @@ impl Studio {
                     "",
                     true,
                 ),
+                row("ai", t("studio.connectAi"), Glyph::Sparkle, "", true),
                 row("speech", t("studio.textToSpeech"), Glyph::Volume, "", true),
                 row(
                     "clear-cache",

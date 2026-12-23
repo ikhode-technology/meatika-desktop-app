@@ -222,6 +222,25 @@ pub fn snippet(program: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// What to say to an AI so it starts on the project open here: the
+/// folder, the tools, and how to reach them when they are not connected
+/// yet. In English, which every model reads.
+pub fn prompt(program: &Path, project: &str) -> String {
+    format!(
+        "Edit my video project in Meatika.\n\
+         Project folder: {project}\n\n\
+         Use the \"{NAME}\" MCP tools: call project_open with that folder as `path`, then \
+         timeline_read, and pass the same `path` to every other tool. The project is open in \
+         the Meatika window, so I see each change as you make it and can undo it. You can cut, \
+         move and trim clips, add and restyle captions, titles, voice-over, sounds, effects \
+         and transitions, and export.\n\n\
+         If you do not have those tools, add this MCP server first (stdio): \
+         \"{}\" --mcp\n\n\
+         What I want: ",
+        program.display()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

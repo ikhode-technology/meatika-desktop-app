@@ -9,6 +9,7 @@ import { Button, CopyChip, DialogRow, DialogSection, Field, Modal, Progress } fr
 import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { Select } from "../primitives/select.slint";
 import { SwitchRow } from "../inspector/controls.slint";
+import { PaneScroll } from "../workspace/pane.slint";
 import { IconButton } from "../primitives/panel.slint";
 
 /// One word said on a caption style's card, painted by the engine.
@@ -66,6 +67,8 @@ export global CaptionStyles {
     /// written, up to 500 characters.
     in property <string> spelling;
     callback spelling-edited(text: string);
+    /// Settings, on the page transcribers are downloaded from.
+    callback open-settings();
 }
 
 
@@ -727,6 +730,12 @@ export component CaptionsForm inherits VerticalLayout {
     callback import-srt();
     callback export-srt();
 
+    /// The height it fills, its one button always at the foot of it.
+    in property <length> fill-height: 560px;
+    height: root.fill-height;
+    /// The rarer choices are open: the model, the spelling, the cut.
+    property <bool> more;
+
     property <bool> from-voice: root.data.from-voice;
 
     // The script being typed, held apart from `data.text` the way the Field
@@ -743,6 +752,9 @@ export component CaptionsForm inherits VerticalLayout {
         }
     }
     init => { root.draft = root.data.text; }
+
+    PaneScroll {
+        vertical-stretch: 1;
 
         // The words typed, first; the switch under it takes them from a
         // voice instead, and the script folds away while it is on.
@@ -772,17 +784,6 @@ export component CaptionsForm inherits VerticalLayout {
                 }
 
                 DialogRow {
-                    label: I18n.t("common.model");
-                    Select {
-                        options: root.models;
-                        current: root.data.model;
-                        placeholder: I18n.t("common.noneInstalled");
-                        enabled: root.models.length > 0;
-                        changed(index) => { root.model-changed(index); }
-                    }
-                }
-
-                DialogRow {
                     label: I18n.t("captions.language");
                     Select {
                         options: root.languages;
@@ -797,6 +798,14 @@ export component CaptionsForm inherits VerticalLayout {
                     color: Theme.fg-muted;
                     font-size: Theme.fs-prose;
                     wrap: word-wrap;
+                }
+                if !root.data.ready: HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        label: I18n.t("common.settings");
+                        glyph: Glyph.sliders;
+                        clicked => { CaptionStyles.open-settings(); }
+                    }
                 }
             }
 
@@ -846,8 +855,52 @@ export component CaptionsForm inherits VerticalLayout {
             }
         }
 
+        if !root.data.running: DialogSection {
+            title: I18n.t("captions.captionStyle");
+
+            CaptionStylePicker {}
+        }
+
+        // What most people never change, folded away.
+        if !root.data.running && root.from-voice: HorizontalLayout {
+            padding: 14px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            alignment: start;
+            Button {
+                label: I18n.t("captions.moreOptions");
+                glyph: root.more ? Glyph.chevron-up : Glyph.chevron-down;
+                ghost: true;
+                clicked => { root.more = !root.more; }
+            }
+        }
+
+        if root.more && !root.data.running && root.from-voice: DialogSection {
+            title: I18n.t("common.model");
+                DialogRow {
+                    label: I18n.t("common.model");
+                    Select {
+                        options: root.models;
+                        current: root.data.model;
+                        placeholder: I18n.t("common.noneInstalled");
+                        enabled: root.models.length > 0;
+                        changed(index) => { root.model-changed(index); }
+                    }
+                }
+
+        }
+
+        // How the words heard are cut into captions, a dropdown on its
+        // title; a script is cut by its sentences.
+        if root.more && !root.data.running && root.from-voice: DialogSection {
+            title: I18n.t("captions.wordsOnScreen");
+            choices: [I18n.t("captions.asTheStyle"), I18n.t("captions.splitShort"), I18n.t("captions.splitTwoLines"), I18n.t("captions.splitOneWord")];
+            choice: root.data.split;
+            chose(index) => { root.split-changed(index); }
+        }
+
         // Names, brands and numbers as they are to be written.
-        if !root.data.running && root.from-voice: DialogSection {
+        if root.more && !root.data.running && root.from-voice: DialogSection {
             title: I18n.t("captions.confirmedSpelling");
 
             Text {
@@ -893,22 +946,8 @@ export component CaptionsForm inherits VerticalLayout {
             }
         }
 
-        if !root.data.running: DialogSection {
-            title: I18n.t("captions.captionStyle");
-
-            CaptionStylePicker {}
-        }
-
-        // How the words heard are cut into captions, a dropdown on its
-        // title; a script is cut by its sentences.
-        if !root.data.running && root.from-voice: DialogSection {
-            title: I18n.t("captions.wordsOnScreen");
-            choices: [I18n.t("captions.asTheStyle"), I18n.t("captions.splitShort"), I18n.t("captions.splitTwoLines"), I18n.t("captions.splitOneWord")];
-            choice: root.data.split;
-            chose(index) => { root.split-changed(index); }
-        }
-
         if root.with-list && !root.data.running && CaptionList.rows.length > 0: CaptionListSection {}
+    }
 
         Rectangle {
             height: 1px;

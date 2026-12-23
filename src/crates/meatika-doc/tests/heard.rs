@@ -242,16 +242,17 @@ fn trim(h: &mut Hist, id: ItemId, edge: Edge, by: f64) {
 }
 
 #[test]
-fn captions_placed_from_a_clip_are_heard_in_it_and_others_in_nothing() {
+fn captions_placed_over_a_clip_are_mapped_to_it_and_others_to_nothing() {
     let (mut h, clip, lane) = captioned();
     assert!(captions(&h, lane).iter().all(|c| c.heard == Some(clip)));
-    // From a script, and past the clip's window: heard in nothing.
+    // From a script: mapped to the clip under it. Past every clip's
+    // window: to nothing.
     let other = created(&exec(
         &mut h,
         Command::PlaceCaptions {
             cues: vec![
                 cue(2.0, 3.0, "a script", None),
-                cue(11.5, 12.5, "past it", Some(clip)),
+                cue(13.0, 14.0, "past it", Some(clip)),
             ],
             look: CaptionLook::default(),
             lane: None,
@@ -260,8 +261,8 @@ fn captions_placed_from_a_clip_are_heard_in_it_and_others_in_nothing() {
     assert_eq!(
         captions(&h, other),
         [
-            seen(2.0, 3.0, "a script", None),
-            seen(11.5, 12.5, "past it", None),
+            seen(2.0, 3.0, "a script", Some(clip)),
+            seen(13.0, 14.0, "past it", None),
         ]
     );
 }
@@ -593,7 +594,7 @@ fn a_caption_dragged_onto_another_takes_the_nearest_gap_on_its_lane() {
 }
 
 #[test]
-fn a_copy_of_a_clip_or_a_caption_is_heard_in_nothing() {
+fn a_copy_of_a_caption_is_mapped_to_the_sound_it_lies_over() {
     let (mut h, clip, lane) = captioned();
     trim(&mut h, clip, Edge::Tail, -3.0);
     let (caption, _) = saying(&h, lane, "one two");
@@ -612,7 +613,15 @@ fn a_copy_of_a_clip_or_a_caption_is_heard_in_nothing() {
     assert_eq!(copies.len(), 2);
     for id in copies {
         let copy = item(&h, id);
-        assert_eq!(copy.heard, None);
+        match copy.content {
+            Content::Title(_) => {
+                let under = copy.heard.expect("it lies over a sound").clip;
+                let sound = item(&h, under);
+                assert!(sound.start <= copy.start && copy.end() <= sound.end());
+            }
+            _ => assert_eq!(copy.heard, None),
+        }
+        // The captions the original keeps aside stay its own.
         assert!(copy.unheard.is_empty());
     }
     // The originals are as they were.
@@ -690,4 +699,97 @@ fn a_caption_split_or_joined_in_the_list_stays_with_its_clip() {
     assert_eq!(captions(&h, lane)[0], seen(3.0, 4.0, "one two", Some(clip)));
     move_to(&mut h, clip, 2.0);
     assert_eq!(captions(&h, lane)[0], seen(2.0, 3.0, "one two", Some(clip)));
+}
+
+/// A caption from a script, with no word timed.
+fn typed(start: f64, end: f64, words: &str) -> Cue {
+    Cue {
+        times: Vec::new(),
+        ..cue(start, end, words, None)
+    }
+}
+
+/// Two typed captions over the clip, on a lane of their own.
+fn scripted() -> (Hist, MediaId, ItemId, LaneId) {
+    let (mut h, media, clip) = project();
+    let lane = created(&exec(
+        &mut h,
+        Command::PlaceCaptions {
+            cues: vec![typed(2.0, 3.0, "one two"), typed(5.0, 6.0, "three four")],
+            look: CaptionLook::default(),
+            lane: None,
+        },
+    ));
+    (h, media, clip, lane)
+}
+
+#[test]
+fn typed_captions_follow_the_sound_under_them_even_after_moving_by_hand() {
+    let (mut h, _, clip, lane) = scripted();
+    move_to(&mut h, clip, 4.0);
+    assert_eq!(
+        captions(&h, lane),
+        [
+            seen(4.0, 5.0, "one two", Some(clip)),
+            seen(7.0, 8.0, "three four", Some(clip)),
+        ]
+    );
+    let (id, _) = saying(&h, lane, "three four");
+    move_to(&mut h, id, 9.0);
+    move_to(&mut h, clip, 2.0);
+    assert_eq!(
+        captions(&h, lane),
+        [
+            seen(2.0, 3.0, "one two", Some(clip)),
+            seen(7.0, 8.0, "three four", Some(clip)),
+        ]
+    );
+}
+
+#[test]
+fn typed_captions_stay_when_their_clip_goes_and_map_to_the_next_one() {
+    let (mut h, media, clip, lane) = scripted();
+    exec(
+        &mut h,
+        Command::RemoveClips {
+            items: vec![clip],
+            ripple: false,
+        },
+    );
+    assert_eq!(
+        captions(&h, lane),
+        [
+            seen(2.0, 3.0, "one two", None),
+            seen(5.0, 6.0, "three four", None),
+        ]
+    );
+    // Another sound laid under them, then moved: they go with it.
+    let next = clip_at(&mut h, media, 2.0);
+    move_to(&mut h, next, 3.0);
+    assert_eq!(
+        captions(&h, lane),
+        [
+            seen(3.0, 4.0, "one two", Some(next)),
+            seen(6.0, 7.0, "three four", Some(next)),
+        ]
+    );
+}
+
+#[test]
+fn a_loose_caption_moved_over_a_sound_is_mapped_to_it() {
+    let (mut h, _, clip) = project();
+    let lane = created(&exec(
+        &mut h,
+        Command::PlaceCaptions {
+            cues: vec![typed(20.0, 21.0, "late")],
+            look: CaptionLook::default(),
+            lane: None,
+        },
+    ));
+    let (id, caption) = saying(&h, lane, "late");
+    assert_eq!(caption.heard, None);
+    move_to(&mut h, id, 4.0);
+    assert_eq!(item(&h, id).heard.map(|h| h.clip), Some(clip));
+    move_to(&mut h, clip, 3.0);
+    assert_eq!(captions(&h, lane), [seen(5.0, 6.0, "late", Some(clip))]);
 }

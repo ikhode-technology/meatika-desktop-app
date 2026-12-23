@@ -891,6 +891,8 @@ export component Field inherits Rectangle {
     in property <int> max-length;
 
     callback edited(text: string);
+    /// Enter was pressed.
+    callback accepted(text: string);
 
     // A layout owns its children's size on both axes: it reads min, preferred
     // and max, and a bare `height` is none of those. Without a max the row
@@ -926,6 +928,11 @@ export component Field inherits Rectangle {
     function seed() {
         root.draft = root.value;
         root.kept = root.value;
+    }
+    /// Puts the caret in it, all its text selected, to be typed over.
+    public function take-focus() {
+        input.focus();
+        input.select-all();
     }
     init => { root.seed(); }
     changed value => {
@@ -970,6 +977,7 @@ export component Field inherits Rectangle {
             single-line: true;
             selection-background-color: Theme.accent;
             selection-foreground-color: Theme.on-accent;
+            accepted => { root.accepted(root.draft); }
 
             cursor-position-changed(caret) => {
                 if caret.x + self.scroll < 0px {

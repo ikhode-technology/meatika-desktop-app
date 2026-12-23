@@ -316,6 +316,59 @@ pub fn remove(voice: &SavedVoice) -> Result<(), String> {
     }
 }
 
+/// Gives a saved voice another name, another picture, or both.
+pub fn change(
+    voice: &SavedVoice,
+    name: Option<&str>,
+    picture: Option<&Path>,
+) -> Result<SavedVoice, String> {
+    let mut next = voice.clone();
+    if let Some(name) = name.map(str::trim) {
+        if name.is_empty() {
+            return Err("a voice needs a name".to_owned());
+        }
+        next.name = name.to_owned();
+    }
+    if let Some(path) = picture {
+        // Under a name of its own, so a picture shown from the file before
+        // is not taken for the new one.
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis());
+        let copied = copy_picture(path, &voice.dir)?;
+        let file = format!("picture-{stamp}.{}", copied.rsplit('.').next().unwrap_or("png"));
+        std::fs::rename(voice.dir.join(&copied), voice.dir.join(&file))
+            .map_err(|error| format!("could not write the voice: {error}"))?;
+        next.picture = Some(file);
+    }
+    let json = serde_json::to_vec_pretty(&next).map_err(|error| error.to_string())?;
+    let partial = voice.dir.join("voice.json.part");
+    std::fs::write(&partial, json)
+        .and_then(|()| std::fs::rename(&partial, voice.dir.join("voice.json")))
+        .map_err(|error| format!("could not write the voice: {error}"))?;
+    if let Some(old) = voice.picture_path()
+        && next.picture != voice.picture
+    {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(next)
+}
+
+/// A picture's type, by its file's ending, as an upload names it.
+pub fn picture_kind(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => "image/png",
+    }
+}
+
 /// Copies a picture into a voice's folder as `picture.<ext>`.
 fn copy_picture(path: &Path, folder: &Path) -> Result<String, String> {
     let extension = path

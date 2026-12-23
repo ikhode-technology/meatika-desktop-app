@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use meatika_core::Halt;
 use meatika_host::AppDirs;
-use meatika_host::cloud::{Api, Failure};
+use meatika_host::cloud::{Api, Failure, Part};
 use serde::{Deserialize, Serialize};
 
 use crate::JobStage;
@@ -52,6 +52,12 @@ pub struct CloudVoice {
     pub custom: bool,
     /// Its picture's address, when it has one.
     pub picture: Option<String>,
+    /// That picture on this machine, once it has been fetched.
+    #[serde(default)]
+    pub avatar: Option<String>,
+    /// The address of a recording it is heard in, when it has one.
+    #[serde(default)]
+    pub preview: Option<String>,
 }
 
 /// The list last heard, and whether it has been read from its file yet.
@@ -129,6 +135,8 @@ struct Item {
     #[serde(default)]
     source: String,
     thumbnail: Option<String>,
+    preview_url: Option<String>,
+    audio_url: Option<String>,
 }
 
 /// Reads the voices from an API answer.
@@ -152,6 +160,12 @@ fn read_list(api: &Api, body: &str) -> Result<Vec<CloudVoice>, Failure> {
                 .thumbnail
                 .filter(|picture| !picture.is_empty())
                 .map(|picture| api.url(&picture)),
+            avatar: None,
+            preview: item
+                .preview_url
+                .filter(|address| !address.is_empty())
+                .or(item.audio_url.filter(|address| !address.is_empty()))
+                .map(|address| api.url(&address)),
             key: item.id,
         })
         .collect())
@@ -165,7 +179,7 @@ pub fn refresh(dirs: &AppDirs) -> Result<usize, Failure> {
         forget(dirs);
         return Err(Failure::SignedOut);
     }
-    let list = match api
+    let mut list = match api
         .get("/tts/voices")
         .and_then(|body| read_list(&api, &body))
     {
@@ -177,8 +191,163 @@ pub fn refresh(dirs: &AppDirs) -> Result<usize, Failure> {
         Err(other) => return Err(other),
     };
     let count = list.len();
-    keep(dirs, list);
+    let before = voices(dirs);
+    for voice in &mut list {
+        voice.avatar = before
+            .iter()
+            .find(|was| was.key == voice.key && was.picture == voice.picture)
+            .and_then(|was| was.avatar.clone())
+            .filter(|file| Path::new(file).is_file());
+    }
+    // The names first, then the pictures: a slow picture holds up no list.
+    keep(dirs, list.clone());
+    let folder = dirs.data.join("cloud-voices");
+    let mut fetched = false;
+    for voice in &mut list {
+        let (None, Some(address)) = (&voice.avatar, &voice.picture) else {
+            continue;
+        };
+        voice.avatar = picture(&api, &folder, address);
+        fetched |= voice.avatar.is_some();
+    }
+    if fetched {
+        keep(dirs, list);
+    }
     Ok(count)
+}
+
+/// Fetches a voice's picture into `folder`; where it is, or none when it
+/// did not come or is not a picture that can be shown.
+fn picture(api: &Api, folder: &Path, address: &str) -> Option<String> {
+    std::fs::create_dir_all(folder).ok()?;
+    let stem = folder.join(format!("{:08x}", number(address)));
+    let kind = match api.download(address, &stem) {
+        Ok(kind) => kind,
+        Err(why) => {
+            log::info!("tts: a voice's picture was not fetched: {why}");
+            return None;
+        }
+    };
+    let ending = match kind.as_deref() {
+        Some("image/jpeg" | "image/jpg") => "jpg",
+        Some("image/webp") => "webp",
+        Some("image/png") => "png",
+        _ => match std::fs::read(&stem).ok()?.as_slice() {
+            [0xff, 0xd8, ..] => "jpg",
+            [0x89, b'P', b'N', b'G', ..] => "png",
+            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
+            _ => return None,
+        },
+    };
+    let file = stem.with_extension(ending);
+    std::fs::rename(&stem, &file).ok()?;
+    Some(file.to_string_lossy().into_owned())
+}
+
+/// The recording voice `voice` is heard in, fetched once and kept.
+/// Blocks: run it on a thread of its own.
+pub fn preview(dirs: &AppDirs, voice: i32) -> Result<PathBuf, Failure> {
+    let missing = || Failure::Unreached("that voice has nothing to listen to".to_owned());
+    let address = self::voice(dirs, voice)
+        .and_then(|voice| voice.preview)
+        .ok_or_else(missing)?;
+    let folder = dirs.data.join("cloud-voices");
+    std::fs::create_dir_all(&folder)
+        .map_err(|error| Failure::Unreached(format!("{}: {error}", folder.display())))?;
+    let stem = folder.join(format!("heard-{:08x}", number(&address)));
+    for ending in ["mp3", "wav", "ogg", "flac", "m4a"] {
+        let kept = stem.with_extension(ending);
+        if kept.is_file() {
+            return Ok(kept);
+        }
+    }
+    let fetched = stem.with_extension("download");
+    let kind = Api::new(dirs).download(&address, &fetched)?;
+    let file = stem.with_extension(extension(kind.as_deref(), &address));
+    std::fs::rename(&fetched, &file)
+        .map_err(|error| Failure::Unreached(format!("{}: {error}", file.display())))?;
+    Ok(file)
+}
+
+/// A picture to send, as a part of a form.
+fn picture_bytes(path: &Path) -> Result<Vec<u8>, Failure> {
+    std::fs::read(path)
+        .map_err(|error| Failure::Unreached(format!("could not read {}: {error}", path.display())))
+}
+
+/// Clones a voice onto the account from a recording, as the website does,
+/// and hears the list again. The new voice's number. Blocks.
+pub fn create(
+    dirs: &AppDirs,
+    name: &str,
+    recording: &Path,
+    picture: Option<&Path>,
+) -> Result<i32, Failure> {
+    #[derive(Deserialize)]
+    struct Made {
+        id: String,
+    }
+    let api = Api::new(dirs);
+    let sound = picture_bytes(recording)?;
+    let image = picture
+        .map(|path| Ok::<_, Failure>((path, picture_bytes(path)?)))
+        .transpose()?;
+    let mut parts = vec![
+        Part::Text("name", name),
+        Part::File("reference_audio", "voice.wav", "audio/wav", &sound),
+    ];
+    if let Some((path, bytes)) = &image {
+        parts.push(Part::File(
+            "thumbnail",
+            "picture",
+            meatika_host::voices::picture_kind(path),
+            bytes,
+        ));
+    }
+    let made: Made = serde_json::from_str(&api.post_multipart("/tts/voices/custom/", &parts)?)
+        .map_err(|error| Failure::Unreached(format!("the voice could not be read: {error}")))?;
+    refresh(dirs)?;
+    Ok(number(&made.id))
+}
+
+/// Gives one of the account's own voices another name, another picture,
+/// or both, and hears the list again. Blocks.
+pub fn change(
+    dirs: &AppDirs,
+    key: &str,
+    name: Option<&str>,
+    picture: Option<&Path>,
+) -> Result<(), Failure> {
+    let image = picture
+        .map(|path| Ok::<_, Failure>((path, picture_bytes(path)?)))
+        .transpose()?;
+    let mut parts = Vec::new();
+    if let Some(name) = name {
+        parts.push(Part::Text("name", name));
+    }
+    if let Some((path, bytes)) = &image {
+        parts.push(Part::File(
+            "thumbnail",
+            "picture",
+            meatika_host::voices::picture_kind(path),
+            bytes,
+        ));
+    }
+    Api::new(dirs).patch_multipart(
+        &format!("/tts/voices/custom/{}", meatika_host::account::encode(key)),
+        &parts,
+    )?;
+    refresh(dirs).map(|_| ())
+}
+
+/// Takes one of the account's own voices off it, and hears the list
+/// again. Blocks.
+pub fn remove(dirs: &AppDirs, key: &str) -> Result<(), Failure> {
+    Api::new(dirs).delete(&format!(
+        "/tts/voices/custom/{}",
+        meatika_host::account::encode(key)
+    ))?;
+    refresh(dirs).map(|_| ())
 }
 
 /// A read's job, as the API answers it.

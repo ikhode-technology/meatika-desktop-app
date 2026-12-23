@@ -603,7 +603,7 @@ impl Speech {
                             name: voice.name,
                             language: None,
                             family: Family::Cloud,
-                            avatar: None,
+                            avatar: voice.avatar,
                         }),
                 )
                 .chain(

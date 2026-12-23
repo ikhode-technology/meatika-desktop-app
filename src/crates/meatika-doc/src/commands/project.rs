@@ -179,6 +179,19 @@ impl Ed<'_> {
                 (lane, look)
             }
         };
+        // Sized and centred as the captions already there: a size given on
+        // the picture is each caption's own.
+        let beside = self
+            .d
+            .items
+            .index()
+            .on_lane(lane)
+            .next()
+            .and_then(|(id, _, _)| self.d.items.get(id))
+            .filter(|item| {
+                item.picture.scale.keys.is_empty() && item.picture.offset_x.keys.is_empty()
+            })
+            .map(|item| (item.picture.scale.value, item.picture.offset_x.value));
         let mut cues: Vec<&Cue> = cues.iter().filter(|c| !c.words.trim().is_empty()).collect();
         cues.sort_by_key(|c| c.start);
         for (n, cue) in cues.iter().enumerate() {
@@ -209,6 +222,10 @@ impl Ed<'_> {
             );
             item.name = first_line(&cue.words);
             item.picture.offset_y.value = look.offset_y;
+            if let Some((scale, offset_x)) = beside {
+                item.picture.scale.value = scale;
+                item.picture.offset_x.value = offset_x;
+            }
             item.picture.motion = look.motion.clone();
             item.heard = cue
                 .heard

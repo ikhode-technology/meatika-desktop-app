@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+
+import { Theme } from "../theme/theme.slint";
+
+/// A title's or a caption's words being typed where they are seen: on the
+/// picture or on the clip in the timeline, after a double-click there.
+export global WordsInPlace {
+    /// The clip whose words are open; "" while none are.
+    in property <string> id;
+    /// Where they were opened: 1 the picture, 2 the timeline.
+    in property <int> place;
+    /// The words as they were when opened.
+    in property <string> text;
+    /// A clip on the timeline was double-clicked.
+    callback opened(id: string);
+    callback committed(id: string, text: string);
+    callback cancelled();
+}
+
+/// The box the words are typed in. Enter or a click elsewhere keeps them,
+/// Escape lets them go; Shift+Enter starts a new line.
+export component WordsEditor inherits Rectangle {
+    in property <length> size: Theme.fs;
+    in property <bool> centred;
+    in property <length> pad: 6px;
+    /// Kept or let go once: closing takes the focus as well, and that must
+    /// not be heard as a second answer.
+    property <bool> done;
+
+    height: Math.max(root.min-height, words.preferred-height + 2 * root.pad);
+    border-radius: Theme.r-sm;
+    border-width: 2px;
+    border-color: Theme.accent;
+    background: #101014f2;
+
+    function keep() {
+        if (!root.done) {
+            root.done = true;
+            WordsInPlace.committed(WordsInPlace.id, words.text);
+        }
+    }
+
+    // A press on the box's edge is the box's, not what is under it.
+    TouchArea { clicked => { words.focus(); } }
+
+    words := TextInput {
+        x: root.pad + 2px;
+        width: root.width - 2 * self.x;
+        y: (root.height - self.height) / 2;
+        height: self.preferred-height;
+        color: #ffffff;
+        font-size: root.size;
+        single-line: false;
+        wrap: word-wrap;
+        horizontal-alignment: root.centred ? center : left;
+        selection-background-color: Theme.accent;
+        selection-foreground-color: Theme.on-accent;
+        init => {
+            self.text = WordsInPlace.text;
+            self.focus();
+            self.select-all();
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.done = true;
+                WordsInPlace.cancelled();
+                return accept;
+            }
+            if (event.text == Key.Return && !event.modifiers.shift) {
+                root.keep();
+                return accept;
+            }
+            return reject;
+        }
+        changed has-focus => {
+            if (!self.has-focus) {
+                root.keep();
+            }
+        }
+    }
+}

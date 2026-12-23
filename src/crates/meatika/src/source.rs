@@ -38,6 +38,8 @@ pub struct Source {
     pub duration: f64,
     pub time: f64,
     pub playing: bool,
+    /// Given up by itself once it has played to the end.
+    pub once: bool,
     /// Follows the speakers' clock while it plays.
     timer: slint::Timer,
 }
@@ -140,6 +142,7 @@ impl Studio {
             duration,
             time: 0.0,
             playing: false,
+            once: false,
             timer: slint::Timer::default(),
         });
         if sound {
@@ -199,10 +202,22 @@ impl Studio {
             duration,
             time: 0.0,
             playing: false,
+            once: false,
             timer: slint::Timer::default(),
         });
         self.source_toggle();
         self.request_preview();
+    }
+
+    /// [`Self::preview_file`] for a voice's sample: the project is back on
+    /// the monitor when it has been heard.
+    pub fn preview_once(&mut self, card: &str, name: &str, path: &std::path::Path) {
+        self.preview_file(card, name, path);
+        if let Some(source) = self.source.as_mut()
+            && source.card == card
+        {
+            source.once = true;
+        }
     }
 
     /// Back to the timeline: its picture on the monitor, its sound in the
@@ -253,6 +268,19 @@ impl Studio {
                     }
                     if ended {
                         studio.host.playback.pause();
+                        // A voice's line is heard and done with: the
+                        // project has its monitor back.
+                        if studio.source.as_ref().is_some_and(|source| source.once) {
+                            crate::host::on_ui(|studio, _, _| {
+                                if studio
+                                    .source
+                                    .as_ref()
+                                    .is_some_and(|source| source.once && !source.playing)
+                                {
+                                    studio.close_source();
+                                }
+                            });
+                        }
                     }
                     studio.request_preview();
                     studio.publish_source(&app);

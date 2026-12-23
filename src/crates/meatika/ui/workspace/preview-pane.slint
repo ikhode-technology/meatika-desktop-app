@@ -13,6 +13,7 @@ import { Pane, PaneHeader } from "pane.slint";
 import { PaneKind, PaneSwitcher } from "pane-switcher.slint";
 import { ClipKind, StageGuideData, StageItemData } from "../timeline/model.slint";
 import { ContextMenu, MenuMetrics, MenuRow } from "../primitives/context-menu.slint";
+import { WordsEditor, WordsInPlace } from "../primitives/words-editor.slint";
 import { CaptionsButton, CaptionStyles } from "../dialogs/captions.slint";
 
 // The programme monitor: a header that says what the output is, a stage on a
@@ -847,6 +848,15 @@ component StageOverlay inherits Rectangle {
             grip-pressed(grip, x, y) => { root.grip-pressed(entry.id, grip, x, y); }
             dragged(x, y, snap) => { root.dragged(x, y, snap); }
             released => { root.released(); }
+        }
+        // Its words, typed where they are seen.
+        if entry.id == WordsInPlace.id && WordsInPlace.place == 1: WordsEditor {
+            width: Math.min(root.width - 8px, Math.max(220px, entry.w * root.width + 24px));
+            min-height: Math.min(root.height, entry.h * root.height);
+            x: Math.clamp(entry.cx * root.width - self.width / 2, 4px, Math.max(4px, root.width - self.width - 4px));
+            y: Math.clamp(entry.cy * root.height - self.height / 2, 0px, Math.max(0px, root.height - self.height));
+            size: 16px;
+            centred: true;
         }
         // Over the clip's own box, so a mask grip on its edge wins.
         if entry.selected && entry.mask >= 0 && !root.painting && !root.picking: MaskItem {

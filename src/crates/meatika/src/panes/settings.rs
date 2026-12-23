@@ -85,6 +85,8 @@ pub enum SettingsMsg {
     DownloadSourceChanged(i32),
     DownloadBaseEdited(String),
     ServerEnabledChanged(bool),
+    /// Something to give an AI was copied: it can reach the window.
+    LetAiIn,
     /// Meatika added to the AI app at this row of `connect::AiApp::ALL`.
     ConnectAi(i32),
     /// The setup for an AI app Meatika does not know, to the clipboard.
@@ -156,6 +158,8 @@ pub enum SettingsMsg {
 
 /// The Version page's index in the column of pages.
 const VERSION_PAGE: i32 = 6;
+/// The page transcribers are downloaded from.
+pub const TRANSCRIBER_PAGE: i32 = 2;
 /// The page voice models are downloaded from.
 pub const SPEECH_PAGE: i32 = 3;
 /// The Scripts and apps page's index: leaving it drops what was typed
@@ -538,15 +542,8 @@ impl SettingsPane {
                     Ok(file) => {
                         log::info!("settings: Meatika added to {} in {}", app.name(), file.display());
                         studio.notify(&tf("connectAi.done", &[&app.name()]), false);
-                        // The app reaches the project on screen through the
-                        // window's server: without it, it would edit the
-                        // files behind the window's back.
-                        if !studio.prefs.server.enabled {
-                            log::info!("settings: Scripts and apps on, for {}", app.name());
-                            studio.prefs.server.enabled = true;
-                            studio.prefs.save(&studio.host.dirs);
-                            self.apply_server(studio);
-                        }
+                        studio.ai_chat.look_again();
+                        self.let_ai_in(studio);
                     }
                     Err(why) => {
                         log::warn!("settings: could not add Meatika to {}: {why}", app.name());
@@ -554,7 +551,9 @@ impl SettingsPane {
                     }
                 }
             }
+            SettingsMsg::LetAiIn => self.let_ai_in(studio),
             SettingsMsg::CopyAiSetup => {
+                self.let_ai_in(studio);
                 studio.notify(&t("connectAi.copied"), false);
             }
             SettingsMsg::ServerEnabledChanged(on) => {
@@ -1010,6 +1009,18 @@ impl SettingsPane {
         }
         studio.prefs.save(&studio.host.dirs);
         self.drop_server_draft();
+    }
+
+    /// An AI app reaches the project on screen through the window's
+    /// server: without it, the app is refused a project the window holds.
+    fn let_ai_in(&mut self, studio: &mut Studio) {
+        if studio.prefs.server.enabled {
+            return;
+        }
+        log::info!("settings: Scripts and apps on, for an AI app");
+        studio.prefs.server.enabled = true;
+        studio.prefs.save(&studio.host.dirs);
+        self.apply_server(studio);
     }
 
     /// Starts or stops the API's server to match the preferences, as the

@@ -685,6 +685,10 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         app.global::<Speech>()
             .set_voice_details(ModelRc::from(models.speaker_details.clone()));
         app.global::<Speech>()
+            .set_voice_mine(ModelRc::from(models.speaker_mine.clone()));
+        app.global::<Speech>()
+            .set_voice_cards(ModelRc::from(models.speaker_cards.clone()));
+        app.global::<Speech>()
             .set_languages(ModelRc::from(models.speech_languages.clone()));
         app.global::<Speech>()
             .set_voice_avatars(ModelRc::from(models.speaker_avatars.clone()));
@@ -2028,7 +2032,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         }));
         // Import voice: a recording from the system's picker, sound or
         // video, and the New voice sheet on the first one picked.
-        sounds.on_voice_import(|| {
+        let import = || {
             host::pick_files_then(
                 i18n::t("voices.importVoice"),
                 Some((
@@ -2038,6 +2042,32 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 |studio, _, _, paths| {
                     if let Some(path) = paths.into_iter().next() {
                         studio.handle(Msg::Speech(SpeechMsg::ImportVoice(path)));
+                    }
+                },
+            );
+        };
+        sounds.on_voice_import(import);
+        let speech = app.global::<Speech>();
+        speech.on_clone_voice(import);
+        speech.on_preview_voice(on_window!(|state, index: i32| {
+            state.handle(Msg::Speech(SpeechMsg::PreviewVoice(index)));
+        }));
+        speech.on_rename_voice(on_window!(|state, index: i32, name: SharedString| {
+            state.handle(Msg::Speech(SpeechMsg::RenameVoice(index, name.to_string())));
+        }));
+        speech.on_delete_voice(on_window!(|state, index: i32| {
+            state.handle(Msg::Speech(SpeechMsg::DeleteVoice(index)));
+        }));
+        speech.on_picture_voice(|index: i32| {
+            host::pick_files_then(
+                i18n::t("speech.picture"),
+                Some((
+                    i18n::t("speech.picture"),
+                    &meatika_host::voices::PICTURE_EXTENSIONS,
+                )),
+                move |studio, _, _, paths| {
+                    if let Some(path) = paths.into_iter().next() {
+                        studio.handle(Msg::Speech(SpeechMsg::VoicePicture(index, path)));
                     }
                 },
             );
@@ -2116,6 +2146,18 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_stage_double_pressed(on_window!(|state, x: f32, y: f32| {
         state.stage_double_pressed(x, y);
     }));
+    {
+        let words = app.global::<crate::ui::WordsInPlace>();
+        words.on_opened(on_window!(|state, id: SharedString| {
+            state.open_words(&id, 2);
+        }));
+        words.on_committed(on_window!(|state, id: SharedString, text: SharedString| {
+            state.commit_words(&id, &text);
+        }));
+        words.on_cancelled(on_window!(|state| {
+            state.words_open = None;
+        }));
+    }
     editor.on_stage_grip_pressed(on_window!(
         |state, id: SharedString, grip: i32, x: f32, y: f32| {
             state.stage_grip_pressed(id.as_str(), grip, x, y);
@@ -2796,6 +2838,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         chat.on_key_edited(on_window!(|state, text: SharedString| {
             state.handle(Msg::AiChat(C::Key(text.to_string())));
         }));
+        chat.on_let_in(on_window!(|state| {
+            state.handle(Msg::Settings(SettingsMsg::LetAiIn));
+        }));
         chat.on_connect(on_window!(|state, index: i32| {
             state.handle(Msg::Settings(crate::panes::settings::SettingsMsg::ConnectAi(index)));
         }));
@@ -3036,6 +3081,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<Speech>().on_begin(on_window!(|state| {
         state.handle(Msg::Speech(SpeechMsg::Begin));
     }));
+    app.global::<crate::ui::CaptionStyles>().on_open_settings(on_window!(|state| {
+        state.handle(Msg::Settings(SettingsMsg::PageChanged(
+            crate::panes::settings::TRANSCRIBER_PAGE,
+        )));
+        state.handle(Msg::Settings(SettingsMsg::Open));
+    }));
     app.global::<Speech>().on_open_settings(on_window!(|state| {
         state.handle(Msg::Settings(SettingsMsg::PageChanged(crate::panes::settings::SPEECH_PAGE)));
         state.handle(Msg::Settings(SettingsMsg::Open));
@@ -3085,6 +3136,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         ),
                         "export" => state.handle(Msg::Export(ExportMsg::Open)),
                         "template" => state.save_template(),
+                        "ai" => {
+                            let chat = app.global::<crate::ui::AiChat>();
+                            chat.set_page(0);
+                            chat.set_open_token(chat.get_open_token() + 1);
+                        }
                         "speech" => state.handle(Msg::Speech(SpeechMsg::Open)),
                         "clear-cache" => state.clear_project_cache(),
                         "settings" => state.handle(Msg::Settings(SettingsMsg::Open)),

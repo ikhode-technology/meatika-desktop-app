@@ -654,6 +654,19 @@ impl Api {
                     layout,
                 },
             )?),
+            Request::CaptionsRestyle {
+                path,
+                lane_id,
+                style,
+                placement,
+                size,
+            } => view(self.restyle_captions(
+                &path,
+                lane_id.as_deref(),
+                style.as_deref(),
+                placement.as_deref(),
+                size.as_deref(),
+            )?),
             Request::CaptionsStyles { language } => Ok(Reply::CaptionStyles(
                 self.caption_styles(language.as_deref().unwrap_or("en")),
             )),
@@ -1444,6 +1457,93 @@ impl Api {
         };
         let command = meatika_host::captions::moving(command, &style.motion);
         self.apply_doc(path, command)
+    }
+
+    /// [`Request::CaptionsRestyle`]: the caption lanes' looks set anew.
+    fn restyle_captions(
+        &mut self,
+        path: &str,
+        lane_id: Option<&str>,
+        style: Option<&str>,
+        placement: Option<&str>,
+        size: Option<&str>,
+    ) -> Result<EditorView, ApiError> {
+        if style.is_none() && placement.is_none() && size.is_none() {
+            return Err(ApiError::invalid(
+                "name a style, a placement or a size to restyle the captions with",
+            ));
+        }
+        let (offset, font_size) = caption_look(placement, size)?;
+        let style = style
+            .map(|id| {
+                meatika_host::caption_styles::find(&self.dirs, id).ok_or_else(|| {
+                    ApiError::invalid(format!(
+                        "unknown caption style {id:?}: captions.styles lists them"
+                    ))
+                })
+            })
+            .transpose()?;
+        let document = self.session(path)?.document();
+        let lanes: Vec<dm::LaneId> = match lane_id {
+            Some(id) => vec![lane_of(&document, id)?],
+            None => document
+                .view
+                .showing
+                .map(|sequence| {
+                    document
+                        .lanes
+                        .index()
+                        .of(sequence)
+                        .map(|(id, _)| id)
+                        .filter(|id| {
+                            document
+                                .lanes
+                                .get(*id)
+                                .is_some_and(|lane| lane.captions.is_some())
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        };
+        let commands: Vec<_> = lanes
+            .into_iter()
+            .filter_map(|lane| {
+                let was = document.lanes.get(lane)?.captions.clone()?;
+                let offset_y = if placement.is_some() {
+                    offset
+                } else {
+                    was.offset_y
+                };
+                let look = match &style {
+                    Some(style) => {
+                        // At the size asked for, or the captions' own.
+                        let title = if size.is_some() {
+                            style.title(font_size)
+                        } else {
+                            let mut title = style.title(font_size);
+                            title.font_size = was.title.font_size;
+                            title
+                        };
+                        dm::CaptionLook::of(&title, offset_y).with_motion(style.motion.clone())
+                    }
+                    None => {
+                        let mut title = was.title.clone();
+                        if size.is_some() {
+                            title.font_size = font_size;
+                        }
+                        dm::CaptionLook::of(&title, offset_y).with_motion(was.motion.clone())
+                    }
+                };
+                Some(meatika_doc::commands::Command::SetCaptionLook {
+                    lane,
+                    look: Some(look),
+                })
+            })
+            .collect();
+        if commands.is_empty() {
+            return Err(ApiError::invalid("there are no captions to restyle"));
+        }
+        self.apply_doc(path, meatika_doc::commands::Command::Batch { commands })
     }
 
     /// [`Request::CaptionsList`]: every caption of the timeline showing,
@@ -3336,6 +3436,40 @@ mod tests {
             "top is above the middle (offsets run down): {}",
             first.picture.offset_y.value
         );
+        // Restyled where they are: another style and place, the words kept.
+        let captions = |api: &Api| -> Vec<dm::Item> {
+            clips(api, &path)
+                .into_iter()
+                .map(|(_, item)| item)
+                .filter(|item| matches!(item.content, dm::Content::Title(_)))
+                .collect()
+        };
+        ok(api.dispatch(Request::CaptionsRestyle {
+            path: path.clone(),
+            lane_id: None,
+            style: Some("meatika.pop".into()),
+            placement: Some("bottom".into()),
+            size: None,
+        }));
+        let after = captions(&api);
+        assert_eq!(after.len(), titles.len());
+        for (was, is) in titles.iter().zip(&after) {
+            let (dm::Content::Title(a), dm::Content::Title(b)) = (&was.content, &is.content)
+            else {
+                panic!("a caption is a title");
+            };
+            assert_eq!((was.start, was.len, &a.content), (is.start, is.len, &b.content));
+            assert!(is.picture.offset_y.value > 0.0, "it went to the bottom");
+            assert_ne!(a, b, "it wears the style");
+        }
+        err(api.dispatch(Request::CaptionsRestyle {
+            path: path.clone(),
+            lane_id: None,
+            style: None,
+            placement: None,
+            size: None,
+        }));
+        ok(api.dispatch(Request::EditUndo { path: path.clone() }));
         // One undo takes every caption away.
         ok(api.dispatch(Request::EditUndo { path: path.clone() }));
         assert!(

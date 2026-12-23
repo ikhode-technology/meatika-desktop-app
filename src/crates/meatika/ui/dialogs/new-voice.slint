@@ -39,6 +39,8 @@ export struct NewVoiceData {
     listening: bool,
     /// The save running.
     saving: bool,
+    /// The voice goes on the signed-in account rather than this machine.
+    online: bool,
 }
 
 export component NewVoiceDialog inherits Modal {
@@ -138,7 +140,8 @@ export component NewVoiceDialog inherits Modal {
             }
 
             Text {
-                text: root.data.listening ? I18n.t("voices.listening") : I18n.t("voices.keptHint");
+                text: root.data.listening ? I18n.t("voices.listening")
+                    : root.data.online ? I18n.t("voices.uploadedHint") : I18n.t("voices.keptHint");
                 color: Theme.fg-muted;
                 font-size: Theme.fs-prose;
                 wrap: word-wrap;

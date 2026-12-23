@@ -514,6 +514,13 @@ pub fn catalogue() -> Vec<Tool> {
             Summary,
         ),
         method(
+            "captions_restyle",
+            "Restyle captions",
+            "Gives the captions already on the timeline another look, their words and times kept: `style` (an id from `captions_styles`), `placement` (top, middle, bottom) and `size` (small, medium, large), any of them, on every caption lane or the one `laneId` names. One undo step.",
+            "captions.restyle",
+            Summary,
+        ),
+        method(
             "captions_import",
             "Import subtitles",
             "Reads an `.srt` file onto a new caption lane, at the top, middle or bottom, small, medium or large.",
@@ -1281,6 +1288,10 @@ mod tests {
             (
                 "captions_place",
                 json!({ "path": "/tmp/Cut", "clipId": "c1", "segments": [{ "start": 0.0, "end": 1.0, "text": "Hi" }], "style": "meatika.pop" }),
+            ),
+            (
+                "captions_restyle",
+                json!({ "path": "/tmp/Cut", "style": "meatika.pop", "placement": "top" }),
             ),
             ("captions_import", json!({ "path": "/tmp/Cut", "file": "/tmp/a.srt" })),
             ("captions_list", json!({ "path": "/tmp/Cut" })),

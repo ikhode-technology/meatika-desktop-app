@@ -163,6 +163,21 @@ pub enum SpeechMsg {
     NewVoiceSave,
     /// That save's worker is done.
     NewVoiceSaved(Box<Result<SavedVoice, String>>),
+    /// The new voice is on the account: its number, or why not.
+    CloudVoiceMade(Result<i32, String>),
+    /// A row's picture pressed: its voice heard, or stopped.
+    PreviewVoice(i32),
+    /// The recording it is heard in is ready: its card, its name and its
+    /// file, or why not.
+    PreviewReady(String, Box<Result<(String, PathBuf), String>>),
+    /// One of the user's own voices given another name.
+    RenameVoice(i32, String),
+    /// One of them given another picture.
+    VoicePicture(i32, PathBuf),
+    /// One of them deleted.
+    DeleteVoice(i32),
+    /// The account's side of one of those is done.
+    CloudVoiceChanged(Result<(), String>),
     /// The New voice sheet put away without a save.
     NewVoiceClose,
     /// The style taken off: the speech lands plain.
@@ -284,6 +299,69 @@ pub struct SpeechPane {
     pub captioned: bool,
     /// The running read's words, for its captions.
     said: String,
+    /// The voice row whose recording is being fetched or read, by its card.
+    pub previewing: Option<String>,
+}
+
+/// One row of the voice list.
+enum VoiceRow {
+    /// A voice a model or the account names.
+    Named(VoiceInfo),
+    /// A recording of the user's own, kept on this machine.
+    Saved(SavedVoice),
+}
+
+impl VoiceRow {
+    /// What its preview plays under.
+    fn card(&self) -> String {
+        match self {
+            VoiceRow::Named(voice) => format!("voice-{}", voice.id),
+            VoiceRow::Saved(voice) => format!("voice-saved-{}", voice.id),
+        }
+    }
+}
+
+/// What a voice says of itself, in the language it reads.
+fn preview_line(language: Option<&str>) -> &'static str {
+    match language.map(|code| code.split('-').next().unwrap_or(code)) {
+        Some("es") => "Hola, así suena mi voz.",
+        Some("fr") => "Bonjour, voici ma voix.",
+        Some("it") => "Ciao, questa è la mia voce.",
+        Some("pt") => "Olá, esta é a minha voz.",
+        Some("de") => "Hallo, so klingt meine Stimme.",
+        Some("hi") => "नमस्ते, यह मेरी आवाज़ है।",
+        Some("ja") => "こんにちは、これが私の声です。",
+        Some("zh" | "cmn") => "你好，这就是我的声音。",
+        _ => "Hello, this is how my voice sounds.",
+    }
+}
+
+/// Reads a request: the many-voices model in a process of its own where
+/// the machine can start one, as captions are, so its runtime failing
+/// there costs the read and never the editor. MEATIKA_SPEAK_IN_PROCESS
+/// keeps it here.
+fn read_aloud(
+    apart: bool,
+    dirs: &meatika_host::AppDirs,
+    speech: &meatika_speech::Speech,
+    request: &meatika_speech::tts::SpeakRequest,
+    report: impl FnMut(JobStage) + Clone + Send + 'static,
+) -> Result<meatika_speech::tts::SpeakResult, Halt> {
+    let program = apart
+        .then(|| {
+            std::env::var_os("MEATIKA_SPEAK_IN_PROCESS")
+                .is_none()
+                .then(std::env::current_exe)
+                .and_then(Result::ok)
+        })
+        .flatten();
+    if let Some(program) = program
+        && let Some(spoken) =
+            meatika_speech::apart::speak(&program, dirs, request, report.clone())
+    {
+        return spoken;
+    }
+    speech.speak(dirs, request, report)
 }
 
 /// On a desk with room in its dock, Text to speech is a pane of it, as
@@ -535,16 +613,10 @@ impl SpeechPane {
                 match *result {
                     Ok(voice) => {
                         self.new_voice = NewVoice::default();
-                        // The new voice lands at the head of the list, so
-                        // the one this sheet reads in is found again by
-                        // its id rather than kept by its row.
-                        let chosen = self
-                            .saved_voice
-                            .and_then(|row| self.saved.get(row))
-                            .map(|held| held.id.clone());
+                        // Cloned to be read in: it is the voice from here.
                         self.reload_saved(studio);
-                        self.saved_voice =
-                            chosen.and_then(|id| self.saved.iter().position(|held| held.id == id));
+                        self.message.clear();
+                        self.choose(VoiceChoice::Saved(voice.id.clone()), studio);
                         studio.notify(&tf("voices.saved", &[&voice.name]), false);
                     }
                     Err(error) => studio.notify(&error, true),
@@ -569,10 +641,73 @@ impl SpeechPane {
                 if index < named {
                     self.voice = index;
                     self.saved_voice = None;
-                } else if index < named + saved {
-                    self.saved_voice = Some(index - named);
-                } else if self.sample_voice().is_some() {
-                    self.use_sample = true;
+                } else if index < named + saved
+                    && let Some(id) = self.saved.get(index - named).map(|voice| voice.id.clone())
+                {
+                    // Read by a model that reads in a recording, turned to
+                    // here when the one chosen does not.
+                    self.message.clear();
+                    self.choose(VoiceChoice::Saved(id), studio);
+                }
+            }
+            SpeechMsg::PreviewVoice(index) => self.preview_voice(index, studio),
+            SpeechMsg::PreviewReady(card, ready) => {
+                // Another row pressed meanwhile is the one wanted.
+                if self.previewing.as_deref() != Some(card.as_str()) {
+                    return;
+                }
+                self.previewing = None;
+                match *ready {
+                    Ok((name, file)) => studio.preview_once(&card, &name, &file),
+                    Err(error) => studio.notify(&error, true),
+                }
+            }
+            SpeechMsg::RenameVoice(index, name) => {
+                let name = name.trim().to_owned();
+                if !name.is_empty() {
+                    self.change_voice(index, Some(name), None, studio);
+                }
+            }
+            SpeechMsg::VoicePicture(index, path) => {
+                self.change_voice(index, None, Some(path), studio);
+            }
+            SpeechMsg::DeleteVoice(index) => match self.voice_at(index) {
+                Some(VoiceRow::Saved(voice)) => {
+                    self.update(SpeechMsg::ForgetVoice(voice.id), studio);
+                }
+                Some(VoiceRow::Named(voice)) => {
+                    let Some(kept) = own_cloud(studio, voice.id) else {
+                        return;
+                    };
+                    let dirs = studio.host.dirs.clone();
+                    crate::host::spawn_long(
+                        move || {
+                            meatika_speech::cloud::remove(&dirs, &kept.key)
+                                .map_err(|why| why.to_string())
+                        },
+                        cloud_changed,
+                    );
+                }
+                None => {}
+            },
+            SpeechMsg::CloudVoiceChanged(result) => {
+                self.voice = self.voice.min(self.offered().len().saturating_sub(1));
+                if let Err(error) = result {
+                    studio.notify(&error, true);
+                }
+            }
+            SpeechMsg::CloudVoiceMade(result) => {
+                self.new_voice.saving = false;
+                match result {
+                    Ok(number) => {
+                        let name = self.new_voice.name.trim().to_owned();
+                        self.new_voice = NewVoice::default();
+                        self.voice = self.voice_row(Some(number));
+                        self.saved_voice = None;
+                        self.use_sample = false;
+                        studio.notify(&tf("voices.saved", &[&name]), false);
+                    }
+                    Err(error) => studio.notify(&error, true),
                 }
             }
             SpeechMsg::ModelChanged(index) => {
@@ -846,24 +981,7 @@ impl SpeechPane {
                         studio.handle(Msg::Speech(SpeechMsg::Progress(stage)));
                     });
                 };
-                // The many-voices model in a process of its own where the
-                // machine can start one, as captions are: its runtime
-                // failing there costs the read and never the editor.
-                // MEATIKA_SPEAK_IN_PROCESS keeps it here.
-                let spoken = match apart
-                    .then(|| {
-                        std::env::var_os("MEATIKA_SPEAK_IN_PROCESS")
-                            .is_none()
-                            .then(std::env::current_exe)
-                            .and_then(Result::ok)
-                    })
-                    .flatten()
-                    .and_then(|program| {
-                        meatika_speech::apart::speak(&program, &dirs, &request, report)
-                    }) {
-                    Some(spoken) => spoken?,
-                    None => speech.speak(&dirs, &request, report)?,
-                };
+                let spoken = read_aloud(apart, &dirs, &speech, &request, report)?;
                 let summary = media::probe(&spoken.path)?;
                 Ok::<_, Halt>(summary)
             },
@@ -1041,14 +1159,183 @@ impl SpeechPane {
             .unwrap_or(0)
     }
 
-    /// How many saved voices the voice list offers: all of them for a
-    /// model that reads in a recording, none for one that does not.
+    /// How many saved voices the voice list offers: all of them. One
+    /// chosen under a model that does not read in a recording turns to one
+    /// that does.
     fn saved_offered(&self) -> usize {
-        if self.clone_row() {
-            self.saved.len()
-        } else {
-            0
+        self.saved.len()
+    }
+
+    /// The voice at a row of the list.
+    fn voice_at(&self, index: i32) -> Option<VoiceRow> {
+        let index = usize::try_from(index).ok()?;
+        let offered = self.offered();
+        match offered.get(index) {
+            Some(voice) => Some(VoiceRow::Named((*voice).clone())),
+            None => self
+                .saved
+                .get(index - offered.len())
+                .cloned()
+                .map(VoiceRow::Saved),
         }
+    }
+
+    /// Which rows are the user's own: the saved voices, and the account's
+    /// custom ones.
+    pub fn speaker_mine_rows(&self, studio: &Studio) -> Vec<bool> {
+        let own: Vec<i32> = if self.family == Family::Cloud {
+            meatika_speech::cloud::voices(&studio.host.dirs)
+                .into_iter()
+                .filter(|voice| voice.custom)
+                .map(|voice| voice.number)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.offered()
+            .iter()
+            .map(|voice| own.contains(&voice.id))
+            .chain(self.saved.iter().map(|_| true))
+            .collect()
+    }
+
+    /// Each row's card, which its preview plays under.
+    pub fn speaker_card_rows(&self) -> Vec<SharedString> {
+        (0..self.offered().len() + self.saved.len())
+            .filter_map(|row| self.voice_at(row as i32))
+            .map(|row| row.card().into())
+            .collect()
+    }
+
+    /// Plays a voice: a saved one's recording, the account's own sample of
+    /// one of its, and for a model on this machine a line it reads once
+    /// and keeps. Pressed again, it stops.
+    fn preview_voice(&mut self, index: i32, studio: &mut Studio) {
+        let Some(row) = self.voice_at(index) else {
+            return;
+        };
+        let card = row.card();
+        if studio.source.as_ref().is_some_and(|held| held.card == card) {
+            studio.source_toggle();
+            return;
+        }
+        let dirs = studio.host.dirs.clone();
+        let voice = match row {
+            VoiceRow::Saved(voice) => {
+                studio.preview_once(&card, &voice.name, &voice.sample());
+                return;
+            }
+            VoiceRow::Named(voice) => voice,
+        };
+        let name = voice_label(&voice.name).0;
+        if voice.family == Family::Cloud {
+            self.previewing = Some(card.clone());
+            crate::host::spawn_long(
+                move || {
+                    meatika_speech::cloud::preview(&dirs, voice.id)
+                        .map(|file| (name, file))
+                        .map_err(|why| why.to_string())
+                },
+                move |studio, _, _, ready| {
+                    studio.handle(Msg::Speech(SpeechMsg::PreviewReady(card, Box::new(ready))));
+                },
+            );
+            return;
+        }
+        let folder = dirs.data.join("voice-previews");
+        let kept = folder.join(format!("{}.wav", voice.id));
+        if kept.is_file() {
+            studio.preview_once(&card, &name, &kept);
+            return;
+        }
+        // One read at a time: the model is busy.
+        if self.running || self.previewing.is_some() {
+            return;
+        }
+        let (Some(model), Some(project)) = (
+            installed(&studio.settings.voices)
+                .get(self.model)
+                .map(|model| model.id.clone()),
+            studio
+                .session
+                .as_ref()
+                .map(|session| session.path().to_owned()),
+        ) else {
+            return;
+        };
+        self.previewing = Some(card.clone());
+        let request = meatika_speech::tts::SpeakRequest {
+            model_id: model,
+            voice: voice.id,
+            reference: None,
+            text: preview_line(voice.language.as_deref()).to_owned(),
+            speed: 1.0,
+            project,
+        };
+        let speech = Arc::clone(&studio.host.speech);
+        let apart = voice.family == Family::Kokoro;
+        crate::host::spawn_long(
+            move || {
+                let spoken = read_aloud(apart, &dirs, &speech, &request, |_| {})
+                    .map_err(|halt| match halt {
+                        Halt::Failed(why) => why,
+                        Halt::Cancelled => String::new(),
+                    })?;
+                // Out of the project, which it is no part of.
+                std::fs::create_dir_all(&folder)
+                    .and_then(|()| std::fs::copy(&spoken.path, &kept))
+                    .map_err(|error| format!("{}: {error}", kept.display()))?;
+                let _ = std::fs::remove_file(&spoken.path);
+                Ok((name, kept))
+            },
+            move |studio, _, _, ready| {
+                studio.handle(Msg::Speech(SpeechMsg::PreviewReady(card, Box::new(ready))));
+            },
+        );
+    }
+
+    /// Gives one of the user's own voices another name or picture, on this
+    /// machine or on the account, wherever it is.
+    fn change_voice(
+        &mut self,
+        index: i32,
+        name: Option<String>,
+        picture: Option<PathBuf>,
+        studio: &mut Studio,
+    ) {
+        match self.voice_at(index) {
+            Some(VoiceRow::Saved(voice)) => {
+                match voices::change(&voice, name.as_deref(), picture.as_deref()) {
+                    Ok(_) => self.reload_saved(studio),
+                    Err(error) => studio.notify(&error, true),
+                }
+            }
+            Some(VoiceRow::Named(voice)) => {
+                let Some(kept) = own_cloud(studio, voice.id) else {
+                    return;
+                };
+                let dirs = studio.host.dirs.clone();
+                crate::host::spawn_long(
+                    move || {
+                        meatika_speech::cloud::change(
+                            &dirs,
+                            &kept.key,
+                            name.as_deref(),
+                            picture.as_deref(),
+                        )
+                        .map_err(|why| why.to_string())
+                    },
+                    cloud_changed,
+                );
+            }
+            None => {}
+        }
+    }
+
+    /// Whether a voice cloned now goes on the account: its voices are the
+    /// ones being chosen from.
+    fn clones_online(&self) -> bool {
+        self.family == Family::Cloud
     }
 
     /// The saved voices the list offers.
@@ -1057,8 +1344,7 @@ impl SpeechPane {
     }
 
     /// The voice list's rows: each offered voice's name, then the user's
-    /// saved voices, and last, for a model that reads in a recording, the
-    /// row that clones one.
+    /// saved voices.
     pub fn speaker_rows(&self) -> Vec<SharedString> {
         self.offered()
             .iter()
@@ -1068,17 +1354,30 @@ impl SpeechPane {
                     .iter()
                     .map(|voice| voice.name.as_str().into()),
             )
-            .chain(self.clone_row().then(|| t("speech.cloneFromSample").into()))
             .collect()
     }
 
     /// The voice list's second lines: each voice's accent and gender, or
     /// where a Pocket voice comes from.
-    pub fn speaker_detail_rows(&self) -> Vec<SharedString> {
+    pub fn speaker_detail_rows(&self, studio: &Studio) -> Vec<SharedString> {
+        let mine = self.speaker_mine_rows(studio);
+        let cloud_own: Vec<i32> = self
+            .offered()
+            .iter()
+            .zip(&mine)
+            .filter(|(_, mine)| **mine)
+            .map(|(voice, _)| voice.id)
+            .collect();
         self.offered()
             .iter()
             .map(|speaker| {
-                if speaker.language.is_some() && self.language.is_some() {
+                if speaker.family == Family::Cloud {
+                    if cloud_own.contains(&speaker.id) {
+                        t("speech.savedVoice").into()
+                    } else {
+                        t("speech.meatikaLibrary").into()
+                    }
+                } else if speaker.language.is_some() && self.language.is_some() {
                     capitalised(&voice_parts(&speaker.name).2).into()
                 } else {
                     voice_label(&speaker.name).1.into()
@@ -1088,10 +1387,6 @@ impl SpeechPane {
                 self.saved_rows()
                     .iter()
                     .map(|_| t("speech.savedVoice").into()),
-            )
-            .chain(
-                self.clone_row()
-                    .then(|| t("speech.fromRecordingInBin").into()),
             )
             .collect()
     }
@@ -1120,18 +1415,7 @@ impl SpeechPane {
                     .iter()
                     .map(|voice| self.saved_avatar(voice)),
             )
-            .chain(self.clone_row().then(|| crate::ui::AvatarData {
-                letter: "+".into(),
-                hue: -1,
-                ..Default::default()
-            }))
             .collect()
-    }
-
-    /// Whether the voice list ends in "Clone from a sample…": the model
-    /// reads in a recording, so one can stand in for a named voice.
-    fn clone_row(&self) -> bool {
-        self.sample_voice().is_some()
     }
 
     /// The model list's second lines: what each model is for, in a few
@@ -1253,8 +1537,31 @@ impl SpeechPane {
             estimate: self.estimate(studio).into(),
             message: self.message.as_str().into(),
             captioned: self.captioned,
+            own_count: self
+                .speaker_mine_rows(studio)
+                .iter()
+                .filter(|mine| **mine)
+                .count() as i32,
+            previewing: self.previewing.as_deref().unwrap_or_default().into(),
         }
     }
+}
+
+/// The account's voice numbered `voice`, when it is one of the user's own.
+fn own_cloud(studio: &Studio, voice: i32) -> Option<meatika_speech::cloud::CloudVoice> {
+    meatika_speech::cloud::voice(&studio.host.dirs, voice).filter(|voice| voice.custom)
+}
+
+/// The account's list heard again after a change to it: the settings read
+/// it first, and the voice list after them.
+fn cloud_changed(
+    studio: &mut Studio,
+    _: &crate::ui::App,
+    _: &crate::studio::Models,
+    result: Result<(), String>,
+) {
+    studio.handle(Msg::Settings(crate::panes::settings::SettingsMsg::Rescan));
+    studio.handle(Msg::Speech(SpeechMsg::CloudVoiceChanged(result)));
 }
 
 /// Where the timeline's speech clips are, in seconds, in time order.
@@ -1461,6 +1768,31 @@ impl SpeechPane {
         let picture = sheet.picture.clone();
         let description = sheet.description.clone();
         sheet.saving = true;
+        if self.clones_online() {
+            // The same seconds, cut out beside the account's things and
+            // sent up; nothing of it is kept here.
+            let dirs = studio.host.dirs.clone();
+            crate::host::spawn_long(
+                move || {
+                    let folder = dirs.data.join("cloud-voices").join("sending");
+                    let cut = voices::save(&folder, &name, &source, start, None, None)?;
+                    let made = meatika_speech::cloud::create(
+                        &dirs,
+                        &name,
+                        &cut.sample(),
+                        picture.as_deref(),
+                    )
+                    .map_err(|why| why.to_string());
+                    let _ = voices::remove(&cut);
+                    made
+                },
+                |studio, _, _, made| {
+                    studio.handle(Msg::Settings(crate::panes::settings::SettingsMsg::Rescan));
+                    studio.handle(Msg::Speech(SpeechMsg::CloudVoiceMade(made)));
+                },
+            );
+            return;
+        }
         crate::host::spawn_long(
             move || {
                 voices::save(
@@ -1502,6 +1834,7 @@ impl SpeechPane {
             found: sheet.found as f32,
             listening: sheet.listening,
             saving: sheet.saving,
+            online: self.clones_online(),
         }
     }
 }

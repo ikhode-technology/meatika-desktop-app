@@ -11,6 +11,8 @@ import { Select } from "../primitives/select.slint";
 import { Avatar, AvatarData } from "../primitives/avatar.slint";
 import { Rail, Switch } from "../inspector/controls.slint";
 import { PaneScroll } from "../workspace/pane.slint";
+import { IconButton } from "../primitives/panel.slint";
+import { SourcePreview } from "../workspace/source-preview.slint";
 import { Wave } from "../primitives/wave.slint";
 import { Fmt } from "../util.slint";
 
@@ -96,6 +98,10 @@ export struct SpeechSheetData {
     saving: bool,
     /// Captions of the words are laid down with the speech.
     captioned: bool,
+    /// The card of the voice whose preview is being fetched, or empty.
+    previewing: string,
+    /// How many of the voices are the user's own.
+    own-count: int,
 }
 
 // A list of recordings to pick a voice from, each drawn as its waveform
@@ -288,77 +294,297 @@ export global Speech {
     callback captioned-changed(on: bool);
     /// Settings, on the page voice models are downloaded from.
     callback open-settings();
+    /// Which voices are the user's own, and the card each is heard under.
+    in property <[bool]> voice-mine;
+    in property <[string]> voice-cards;
+    /// A recording picked to clone a voice from, as the website's Add your
+    /// voice does.
+    callback clone-voice();
+    /// A row's voice heard, or stopped.
+    callback preview-voice(index: int);
+    callback rename-voice(index: int, name: string);
+    callback picture-voice(index: int);
+    callback delete-voice(index: int);
 }
 
-/// The voices as the website lists them: a search over the list, one row
-/// each with its avatar, its name and what it is, the chosen one
-/// ticked. A click picks.
+/// One voice: its picture, which plays it and stops it, its name and what
+/// it is, a tick on the chosen one, and for the user's own a menu that
+/// opens under the row to rename it, change its picture or delete it.
+component VoiceListRow inherits Rectangle {
+    in property <int> index;
+    in property <string> name;
+    in property <string> detail;
+    in property <AvatarData> avatar;
+    in property <string> card;
+    in property <bool> mine;
+    in property <bool> chosen;
+    in property <bool> enabled: true;
+    in property <bool> open;
+    callback picked();
+    callback menu-toggled();
+
+    property <bool> renaming;
+    property <bool> sure;
+    property <string> draft;
+    property <bool> loading: root.card != "" && Speech.data.previewing == root.card;
+    property <bool> playing: root.card != "" && SourcePreview.playing && SourcePreview.card == root.card;
+    property <bool> lit: hit.has-hover || play.has-hover;
+    changed open => { root.renaming = false; root.sure = false; }
+
+    height: root.open ? 84px : 48px;
+    border-radius: Theme.r;
+    background: root.chosen ? Theme.accent-soft
+        : root.lit ? Theme.field-hover : Colors.transparent;
+    border-width: root.chosen ? 1px : 0px;
+    border-color: Theme.accent;
+    clip: true;
+
+    hit := TouchArea {
+        height: 48px;
+        y: 0;
+        enabled: root.enabled && !root.renaming;
+        mouse-cursor: pointer;
+        clicked => { root.picked(); }
+    }
+
+    Avatar {
+        x: 8px;
+        y: 7px;
+        size: 34px;
+        data: root.avatar;
+    }
+    Rectangle {
+        x: 8px;
+        y: 7px;
+        width: 34px;
+        height: 34px;
+        border-radius: 17px;
+        background: #000000a0;
+        visible: root.lit || root.playing || root.loading;
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            glyph: root.loading ? Glyph.more : root.playing ? Glyph.pause : Glyph.play;
+            size: 14px;
+            tint: #ffffff;
+        }
+    }
+    play := TouchArea {
+        x: 4px;
+        y: 3px;
+        width: 42px;
+        height: 42px;
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: I18n.t("speech.listen");
+        clicked => { Speech.preview-voice(root.index); }
+    }
+
+    if !root.renaming: VerticalLayout {
+        x: 52px;
+        y: 0;
+        width: root.width - 52px - (root.mine ? 62px : 30px);
+        height: 48px;
+        alignment: center;
+        Text {
+            text: root.name;
+            color: Theme.fg;
+            font-size: Theme.fs;
+            font-weight: 600;
+            overflow: elide;
+        }
+        if root.detail != "" || root.loading || root.playing: Text {
+            text: root.loading ? I18n.t("speech.loadingPreview")
+                : root.playing ? I18n.t("speech.playingPreview") : root.detail;
+            color: root.playing ? Theme.accent : Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            overflow: elide;
+        }
+    }
+    if root.renaming: HorizontalLayout {
+        x: 52px;
+        y: 10px;
+        width: root.width - 60px;
+        height: 28px;
+        spacing: 6px;
+        name-field := Field {
+            value: root.name;
+            max-length: 80;
+            init => {
+                root.draft = root.name;
+                focus-soon.running = true;
+            }
+            edited(text) => { root.draft = text; }
+            accepted => {
+                if (root.draft != "") { Speech.rename-voice(root.index, root.draft); }
+                root.menu-toggled();
+            }
+            // Once it is laid out: a caret asked for while it is being
+            // made goes to nothing.
+            focus-soon := Timer {
+                interval: 20ms;
+                running: false;
+                triggered => {
+                    self.running = false;
+                    name-field.take-focus();
+                }
+            }
+        }
+        Button {
+            label: I18n.t("speech.save");
+            primary: true;
+            enabled: root.draft != "";
+            clicked => {
+                Speech.rename-voice(root.index, root.draft);
+                root.menu-toggled();
+            }
+        }
+    }
+
+    if root.chosen && !root.renaming: Icon {
+        x: root.width - (root.mine ? 56px : 26px);
+        y: 17px;
+        glyph: Glyph.check;
+        size: 14px;
+        tint: Theme.accent;
+    }
+    if root.mine && !root.renaming: IconButton {
+        x: root.width - self.width - 6px;
+        y: (48px - self.height) / 2;
+        glyph: Glyph.more;
+        label: I18n.t("speech.voiceMenu");
+        checked: root.open;
+        clicked => { root.menu-toggled(); }
+    }
+
+    if root.open: HorizontalLayout {
+        x: 8px;
+        y: 50px;
+        width: root.width - 16px;
+        height: 28px;
+        spacing: 4px;
+        alignment: start;
+        Button {
+            label: I18n.t("speech.rename");
+            ghost: true;
+            clicked => { root.sure = false; root.renaming = true; }
+        }
+        Button {
+            label: I18n.t("speech.picture");
+            glyph: Glyph.image;
+            ghost: true;
+            clicked => { Speech.picture-voice(root.index); root.menu-toggled(); }
+        }
+        // Asked twice: a deleted voice does not come back.
+        Button {
+            label: root.sure ? I18n.t("speech.deleteForGood") : I18n.t("speech.delete");
+            glyph: Glyph.trash;
+            danger: true;
+            ghost: !root.sure;
+            clicked => {
+                if (root.sure) {
+                    Speech.delete-voice(root.index);
+                    root.menu-toggled();
+                } else {
+                    root.sure = true;
+                }
+            }
+        }
+    }
+}
+
+/// The voices as the website has them: the user's own on one tab and the
+/// library on the other, each with its count, a search, and Clone voice
+/// always in reach.
 component VoiceList inherits VerticalLayout {
-    in property <[string]> names;
-    in property <[string]> details;
-    in property <[AvatarData]> avatars;
     in property <int> current;
     in property <bool> enabled: true;
     callback picked(index: int);
 
     property <string> query;
-    property <length> row-h: 44px;
-    spacing: 6px;
+    /// 0 the user's own, 1 the library.
+    property <int> tab: 1;
+    property <int> open-row: -1;
+    property <int> own: Speech.data.own-count;
+    property <int> library: Speech.voices.length - root.own;
+    property <bool> current-mine: root.current >= 0 && root.current < Speech.voice-mine.length
+        && Speech.voice-mine[root.current];
+    spacing: 8px;
 
-    if root.names.length > 6: Field {
-        value: root.query;
-        placeholder: I18n.t("speech.searchVoices");
-        edited(text) => { root.query = text; }
+    init => { root.tab = root.current-mine ? 0 : 1; }
+    // A voice just cloned, or a model with voices of one kind, shows
+    // where the chosen voice is.
+    changed current-mine => { root.tab = root.current-mine ? 0 : 1; }
+    changed current => { root.tab = root.current-mine ? 0 : 1; }
+
+    SegmentedControl {
+        tabs: true;
+        options: [
+            I18n.t("speech.myVoices") + "  \{root.own}",
+            I18n.t("speech.library") + "  \{root.library}",
+        ];
+        current: root.tab;
+        changed(index) => { root.tab = index; root.open-row = -1; }
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        Field {
+            value: root.query;
+            placeholder: I18n.t("speech.searchVoices");
+            edited(text) => { root.query = text; }
+        }
+        Button {
+            label: I18n.t("speech.cloneVoice");
+            glyph: Glyph.mic;
+            primary: root.tab == 0 && root.own == 0;
+            enabled: root.enabled;
+            clicked => { Speech.clone-voice(); }
+        }
+    }
+
+    if root.tab == 0 && root.own == 0: VerticalLayout {
+        padding: 18px;
+        spacing: 6px;
+        HorizontalLayout {
+            alignment: center;
+            Icon { glyph: Glyph.user; size: 26px; tint: Theme.fg-dim; }
+        }
+        Text {
+            text: I18n.t("speech.noOwnVoices");
+            color: Theme.fg;
+            font-size: Theme.fs;
+            font-weight: 600;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        Text {
+            text: I18n.t("speech.noOwnVoicesHint");
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
     }
 
     VerticalLayout {
-        for name[index] in root.names: Rectangle {
-            property <bool> shown: root.query == ""
-                || Speech.voice-matches(name, root.query);
-            property <bool> chosen: index == root.current;
-            height: self.shown ? root.row-h : 0px;
-            visible: self.shown;
-            border-radius: Theme.r-sm;
-            background: self.chosen ? Theme.accent.transparentize(0.85)
-                : hit.has-hover ? Theme.field-hover : Colors.transparent;
-
-            HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 10px;
-                spacing: 10px;
-                VerticalLayout {
-                    alignment: center;
-                    Avatar {
-                        size: 30px;
-                        data: index < root.avatars.length ? root.avatars[index] : { letter: "♪", hue: -1 };
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 1;
-                    Text {
-                        text: name;
-                        color: Theme.fg;
-                        font-size: Theme.fs;
-                        font-weight: 600;
-                        overflow: elide;
-                    }
-                    if index < root.details.length && root.details[index] != "": Text {
-                        text: root.details[index];
-                        color: Theme.fg-muted;
-                        font-size: Theme.fs-sm;
-                        overflow: elide;
-                    }
-                }
-                if parent.chosen: VerticalLayout {
-                    alignment: center;
-                    Icon { glyph: Glyph.check; size: 14px; tint: Theme.accent; }
-                }
-            }
-            hit := TouchArea {
+        for name[index] in Speech.voices: slot := Rectangle {
+            property <bool> shown: (index < Speech.voice-mine.length && Speech.voice-mine[index]) == (root.tab == 0)
+                && (root.query == "" || Speech.voice-matches(name, root.query));
+            height: self.shown ? (root.open-row == index ? 86px : 50px) : 0px;
+            if slot.shown: VoiceListRow {
+                y: 0;
+                index: index;
+                name: name;
+                detail: index < Speech.voice-details.length ? Speech.voice-details[index] : "";
+                avatar: index < Speech.voice-avatars.length ? Speech.voice-avatars[index] : { letter: "♪", hue: -1 };
+                card: index < Speech.voice-cards.length ? Speech.voice-cards[index] : "";
+                mine: root.tab == 0;
+                chosen: index == root.current;
                 enabled: root.enabled;
-                mouse-cursor: pointer;
-                clicked => { root.picked(index); }
+                open: root.open-row == index;
+                picked => { root.picked(index); }
+                menu-toggled => { root.open-row = root.open-row == index ? -1 : index; }
             }
         }
     }
@@ -374,10 +600,7 @@ export component SpeechForm inherits VerticalLayout {
     property <SpeechSheetData> data: Speech.data;
     property <[string]> models: Speech.models;
     property <[string]> model-details: Speech.model-details;
-    property <[string]> voices: Speech.voices;
-    property <[string]> voice-details: Speech.voice-details;
     property <[string]> languages: Speech.languages;
-    property <[AvatarData]> voice-avatars: Speech.voice-avatars;
     property <[string]> samples: Speech.samples;
     property <[string]> sample-waves: Speech.sample-waves;
     property <[string]> sample-details: Speech.sample-details;
@@ -538,13 +761,8 @@ export component SpeechForm inherits VerticalLayout {
             }
 
             // The named voices, while a sample is not standing in for them,
-            // each with its avatar; and last, for a model that reads in a
-            // recording, the way to read in one's own - the sample switch
-            // below, found from where a voice is chosen.
-            if root.data.ready && !root.data.use-sample && root.voices.length > 0: VoiceList {
-                names: root.voices;
-                details: root.voice-details;
-                avatars: root.voice-avatars;
+            // the user's own and the library's apart.
+            if root.data.ready && !root.data.use-sample: VoiceList {
                 current: root.data.voice-count > 0 ? root.data.voice : -1;
                 enabled: !root.running;
                 picked(index) => { Speech.voice-changed(index); }

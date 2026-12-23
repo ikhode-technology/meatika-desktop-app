@@ -863,6 +863,10 @@ pub struct Models {
     pub speech_model_details: Rc<VecModel<SharedString>>,
     pub speakers: Rc<VecModel<SharedString>>,
     pub speaker_details: Rc<VecModel<SharedString>>,
+    /// Which of the voices are the user's own, and the card each one's
+    /// preview plays under.
+    pub speaker_mine: Rc<VecModel<bool>>,
+    pub speaker_cards: Rc<VecModel<SharedString>>,
     /// The speech sheet's languages; see `SpeechPane::language_rows`.
     pub speech_languages: Rc<VecModel<SharedString>>,
     pub speaker_avatars: Rc<VecModel<crate::ui::AvatarData>>,
@@ -961,6 +965,8 @@ impl Models {
             speech_model_details: Rc::new(VecModel::default()),
             speakers: Rc::new(VecModel::default()),
             speaker_details: Rc::new(VecModel::default()),
+            speaker_mine: Rc::new(VecModel::default()),
+            speaker_cards: Rc::new(VecModel::default()),
             speech_languages: Rc::new(VecModel::default()),
             speaker_avatars: Rc::new(VecModel::default()),
             speech_samples: Rc::new(VecModel::default()),
@@ -1236,6 +1242,10 @@ pub struct Studio {
     /// Bumped when a title is double-clicked on the stage: the inspector
     /// opens its words for typing. See `Editor.words-edit-token`.
     pub words_edit: i32,
+    /// The title or caption whose words are being typed where they are
+    /// seen: its id, the place - 1 the picture, 2 the timeline - and the
+    /// words as they were.
+    pub words_open: Option<(String, i32, String)>,
     /// The picture being cropped on the monitor, while one is: its grips
     /// trim, a drag inside slides it under its frame, and the whole of
     /// its source is outlined around it. It holds only while that clip is
@@ -3110,6 +3120,7 @@ impl Studio {
             stage_guides: Vec::new(),
             inspector_jump: (0, "", ""),
             words_edit: 0,
+            words_open: None,
             crop_mode: None,
             crop_shape: 0,
             media_jump: 0,

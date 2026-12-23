@@ -282,6 +282,26 @@ pub enum Request {
         #[serde(default)]
         language: Option<String>,
     },
+    /// Restyles the captions already on the timeline, on every caption
+    /// lane or one: another style, another place, another size, each left
+    /// as it is when absent. Their words and times stay. One undo step.
+    #[serde(rename = "captions.restyle")]
+    CaptionsRestyle {
+        /// The project folder.
+        path: String,
+        /// The caption lane; every one of the timeline's when absent.
+        #[serde(default)]
+        lane_id: Option<String>,
+        /// The style, as [`Request::CaptionsStyles`] names one.
+        #[serde(default)]
+        style: Option<String>,
+        /// "top", "middle" or "bottom".
+        #[serde(default)]
+        placement: Option<String>,
+        /// "small", "medium" or "large".
+        #[serde(default)]
+        size: Option<String>,
+    },
     /// Puts a SubRip (`.srt`) file's subtitles on the timeline as captions
     /// where the file times them, as the window's Import subtitles does:
     /// one undo step. A file that is not UTF-8 is read as best it can be.

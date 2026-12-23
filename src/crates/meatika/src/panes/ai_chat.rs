@@ -134,7 +134,12 @@ over the span it belongs to with effect_layer_add.\n\
 each, sounds_fetch, media_import, then clip_add on an audio lane at that moment; keep them \
 short and not too loud.\n\
 - Captions: captions_transcribe a clip with a speech model (models_list) and wait with \
-export_wait, then captions_place with a style; or captions_import an .srt.\n\
+export_wait, then captions_place with a style; or captions_import an .srt, \
+or captions_add for words you have. Restyle those there with captions_restyle (style, \
+placement, size), reword them with captions_edit, move them with clips_move; they follow the \
+audio under them.\n\
+- Voice-over: speech_speak with a voice from models_list, export_wait, media_import, \
+clip_add, and captions_add over it when captions are wanted.\n\
 - Every change is one undo step for the user; do not save the project unless asked.\n\
 - Times are in seconds. Answer in the language the user writes in.";
 
@@ -185,6 +190,8 @@ pub struct ChatPane {
     /// The provider `history` is in.
     history_of: Option<usize>,
     stop: Arc<AtomicBool>,
+    /// When the AI apps' setup files were last read, and for which project.
+    seen: std::cell::RefCell<Option<(std::time::Instant, String)>>,
 }
 
 fn settings_file(config: &std::path::Path) -> PathBuf {
@@ -368,9 +375,72 @@ impl ChatPane {
                 .map(|p| slint::SharedString::from(p.name))
                 .collect::<Vec<_>>(),
         )));
+        self.publish_own_ai(&chat, studio);
         chat.set_provider(self.provider as i32);
         chat.set_model(self.model().into());
         chat.set_has_key(self.key().is_some());
+    }
+}
+
+impl ChatPane {
+    /// The page for the person's own AI app: which apps Meatika is in,
+    /// and what to copy for one it does not know.
+    fn publish_own_ai(&self, chat: &crate::ui::AiChat, studio: &Studio) {
+        use meatika_host::connect;
+        let path = studio
+            .session
+            .as_ref()
+            .map(|session| session.path().to_owned())
+            .unwrap_or_default();
+        // The apps' setup files are read at most every two seconds: this
+        // runs with every publish, playback's included.
+        let mut seen = self.seen.borrow_mut();
+        let fresh = seen
+            .as_ref()
+            .is_some_and(|(at, held)| at.elapsed().as_secs() < 2 && *held == path);
+        if fresh {
+            return;
+        }
+        *seen = Some((std::time::Instant::now(), path.clone()));
+        let places = connect::places();
+        let program = connect::program();
+        chat.set_apps(slint::ModelRc::new(slint::VecModel::from(
+            connect::AiApp::ALL
+                .iter()
+                .map(|app| slint::SharedString::from(app.name()))
+                .collect::<Vec<_>>(),
+        )));
+        chat.set_apps_connected(slint::ModelRc::new(slint::VecModel::from(
+            connect::AiApp::ALL
+                .iter()
+                .map(|app| {
+                    places
+                        .as_ref()
+                        .is_some_and(|(home, config)| connect::is_connected(*app, home, config))
+                })
+                .collect::<Vec<_>>(),
+        )));
+        chat.set_setup(
+            program
+                .as_deref()
+                .map(connect::snippet)
+                .unwrap_or_default()
+                .into(),
+        );
+        chat.set_prompt(
+            match (&program, path.is_empty()) {
+                (Some(program), false) => connect::prompt(program, &path),
+                _ => String::new(),
+            }
+            .into(),
+        );
+        chat.set_project_path(path.into());
+    }
+
+    /// The apps' setup is to be read again at the next publish: one was
+    /// just connected.
+    pub fn look_again(&self) {
+        *self.seen.borrow_mut() = None;
     }
 }
 

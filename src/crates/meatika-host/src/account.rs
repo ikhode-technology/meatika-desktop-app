@@ -430,7 +430,7 @@ pub(crate) fn form(pairs: &[(&str, &str)]) -> String {
 }
 
 /// `text` with everything but the unreserved characters percent-encoded.
-fn encode(text: &str) -> String {
+pub fn encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {

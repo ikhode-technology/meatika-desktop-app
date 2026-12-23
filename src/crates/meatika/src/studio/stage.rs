@@ -596,6 +596,23 @@ impl Studio {
             })
             .collect();
         origins.extend(elsewhere);
+        // One caption dragged places them all: they are a set on their
+        // lane, unless the styles are set to touch the selected ones only.
+        if !additive {
+            for other in self.captions_with(&id) {
+                if !origins.iter().any(|origin| origin.clip == other)
+                    && let Some(clip) = self.clip(&other)
+                {
+                    let (offset_x, offset_y) =
+                        (clip.picture.offset_x.value, clip.picture.offset_y.value);
+                    origins.push(StageOrigin {
+                        clip: other,
+                        offset_x,
+                        offset_y,
+                    });
+                }
+            }
+        }
         self.begin_echo();
         self.stage_guides.clear();
         self.gesture = Gesture::StageMove {
@@ -626,7 +643,96 @@ impl Studio {
         {
             return;
         }
-        self.words_edit = self.words_edit.wrapping_add(1);
+        self.open_words(&id, 1);
+    }
+
+    /// Opens a title's or a caption's words for typing where they are
+    /// seen: on the picture (`place` 1) or on its clip in the timeline
+    /// (2). The clip is the selection from here, and any press begun on it
+    /// is over.
+    pub fn open_words(&mut self, id: &str, place: i32) {
+        self.flush_commit();
+        let Some((lane, text)) = self
+            .clip(id)
+            .and_then(|clip| Some((clip.lane, doc_view::title(clip)?.content.clone())))
+        else {
+            return;
+        };
+        if self.lane_locked(lane) {
+            return;
+        }
+        self.gesture = Gesture::None;
+        self.echo = None;
+        self.selection = vec![id.to_owned()];
+        self.transition_selected = None;
+        self.words_open = Some((id.to_owned(), place, text));
+    }
+
+    /// The words typed where they are seen, kept: one undo step. A caption
+    /// left with none is taken away, as in the caption list; a title keeps
+    /// what it said.
+    pub fn commit_words(&mut self, id: &str, text: &str) {
+        let Some((open, _, was)) = self.words_open.take() else {
+            return;
+        };
+        if open != id || was == text {
+            return;
+        }
+        let Some((lane, item)) = self
+            .clip(id)
+            .map(|clip| clip.lane)
+            .zip(doc_view::parse::<ItemId>(id))
+        else {
+            return;
+        };
+        if self.caption_lane(lane) {
+            let edit = if text.trim().is_empty() {
+                meatika_doc::commands::CaptionEdit::Delete { items: vec![item] }
+            } else {
+                meatika_doc::commands::CaptionEdit::SetText {
+                    item,
+                    text: text.to_owned(),
+                }
+            };
+            self.apply(Command::EditCaptions { edits: vec![edit] });
+        } else if !text.trim().is_empty() {
+            self.selection = vec![id.to_owned()];
+            self.clip_set_words(text, -1);
+            self.flush_commit();
+        }
+    }
+
+    /// Whether a lane holds captions.
+    pub(super) fn caption_lane(&self, lane: LaneId) -> bool {
+        self.doc()
+            .lanes
+            .get(lane)
+            .is_some_and(|lane| lane.captions.is_some())
+    }
+
+    /// The other captions on `id`'s lane when it is a caption and captions
+    /// are styled together ("Apply to all"): placed and sized as a set, as
+    /// they are styled. Those riding keys are left to their ride.
+    fn captions_with(&self, id: &str) -> Vec<String> {
+        if self.captions.selected_only {
+            return Vec::new();
+        }
+        let Some(lane) = self.clip(id).map(|clip| clip.lane) else {
+            return Vec::new();
+        };
+        if !self.caption_lane(lane) {
+            return Vec::new();
+        }
+        doc_view::on_lane(self.doc(), lane)
+            .filter(|(_, item)| {
+                doc_view::title(item).is_some()
+                    && item.picture.offset_x.keys.is_empty()
+                    && item.picture.offset_y.keys.is_empty()
+                    && item.picture.scale.keys.is_empty()
+            })
+            .map(|(other, _)| other.to_string())
+            .filter(|other| other != id)
+            .collect()
     }
 
     /// Where a picture's bounds pull to on one axis. Every candidate is a
@@ -1148,6 +1254,11 @@ impl Studio {
             .then(|| self.stroke_overlay())
             .filter(|(path, _, _)| !path.is_empty());
         let gesture = std::mem::replace(&mut self.gesture, Gesture::None);
+        // The caption a corner sized, whose size the others take.
+        let sized = match &gesture {
+            Gesture::StageScale { clip, .. } => Some(clip.clone()),
+            _ => None,
+        };
         let touched: Vec<String> = match gesture {
             Gesture::StageMove { origins, .. } => {
                 origins.into_iter().map(|origin| origin.clip).collect()
@@ -1293,6 +1404,32 @@ impl Studio {
                         ..Default::default()
                     },
                 });
+            }
+        }
+        if let Some(sized) = sized
+            && let (Some(after), Some(before)) = (
+                doc_view::item_by(&echo, &sized),
+                doc_view::item_by(self.committed(), &sized),
+            )
+            && after.picture.scale.keys.is_empty()
+            && before.picture.scale.value > 0.0
+            && after.picture.scale.value != before.picture.scale.value
+        {
+            let by = after.picture.scale.value / before.picture.scale.value;
+            for other in self.captions_with(&sized) {
+                if let (Some(item), Some(clip)) =
+                    (doc_view::parse::<ItemId>(&other), self.clip(&other))
+                {
+                    commands.push(Command::SetClipTransform {
+                        item,
+                        scale: Some(clip.picture.scale.value * by),
+                        offset_x: None,
+                        offset_y: None,
+                        rotation: None,
+                        stretch_x: None,
+                        stretch_y: None,
+                    });
+                }
             }
         }
         // After the moves it follows, and only when something moved.
