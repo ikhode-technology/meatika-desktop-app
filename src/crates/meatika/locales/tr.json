@@ -1638,5 +1638,8 @@
   "agent.copyTitle": "Copy into your AI",
   "connectors.note": "Bring in files and publish videos without leaving Meatika.",
   "connectors.soon": "Coming soon",
-  "agent.back": "Back to project"
+  "agent.back": "Back to project",
+  "transcript.keepEdit": "Keep the edit",
+  "settings.upgrade": "Upgrade",
+  "settings.upgradeTo": "Upgrade to {0}"
 }

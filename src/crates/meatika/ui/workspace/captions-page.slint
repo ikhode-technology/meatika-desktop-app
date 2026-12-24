@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Meatika contributors
 
-// Captions, on one page: the words heard as a transcript, the styles to set
-// them in, and at the foot of both the language and the one button that
-// makes them. What most people never change - which sound, which model, how
+// Captions, on one page that shows what is wanted of it: the transcript once
+// there are words, and before that, or when captions are to be made again,
+// the styles with the language and the one button that makes them. What most people never change - which sound, which model, how
 // many words a line, how a name is spelled - and a script typed instead of
 // a voice heard are behind the three dots.
 //
@@ -18,7 +18,6 @@ import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph, Icon } from "../icons.slint";
 import { Button, CopyChip, DialogRow, DialogSection, Modal, Progress } from "../primitives/modal.slint";
-import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { Select } from "../primitives/select.slint";
 import { IconButton } from "../primitives/panel.slint";
 import { PaneScroll } from "pane.slint";
@@ -58,6 +57,8 @@ export component CaptionsPage inherits Rectangle {
     property <int> view: Transcript.view;
     /// One of the two pages behind the three dots.
     property <bool> aside: root.view >= 2;
+    /// There is somewhere to go back to.
+    property <bool> back: root.aside || (root.view == 1 && Transcript.ready);
 
     // The script being typed, held apart from `data.text`: a TextInput's
     // binding is dropped on the first keystroke, so it is seeded again when
@@ -78,35 +79,13 @@ export component CaptionsPage inherits Rectangle {
         // ── the head: which of the two, and the rest ─────────────────────
         head := HorizontalLayout {
             height: 48px;
-            padding-left: root.aside ? 6px : 12px;
+            padding-left: root.back ? 6px : 12px;
             padding-right: 8px;
             padding-top: 8px;
             padding-bottom: 8px;
             spacing: 6px;
 
-            if !root.aside: VerticalLayout {
-                horizontal-stretch: 1;
-                alignment: center;
-                SegmentedControl {
-                    options: [I18n.t("transcript.transcript"), I18n.t("transcript.styles")];
-                    // Set again whenever it changes elsewhere: a press ends
-                    // a plain binding.
-                    property <int> shown: root.view;
-                    current: self.shown;
-                    changed shown => { self.current = self.shown; }
-                    changed(index) => { Transcript.view-changed(index); }
-                }
-            }
-            if !root.aside: VerticalLayout {
-                alignment: center;
-                dots := IconButton {
-                    glyph: Glyph.more;
-                    label: I18n.t("captions.moreOptions");
-                    clicked => { menu.show(); }
-                }
-            }
-
-            if root.aside: VerticalLayout {
+            if root.back: VerticalLayout {
                 alignment: center;
                 IconButton {
                     glyph: Glyph.chevron-left;
@@ -114,14 +93,25 @@ export component CaptionsPage inherits Rectangle {
                     clicked => { Transcript.view-changed(Transcript.ready ? 0 : 1); }
                 }
             }
-            if root.aside: Text {
+            Text {
                 horizontal-stretch: 1;
-                text: root.view == 2 ? I18n.t("captions.options") : I18n.t("captions.writeScript");
+                text: root.view == 0 ? I18n.t("transcript.transcript")
+                    : root.view == 1 ? I18n.t("captions.captionStyle")
+                    : root.view == 2 ? I18n.t("captions.options")
+                    : I18n.t("captions.writeScript");
                 color: Theme.fg;
                 font-size: Theme.fs-lg;
                 font-weight: Theme.weight-title;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+            if !root.aside: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    glyph: Glyph.more;
+                    label: I18n.t("captions.moreOptions");
+                    clicked => { menu.show(); }
+                }
             }
         }
 
@@ -349,8 +339,16 @@ export component CaptionsPage inherits Rectangle {
                     }
                 }
 
+                // Beside the transcript, the way to make captions again.
+                if !root.data.running && root.view == 0: Button {
+                    block: true;
+                    glyph: Glyph.captions;
+                    label: I18n.t("captions.generateCaptions");
+                    clicked => { Transcript.view-changed(1); }
+                }
+
                 // Nothing hears speech yet: the way to what does.
-                if !root.data.running && root.view != 3 && !root.data.ready: Button {
+                if !root.data.running && (root.view == 1 || root.view == 2) && !root.data.ready: Button {
                     block: true;
                     primary: true;
                     glyph: Glyph.import;
@@ -358,7 +356,7 @@ export component CaptionsPage inherits Rectangle {
                     clicked => { CaptionStyles.open-settings(); }
                 }
 
-                if !root.data.running && root.view != 3 && root.data.ready: HorizontalLayout {
+                if !root.data.running && (root.view == 1 || root.view == 2) && root.data.ready: HorizontalLayout {
                     spacing: 8px;
                     Select {
                         horizontal-stretch: 1;
@@ -399,11 +397,15 @@ export component CaptionsPage inherits Rectangle {
         x: root.width - self.width - 8px;
         y: 40px;
         width: 190px;
-        height: 2 * 28px + 8px;
+        height: 3 * 28px + 8px;
         close-policy: close-on-click-outside;
         Card {
             VerticalLayout {
                 padding: 4px;
+                PickRow {
+                    text: I18n.t("captions.captionStyle");
+                    clicked => { menu.close(); Transcript.view-changed(1); }
+                }
                 PickRow {
                     text: I18n.t("captions.options");
                     clicked => { menu.close(); Transcript.view-changed(2); }

@@ -71,6 +71,10 @@ impl Studio {
 
     /// The name the recents list has for the project in the folder `path`.
     pub(super) fn recent_name(&self, path: &str) -> String {
+        // The one open may have been renamed since the list was read.
+        if self.session.as_ref().is_some_and(|session| session.path() == path) {
+            return self.project_name.clone();
+        }
         self.recents
             .iter()
             .find(|recent| recent.info.path == path)
@@ -129,7 +133,18 @@ impl Studio {
     }
 
     pub(super) fn rename_project(&mut self, path: &str, name: &str) {
-        if name.is_empty() || name == self.recent_name(path) || !self.is_free(path) {
+        if name.is_empty() || name == self.recent_name(path) {
+            return;
+        }
+        // The one open here takes its name with the save that follows, as
+        // the project's own sheet gives it one.
+        if let Some(session) = self.session.as_mut().filter(|session| session.path() == path) {
+            session.prepare_save(Some(name));
+            self.project_name = name.to_owned();
+            self.save(false);
+            return;
+        }
+        if !self.is_free(path) {
             return;
         }
         if let Err(error) = projects::rename(&self.host.dirs.config, path, name) {

@@ -184,6 +184,9 @@ export struct DropData {
     start: float,
     duration: float,
     row: int,
+    /// A lane will be made for it beside `row`: -1 over it, 1 under it, 0
+    /// for the lane itself.
+    beyond: int,
 }
 
 /// Which axis the alignment segmented control is on. Mirrors TextAlign.

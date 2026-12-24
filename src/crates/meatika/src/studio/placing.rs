@@ -39,6 +39,7 @@ impl Studio {
                     }
                     .max(MIN_DURATION),
                     row: 0,
+                    beyond: None,
                 })
             }
             // A title: the preset's id rides where a file's media id would,
@@ -50,6 +51,7 @@ impl Studio {
                 start: 0.0,
                 duration: LAYER_DURATION,
                 row: 0,
+                beyond: None,
             }),
             // A figure from the Stickers page: the shape's name rides
             // where a file's media id would, and the label is what the
@@ -61,6 +63,7 @@ impl Studio {
                 start: 0.0,
                 duration: LAYER_DURATION,
                 row: 0,
+                beyond: None,
             }),
             // A sound from the Audio page: not in the bin yet, so its card
             // rides in `media` behind `sound:`, and the drop imports it.
@@ -73,6 +76,7 @@ impl Studio {
                     start: 0.0,
                     duration: (duration as f32).max(MIN_DURATION),
                     row: 0,
+                    beyond: None,
                 })
             }
             // A look dragged from the Filters page: a layer over a span.
@@ -84,6 +88,7 @@ impl Studio {
                 start: 0.0,
                 duration: LAYER_DURATION,
                 row: 0,
+                beyond: None,
             }),
             // A transition dragged from the Transitions page: a clip of its
             // own over the lanes beneath it (#621), drawn as a layer is. The
@@ -96,6 +101,7 @@ impl Studio {
                 start: 0.0,
                 duration: TRANSITION_DURATION,
                 row: 0,
+                beyond: None,
             }),
             // A sound effect dragged from the Effects page's sound shelf:
             // a sound layer over a span, treating everything heard there.
@@ -107,6 +113,7 @@ impl Studio {
                 start: 0.0,
                 duration: LAYER_DURATION,
                 row: 0,
+                beyond: None,
             }),
             _ => None,
         }
@@ -159,6 +166,128 @@ impl Studio {
         Some(plan)
     }
 
+    /// A drag at a point down the stack: on the lane there, or past the
+    /// stack's edge, on a lane made for it - unless the lane at that edge
+    /// is still empty, which takes it.
+    pub fn plan_at(&self, payload: &str, seconds: f32, y: f32) -> Option<DropPlan> {
+        let mut plan = self.plan(payload, seconds, self.row_at(y))?;
+        let stack: f32 = self.lane_heights().iter().sum();
+        let bottom = y > stack;
+        let sound = plan.kind == ClipKind::Audio;
+        let doc = self.doc();
+        let lanes = doc_view::lanes(doc);
+        let empty = |lane: &LaneId| doc_view::on_lane(doc, *lane).next().is_none();
+        let own = !plan.media.starts_with("transition:")
+            && !plan.media.starts_with("sound:")
+            && plan.kind != ClipKind::SoundLayer
+            && !lanes.iter().all(empty);
+        if !own || (y >= 0.0 && !bottom) || (sound && !bottom) {
+            return Some(plan);
+        }
+        let edge = if bottom { lanes.first() } else { lanes.last() };
+        if edge.is_some_and(empty) && (sound || !bottom) {
+            return Some(plan);
+        }
+        // The row it is made beside, for the ghost: lanes are bottom first.
+        let mut pictures = lanes.iter().copied().filter(|lane| {
+            meatika_doc::commands::lane_role(doc, *lane) == meatika_doc::commands::LaneRole::Picture
+        });
+        let beside = match (sound, bottom) {
+            (true, _) => lanes.first().copied(),
+            (false, true) => pictures.next(),
+            (false, false) => pictures.next_back(),
+        };
+        let Some(beside) = beside else {
+            return Some(plan);
+        };
+        plan.row = self.row_of_lane(beside);
+        plan.beyond = Some(bottom);
+        plan.start = self
+            .snapped(seconds.max(0.0), 8.0 * self.lanes.seconds_per_pixel, "")
+            .max(0.0);
+        Some(plan)
+    }
+
+    /// Places a plan on a lane made for it, as one step.
+    fn place_beyond(&mut self, plan: &DropPlan, bottom: bool) {
+        use meatika_doc::commands::ClipMove;
+        let start = doc_view::tick(f64::from(plan.start));
+        let len = doc_view::len(f64::from(plan.duration));
+        let sound = plan.kind == ClipKind::Audio;
+        // A sound's lane goes under the rest and a picture's over them; a
+        // picture wanted at the foot is moved from there. Which ids all that
+        // makes is read off a trial of it, since the document counts the
+        // same way each time.
+        let lane_first = Command::AddTrack { bottom: sound };
+        let Some(made) = doc_view::preview(&self.document, &lane_first) else {
+            return;
+        };
+        let Some(lane) = doc_view::lanes(&made)
+            .into_iter()
+            .find(|lane| doc_view::lane(self.committed(), *lane).is_none())
+        else {
+            return;
+        };
+        let mut commands = vec![lane_first];
+        match plan.kind {
+            ClipKind::Text => {
+                let (font, add) = self.title_commands(Some(lane), start, len, &plan.media);
+                commands.extend(font);
+                commands.push(add);
+            }
+            ClipKind::Shape => commands.push(shape_command(Some(lane), start, len, &plan.media, &plan.label)),
+            ClipKind::Filter | ClipKind::Effect | ClipKind::Adjustment => {
+                commands.push(Command::AddLayerClip {
+                    start,
+                    len: Some(len),
+                    package: plan.media.clone(),
+                    name: plan.label.clone(),
+                    sound: false,
+                    lane: Some(lane),
+                });
+            }
+            _ => {
+                let Some(media) = self
+                    .dragged_selection(&plan.media)
+                    .or_else(|| doc_view::parse::<MediaId>(&plan.media).map(|id| vec![id]))
+                else {
+                    return;
+                };
+                commands.push(Command::AddClipsInSequence {
+                    media,
+                    start,
+                    lane: Some(lane),
+                    ripple: false,
+                });
+            }
+        }
+        let trial = Command::Batch { commands: commands.clone() };
+        let Some(after) = doc_view::preview(&self.document, &trial) else {
+            return;
+        };
+        let new: Vec<(ItemId, Tick)> = doc_view::items(&after)
+            .into_iter()
+            .filter(|(id, _)| doc_view::item(self.committed(), *id).is_none())
+            .map(|(id, item)| (id, item.start))
+            .collect();
+        if bottom && !sound {
+            commands.push(Command::MoveClipsToNewTrack {
+                moves: new
+                    .iter()
+                    .map(|(id, start)| ClipMove { item: *id, start: *start, lane: None })
+                    .collect(),
+                bottom: true,
+            });
+            commands.push(Command::RemoveTrack { lane });
+        }
+        self.apply(Command::Batch { commands });
+        self.selection = new
+            .iter()
+            .map(|(id, _)| id.to_string())
+            .filter(|id| self.clip(id).is_some())
+            .collect();
+    }
+
     /// The bin's selection, in the bin's order, when `media_id` is one card
     /// of a selection of several: what a drag of that card carries.
     fn dragged_selection(&self, media_id: &str) -> Option<Vec<MediaId>> {
@@ -191,6 +320,10 @@ impl Studio {
 
     /// Commits a plan that has a lane, and selects what it made.
     pub fn place(&mut self, plan: &DropPlan) {
+        if let Some(bottom) = plan.beyond {
+            self.place_beyond(plan, bottom);
+            return;
+        }
         let Some(lane) = self.row_track(plan.row) else {
             return;
         };
@@ -347,6 +480,23 @@ impl Studio {
         len: TickLen,
         preset: &str,
     ) -> Option<String> {
+        match self.title_commands(lane, start, len, preset) {
+            (Some(font), add) => self.apply_making(Command::Batch {
+                commands: vec![font, add],
+            }),
+            (None, add) => self.apply_making(add),
+        }
+    }
+
+    /// What [`Studio::add_title`] does: the font to register, when the
+    /// preset brings one, and the title.
+    fn title_commands(
+        &self,
+        lane: Option<LaneId>,
+        start: Tick,
+        len: TickLen,
+        preset: &str,
+    ) -> (Option<Command>, Command) {
         let (title, offset_y, font) = match self.text_presets.iter().find(|held| held.id == preset)
         {
             Some(found) => (
@@ -367,12 +517,7 @@ impl Studio {
             offset_y,
             title: Some(title),
         };
-        match font {
-            Some((family, path)) => self.apply_making(Command::Batch {
-                commands: vec![Command::AddFont { family, path }, add],
-            }),
-            None => self.apply_making(add),
-        }
+        (font.map(|(family, path)| Command::AddFont { family, path }), add)
     }
 
     /// A shape from the Stickers page, placed the way a title is: over
@@ -385,14 +530,7 @@ impl Studio {
         shape: &str,
         name: &str,
     ) -> Option<String> {
-        self.apply_making(Command::AddShapeClip {
-            start,
-            len: Some(len),
-            name: name.to_owned(),
-            style: Some(doc_view::shape_preset(shape).unwrap_or_default()),
-            lane,
-            above: true,
-        })
+        self.apply_making(shape_command(lane, start, len, shape, name))
     }
 
     /// The clips the inspector's knobs write to: the one selected clip, or
@@ -847,5 +985,17 @@ impl Studio {
         } else {
             self.chain_remove(false, (row - 1).max(0));
         }
+    }
+}
+
+/// A shape, over the picture, in the figure `shape` names.
+fn shape_command(lane: Option<LaneId>, start: Tick, len: TickLen, shape: &str, name: &str) -> Command {
+    Command::AddShapeClip {
+        start,
+        len: Some(len),
+        name: name.to_owned(),
+        style: Some(doc_view::shape_preset(shape).unwrap_or_default()),
+        lane,
+        above: true,
     }
 }

@@ -15,6 +15,7 @@ use crate::time::{Tick, TickDur, TickLen};
 
 use super::place::{
     LaneRole, Stack, is_free, is_sound_clip, landing_lane, lane_role, lanes, nearest_gap,
+    sound_foot,
 };
 use super::speed::{window_limits, with_in_point};
 use super::{
@@ -386,19 +387,13 @@ impl Ed<'_> {
             .and_then(|(id, _, _)| self.d.items.get(*id))
             .and_then(|item| self.d.lanes.get(item.lane)?.captions.clone())
             .filter(|_| captions);
-        let lowest_picture = lanes(self.d, sequence)
-            .windows(2)
-            .find(|pair| {
-                lane_role(self.d, pair[0]) == LaneRole::Sound
-                    && lane_role(self.d, pair[1]) != LaneRole::Sound
-            })
-            .map(|pair| pair[0]);
+        let foot = sound_foot(self.d, sequence);
         let at = if captions {
             Stack::Top
         } else if sounds {
             Stack::Bottom
         } else if bottom {
-            lowest_picture.map_or(Stack::Bottom, Stack::Above)
+            foot.map_or(Stack::Bottom, Stack::Above)
         } else {
             self.under_captions(sequence)
         };

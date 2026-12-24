@@ -199,9 +199,6 @@ pub enum CaptionsMsg {
     Upper(bool),
     /// The transcript on the Captions page.
     Transcript(crate::panes::transcript::TranscriptMsg),
-    /// The Style tab opened with nothing selected: the caption under the
-    /// playhead, or the nearest one, selected for it to show.
-    PickNearest,
     /// The translation back: the lane, the language, and each caption's
     /// words in it, in the lane's order.
     Translated(LaneId, i32, Result<Vec<String>, String>),
@@ -280,14 +277,18 @@ enum LaneKind {
     Picture,
     Sound,
     Empty,
+    /// Empty now, and one for pictures before.
+    WasPicture,
 }
 
 /// Every lane's tag, top lane first, as the headers show them: caption
 /// lanes "C1", "C2"; lanes with pictures "V1"; lanes of sound alone "A1".
 /// An empty lane is tagged by where it is, so no track is without a name:
 /// under the pictures it is one for sound, else one for pictures; on an
-/// empty timeline the lowest is for sound.
+/// empty timeline the lowest is for sound. One whose last picture has gone
+/// stays one for pictures while it is over the sounds.
 pub fn lane_tags(studio: &Studio) -> Vec<(LaneId, String)> {
+    let mut held = studio.lanes.held.borrow_mut();
     let doc = studio.doc();
     let (ids, kinds): (Vec<LaneId>, Vec<LaneKind>) = doc_view::lanes(doc)
         .into_iter()
@@ -298,12 +299,20 @@ pub fn lane_tags(studio: &Studio) -> Vec<(LaneId, String)> {
             let kind = if lane.captions.is_some() {
                 LaneKind::Captions
             } else if on.peek().is_none() {
-                LaneKind::Empty
+                match held.get(&id) {
+                    Some(true) => LaneKind::WasPicture,
+                    _ => LaneKind::Empty,
+                }
             } else if on.any(|(_, clip)| !matches!(studio.kind(clip), Kind::Audio | Kind::SoundLayer)) {
                 LaneKind::Picture
             } else {
                 LaneKind::Sound
             };
+            match kind {
+                LaneKind::Picture => _ = held.insert(id, true),
+                LaneKind::Sound => _ = held.insert(id, false),
+                _ => {}
+            }
             (id, kind)
         })
         .unzip();
@@ -323,7 +332,8 @@ fn tags_of(kinds: &[LaneKind]) -> Vec<String> {
             LaneKind::Captions => 'C',
             LaneKind::Picture => 'V',
             LaneKind::Sound => 'A',
-            LaneKind::Empty => match (lowest_picture, first_sound) {
+            LaneKind::WasPicture if first_sound.is_none_or(|sound| row < sound) => 'V',
+            LaneKind::Empty | LaneKind::WasPicture => match (lowest_picture, first_sound) {
                 (Some(picture), _) if row > picture => 'A',
                 (None, Some(sound)) if row > sound => 'A',
                 // A new timeline's lowest is kept for sound.
@@ -663,6 +673,8 @@ impl CaptionsPane {
             }
             CaptionsMsg::OpenOnClip(id) => {
                 self.open_on(studio, Some(id), true);
+                // Asked for on a clip, captions are to be made of it.
+                self.transcript.view.set(Some(crate::panes::transcript::View::Styles));
                 self.show_in_library(studio);
             }
             CaptionsMsg::Close => self.open = false,
@@ -1190,17 +1202,6 @@ impl CaptionsPane {
                 }
             }
             CaptionsMsg::Transcript(msg) => self.transcript.update(msg, studio),
-            CaptionsMsg::PickNearest => {
-                let at = f64::from(studio.playhead);
-                let away = |row: &CaptionRow| (row.start - at).max(at - row.end).max(0.0);
-                let nearest = list_rows(studio)
-                    .into_iter()
-                    .min_by(|a, b| away(a).total_cmp(&away(b)));
-                if let Some(row) = nearest {
-                    studio.selection = std::iter::once(row.id.to_string()).collect();
-                    self.list_selected = vec![row.id];
-                }
-            }
             CaptionsMsg::Highlight(edit) => {
                 if let Some((lane, mut look)) = highlight_lane(studio) {
                     let looks = highlighted(
@@ -1695,7 +1696,7 @@ impl CaptionsPane {
     /// The script as titles, one after another from the playhead.
     fn run_script(&mut self, studio: &mut Studio) {
         let lines = script_captions(&self.text);
-        self.transcript.view = None;
+        self.transcript.view.set(None);
         if lines.is_empty() {
             self.message = t("captions.nothingToCaptionYet");
             return;
@@ -1834,7 +1835,7 @@ impl CaptionsPane {
             return;
         };
         self.open = false;
-        self.transcript.view = None;
+        self.transcript.view.set(None);
         self.message.clear();
         log::info!(
             "captions: placed {count} captions from {} of {} clips",
@@ -2719,13 +2720,17 @@ fn caption_time(seconds: f64) -> String {
 mod tests {
     #[test]
     fn every_track_has_a_tag_an_empty_one_by_where_it_is() {
-        use super::LaneKind::{Captions, Empty, Picture, Sound};
+        use super::LaneKind::{Captions, Empty, Picture, Sound, WasPicture};
         use super::tags_of;
         assert_eq!(
             tags_of(&[Captions, Empty, Picture, Sound, Empty]),
             ["C1", "V2", "V1", "A1", "A2"]
         );
         assert_eq!(tags_of(&[Empty]), ["V1"]);
+        // A picture moved to a lane over its own leaves one for pictures.
+        assert_eq!(tags_of(&[Picture, WasPicture, Sound]), ["V2", "V1", "A1"]);
+        assert_eq!(tags_of(&[Picture, Sound, WasPicture]), ["V1", "A1", "A2"]);
+        assert_eq!(tags_of(&[Picture, WasPicture, Empty]), ["V2", "V1", "A1"]);
         assert_eq!(tags_of(&[Empty, Empty, Empty]), ["V2", "V1", "A1"]);
         assert_eq!(tags_of(&[Empty, Sound, Empty]), ["V1", "A1", "A2"]);
     }

@@ -78,6 +78,8 @@ export component MainNav inherits Rectangle {
     /// Somewhere to go, by the name the menu bar's rows go by.
     callback go(action: string);
     callback open-project(path: string);
+    /// A project's menu, at a point in the window.
+    callback project-menu(project: NavProject, at-x: length, at-y: length);
     /// The account's row, and where it is in the window.
     callback account(at-x: length, at-y: length);
 
@@ -169,17 +171,18 @@ export component MainNav inherits Rectangle {
                     alignment: start;
                     spacing: 1px;
                     for project in root.projects: Rectangle {
+                        property <bool> lit: row.has-hover || dots.has-hover;
                         height: 30px;
                         border-radius: Theme.r;
                         background: project.current && !root.agent ? Theme.field
-                            : row.has-hover ? Theme.field-hover : transparent;
+                            : self.lit ? Theme.field-hover : transparent;
                         opacity: project.missing ? 0.45 : 1.0;
                         Text {
                             x: 9px;
-                            width: parent.width - 18px;
+                            width: parent.width - 40px;
                             height: parent.height;
                             text: project.name;
-                            color: project.current || row.has-hover ? Theme.fg : Theme.fg-muted;
+                            color: project.current || parent.lit ? Theme.fg : Theme.fg-muted;
                             font-size: Theme.fs-lg;
                             vertical-alignment: center;
                             overflow: elide;
@@ -188,6 +191,38 @@ export component MainNav inherits Rectangle {
                             mouse-cursor: pointer;
                             clicked => {
                                 if (!project.current || root.agent) { root.open-project(project.path); }
+                            }
+                            pointer-event(event) => {
+                                if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                                    root.project-menu(project, self.absolute-position.x + self.mouse-x,
+                                        self.absolute-position.y + self.mouse-y);
+                                }
+                            }
+                        }
+                        Rectangle {
+                            x: parent.width - self.width - 3px;
+                            y: 3px;
+                            width: 24px;
+                            height: 24px;
+                            border-radius: Theme.r-sm;
+                            background: dots.has-hover ? Theme.field : transparent;
+                            accessible-role: button;
+                            accessible-label: I18n.t("start.moreOptions");
+                            accessible-action-default => {
+                                root.project-menu(project, self.absolute-position.x,
+                                    self.absolute-position.y + self.height);
+                            }
+                            Icon {
+                                glyph: Glyph.more;
+                                size: 14px;
+                                tint: dots.has-hover ? Theme.fg : Theme.fg-muted;
+                            }
+                            dots := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.project-menu(project, self.absolute-position.x,
+                                        self.absolute-position.y + self.height);
+                                }
                             }
                         }
                     }

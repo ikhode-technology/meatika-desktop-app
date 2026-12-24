@@ -449,6 +449,7 @@ impl Studio {
                 start: plan.start,
                 duration: plan.duration,
                 row: plan.row,
+                beyond: plan.beyond.map_or(0, |bottom| if bottom { 1 } else { -1 }),
             },
             None => DropData::default(),
         });

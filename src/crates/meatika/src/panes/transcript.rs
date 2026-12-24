@@ -55,8 +55,8 @@ pub enum TranscriptMsg {
         /// How long the ones cut are after.
         to: f64,
     },
-    /// The word at this place written another way.
-    Correct(i32, String),
+    /// The words chosen written another way.
+    Correct(String),
     /// What the Captions page shows.
     View(View),
 }
@@ -114,12 +114,16 @@ struct Read {
 /// The transcript page's state.
 #[derive(Default)]
 pub struct Transcript {
-    lane: Option<LaneId>,
+    /// The track asked for.
+    lane: std::cell::Cell<Option<LaneId>>,
     by_caption: bool,
     chosen: Option<(usize, usize)>,
     /// The view asked for; none is the words once there are any, and the
     /// styles to make them in before that.
-    pub view: Option<View>,
+    pub view: std::cell::Cell<Option<View>>,
+    /// The captions selected on the timeline when the page was last drawn:
+    /// one selected since brings the words back, whatever the page showed.
+    picked: std::cell::RefCell<Vec<String>>,
     /// The words the drag under way is over.
     over: std::collections::BTreeSet<usize>,
     read: std::cell::RefCell<Read>,
@@ -228,7 +232,7 @@ impl Transcript {
         let lanes: Vec<(LaneId, String)> =
             sound_lanes(studio).into_iter().map(|lane| (lane.id, lane.tag)).collect();
         let has = |lane: LaneId| lanes.iter().any(|(id, _)| *id == lane);
-        let lane = self.lane.filter(|lane| has(*lane)).or_else(|| {
+        let lane = self.lane.get().filter(|lane| has(*lane)).or_else(|| {
             let doc = studio.doc();
             list_rows(studio)
                 .iter()
@@ -255,11 +259,16 @@ impl Transcript {
     fn rows(studio: &Studio, lane: LaneId) -> Vec<CaptionRow> {
         let doc = studio.doc();
         let mut rows = list_rows(studio);
-        rows.retain(|row| {
+        let heard = |row: &CaptionRow| {
             row.heard_in
                 .and_then(|clip| doc.items.get(clip))
                 .is_some_and(|clip| clip.lane == lane)
-        });
+        };
+        // Captions typed or read from a file were heard in no clip; with
+        // nothing heard at all, theirs are the words.
+        if rows.iter().any(|row| row.heard_in.is_some()) {
+            rows.retain(heard);
+        }
         let mut tracks: Vec<(LaneId, usize)> = Vec::new();
         for row in &rows {
             let timed = row.words.iter().filter(|word| word.start.is_some()).count();
@@ -303,11 +312,14 @@ impl Transcript {
         match msg {
             TranscriptMsg::Lane(index) => {
                 let lanes = self.sounding(studio).0;
-                self.lane = usize::try_from(index).ok().and_then(|i| lanes.get(i)).map(|(id, _)| *id);
+                self.lane.set(usize::try_from(index).ok().and_then(|i| lanes.get(i)).map(|(id, _)| *id));
                 self.chosen = None;
             }
             TranscriptMsg::ByCaption(on) => self.by_caption = on,
-            TranscriptMsg::View(view) => self.view = Some(view),
+            TranscriptMsg::View(view) => {
+                self.view.set(Some(view));
+                self.chosen = None;
+            }
             TranscriptMsg::Select(a, b) => {
                 self.chosen = usize::try_from(a.min(b)).ok().zip(usize::try_from(a.max(b)).ok());
             }
@@ -363,25 +375,72 @@ impl Transcript {
                     studio.notify(&tf("transcript.pausesCut", &[&count]), false);
                 }
             }
-            TranscriptMsg::Correct(index, text) => {
-                let word = usize::try_from(index)
-                    .ok()
-                    .and_then(|i| self.read.borrow().words.get(i).cloned());
-                let (Some(word), text) = (word, text.trim()) else {
-                    return;
-                };
-                if text.is_empty() || text == word.text {
-                    return;
+            TranscriptMsg::Correct(text) => self.correct(studio, &text),
+        }
+    }
+
+    /// The words chosen, a caption's at a time: the caption, its text, and
+    /// the first and last of its words among them.
+    fn chosen_parts(&self, studio: &Studio, words: &[Word]) -> Vec<(ItemId, String, usize, usize)> {
+        let Some(chosen) = self.chosen.and_then(|(a, b)| words.get(a..=b)) else {
+            return Vec::new();
+        };
+        let mut parts: Vec<(ItemId, String, usize, usize)> = Vec::new();
+        let rows = list_rows(studio);
+        for word in chosen {
+            match parts.iter_mut().find(|(id, ..)| *id == word.caption) {
+                Some((_, _, from, to)) => {
+                    *from = (*from).min(word.nth);
+                    *to = (*to).max(word.nth);
                 }
-                let Some(row) = list_rows(studio).into_iter().find(|row| row.id == word.caption)
-                else {
-                    return;
-                };
-                if let Some(text) = with_word(&row.text, word.nth, text) {
-                    studio.apply(Command::EditCaptions {
-                        edits: vec![CaptionEdit::SetText { item: row.id, text }],
-                    });
+                None => {
+                    if let Some(row) = rows.iter().find(|row| row.id == word.caption) {
+                        parts.push((row.id, row.text.clone(), word.nth, word.nth));
+                    }
                 }
+            }
+        }
+        parts
+    }
+
+    /// The words chosen written as `text`, shared out among the captions
+    /// they are in: see [`shared_out`]. Nothing is cut from the video.
+    fn correct(&mut self, studio: &mut Studio, text: &str) {
+        let parts = self.chosen_parts(studio, &self.read.borrow().words);
+        if text.trim().is_empty() || parts.is_empty() {
+            return;
+        }
+        let mut commands = Vec::new();
+        let mut edits = Vec::new();
+        let mut emptied = Vec::new();
+        let said: Vec<String> = parts
+            .iter()
+            .map(|(_, was, from, to)| words_in(was, *from, *to).unwrap_or_default())
+            .collect();
+        for ((item, was, from, to), said) in parts.iter().zip(shared_out(text, &said)) {
+            let Some(now) = with_words(was, *from, *to, &said) else {
+                continue;
+            };
+            if now.trim().is_empty() {
+                emptied.push(*item);
+            } else if now != *was {
+                edits.push(CaptionEdit::SetText { item: *item, text: now });
+            }
+        }
+        if !edits.is_empty() {
+            commands.push(Command::EditCaptions { edits });
+        }
+        if !emptied.is_empty() {
+            commands.push(Command::RemoveClips { items: emptied, ripple: false });
+        }
+        self.chosen = None;
+        match commands.len() {
+            0 => {}
+            1 => {
+                studio.apply(commands.remove(0));
+            }
+            _ => {
+                studio.apply(Command::Batch { commands });
             }
         }
     }
@@ -413,10 +472,28 @@ impl Transcript {
     }
 
     /// Reads the transcript off the timeline and shows it. Called while
-    /// the Captions page is up.
-    pub fn publish(&self, app: &crate::ui::App, studio: &Studio) {
+    /// the Captions page is up; `on_caption` when what is selected on the
+    /// timeline is captions.
+    pub fn publish(&self, app: &crate::ui::App, studio: &Studio, on_caption: bool) {
         use slint::{ComponentHandle, ModelRc, VecModel};
         let page = app.global::<crate::ui::Transcript>();
+        // A caption selected since the last time: its words, on the track
+        // it was heard on.
+        let picked = if on_caption { &studio.selection[..] } else { &[] };
+        if *self.picked.borrow() != picked {
+            *self.picked.borrow_mut() = picked.to_vec();
+            if let Some(first) = picked.first() {
+                self.view.set(None);
+                let doc = studio.doc();
+                let track = list_rows(studio)
+                    .iter()
+                    .find(|row| row.id.to_string() == *first)
+                    .and_then(|row| Some(doc.items.get(row.heard_in?)?.lane));
+                if track.is_some() {
+                    self.lane.set(track);
+                }
+            }
+        }
         let (lanes, lane) = self.sounding(studio);
         let now = lane.map_or_else(Read::default, |lane| {
             let words = words_of(&Self::rows(studio, lane));
@@ -435,7 +512,7 @@ impl Transcript {
         );
         page.set_by_caption(self.by_caption);
         page.set_ready(!now.words.is_empty());
-        let view = self.view.unwrap_or(if now.words.is_empty() { View::Styles } else { View::Words });
+        let view = self.view.get().unwrap_or(if now.words.is_empty() { View::Styles } else { View::Words });
         page.set_view(view as i32);
         let chosen = self.chosen.filter(|(_, b)| *b < now.words.len());
         page.set_from(chosen.map_or(-1, |(a, _)| a as i32));
@@ -449,17 +526,25 @@ impl Transcript {
                 .join(" ")
                 .into(),
         );
-        page.set_selected_seconds(
-            chosen
-                .and_then(|(a, b)| span_of(&now.words, a, b))
-                .map_or(0.0, |(a, b)| (b - a) as f32),
-        );
+        // Taken when the edit opens, so it is left alone while one is open.
+        if !page.get_editing() {
+            let lines: Vec<String> = self
+                .chosen_parts(studio, &now.words)
+                .iter()
+                .filter_map(|(_, text, from, to)| words_in(text, *from, *to))
+                .collect();
+            // As running text: where a caption breaks its lines, and where
+            // one ends, is not what is being edited.
+            page.set_edit_text(
+                lines.join(" ").split_whitespace().collect::<Vec<_>>().join(" ").into(),
+            );
+        }
         // The words are drawn again only when they change, not with every
         // frame of playback.
         if *self.read.borrow() == now {
             return;
         }
-        page.set_editing(-1);
+        page.set_editing(false);
         page.set_blocks(ModelRc::new(VecModel::from(
             now.blocks
                 .iter()
@@ -501,13 +586,112 @@ impl Transcript {
     }
 }
 
-/// `text` with its `nth` word written `word`, the rest as it was.
-fn with_word(text: &str, nth: usize, word: &str) -> Option<String> {
-    let (_, from, to) = word_spans(text).into_iter().nth(nth)?;
-    let mut out: String = text.chars().take(from as usize).collect();
-    out.push_str(word);
-    out.extend(text.chars().skip(to as usize));
-    Some(out)
+/// Where the words `from..=to` of `text` begin and end, in characters.
+fn span_in(text: &str, from: usize, to: usize) -> Option<(usize, usize)> {
+    let spans = word_spans(text);
+    Some((spans.get(from)?.1 as usize, spans.get(to)?.2 as usize))
+}
+
+/// The words `from..=to` of `text` as they stand in it.
+fn words_in(text: &str, from: usize, to: usize) -> Option<String> {
+    let (a, b) = span_in(text, from, to)?;
+    Some(text.chars().skip(a).take(b.saturating_sub(a)).collect())
+}
+
+/// `text` with its words `from..=to` written `said`, the rest as it was;
+/// with nothing said they go, and the space they left with them.
+fn with_words(text: &str, from: usize, to: usize, said: &str) -> Option<String> {
+    let (a, b) = span_in(text, from, to)?;
+    let head: String = text.chars().take(a).collect();
+    let tail: String = text.chars().skip(b).collect();
+    Some(if said.is_empty() {
+        format!("{}{}", head, tail.trim_start()).trim().to_owned()
+    } else {
+        format!("{head}{said}{tail}")
+    })
+}
+
+/// The words of `text`, each with the space before it.
+fn spaced(text: &str) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    loop {
+        let word = rest.trim_start();
+        if word.is_empty() {
+            return out;
+        }
+        let space = &rest[..rest.len() - word.len()];
+        let end = word.find(char::is_whitespace).unwrap_or(word.len());
+        out.push((space, &word[..end]));
+        rest = &word[end..];
+    }
+}
+
+/// `text`, typed over the captions' `parts` read as one, given back to
+/// each: a word still there stays in its caption, with the space or the
+/// line break before it, and a new one goes where the word it was typed
+/// over was, or with the word before it.
+fn shared_out(text: &str, parts: &[String]) -> Vec<String> {
+    let old: Vec<(usize, &str, &str)> = parts
+        .iter()
+        .enumerate()
+        .flat_map(|(part, said)| spaced(said).into_iter().map(move |(space, word)| (part, space, word)))
+        .collect();
+    let new: Vec<&str> = text.split_whitespace().collect();
+    // The longest run of words the two have in common, in order.
+    let (n, m) = (old.len(), new.len());
+    let mut common = vec![vec![0_usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            common[i][j] = if old[i].2 == new[j] {
+                common[i + 1][j + 1] + 1
+            } else {
+                common[i + 1][j].max(common[i][j + 1])
+            };
+        }
+    }
+    let mut kept: Vec<Option<usize>> = vec![None; m];
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if old[i].2 == new[j] {
+            kept[j] = Some(i);
+            i += 1;
+            j += 1;
+        } else if common[i + 1][j] >= common[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    let mut out = vec![String::new(); parts.len()];
+    // The first old word not yet spoken for, and where the next kept one is.
+    let mut free = 0;
+    let mut last = None;
+    for (j, word) in new.iter().enumerate() {
+        let at = match kept[j] {
+            Some(at) => at,
+            None => {
+                let until = kept[j..].iter().flatten().next().copied().unwrap_or(n);
+                if free < until {
+                    free
+                } else {
+                    last.unwrap_or(until).min(n.saturating_sub(1))
+                }
+            }
+        };
+        let Some((part, space, _)) = old.get(at) else {
+            break;
+        };
+        let said = &mut out[*part];
+        if !said.is_empty() {
+            // The break there was, when it is this caption's own.
+            said.push_str(if space.is_empty() || last == Some(at) { " " } else { space });
+        }
+        said.push_str(word);
+        free = free.max(at + 1);
+        last = Some(at);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -582,8 +766,26 @@ mod tests {
     }
 
     #[test]
-    fn a_word_is_corrected_where_it_stands() {
-        assert_eq!(with_word("pick, uh  this", 1, "a").as_deref(), Some("pick, a  this"));
-        assert_eq!(with_word("one", 3, "x"), None);
+    fn words_are_corrected_where_they_stand() {
+        assert_eq!(with_words("pick, uh  this", 1, 1, "a").as_deref(), Some("pick, a  this"));
+        assert_eq!(with_words("pick, uh  this", 0, 1, "choose").as_deref(), Some("choose  this"));
+        assert_eq!(with_words("pick uh this", 1, 1, "").as_deref(), Some("pick this"));
+        assert_eq!(with_words("one", 0, 0, "").as_deref(), Some(""));
+        assert_eq!(with_words("one", 3, 3, "x"), None);
+        assert_eq!(words_in("pick, uh  this", 1, 2).as_deref(), Some("uh  this"));
+    }
+
+    #[test]
+    fn words_edited_over_several_captions_go_back_to_each() {
+        let parts = ["Hello to\nyou".to_owned(), "all my friends".to_owned()];
+        let share = |text| shared_out(text, &parts);
+        assert_eq!(share("Hello to you all my friends"), ["Hello to\nyou", "all my friends"]);
+        // A word written another way, one put in, and some taken out.
+        assert_eq!(share("Hi to you all our friends"), ["Hi to\nyou", "all our friends"]);
+        assert_eq!(share("Hello to you all my dear friends"), ["Hello to\nyou", "all my dear friends"]);
+        assert_eq!(share("Hello to you friends"), ["Hello to\nyou", "friends"]);
+        assert_eq!(share("all my friends"), ["", "all my friends"]);
+        assert_eq!(share("Hello to you all my friends today"), ["Hello to\nyou", "all my friends today"]);
+        assert_eq!(shared_out("now", &[String::new()]), [""]);
     }
 }

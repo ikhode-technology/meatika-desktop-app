@@ -2032,15 +2032,11 @@ impl Studio {
             sync(&models.caption_rows, self.captions.list_data(self));
         }
         if self.captions.shown || self.captions.open {
-            self.captions.transcript.publish(app, self);
+            self.captions.transcript.publish(app, self, on_caption);
         }
-        // The inspector is the captions' own while the Library's Captions
-        // page is up with nothing selected, or while captions are selected.
+        // The inspector is the captions' own while captions are selected.
         {
             let list = app.global::<crate::ui::CaptionList>();
-            if list.get_inspecting() != self.captions.shown {
-                list.set_inspecting(self.captions.shown);
-            }
             if list.get_on_caption() != on_caption {
                 list.set_on_caption(on_caption);
             }

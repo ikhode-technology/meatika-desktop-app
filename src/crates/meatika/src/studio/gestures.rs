@@ -159,6 +159,7 @@ impl Studio {
             lanes: self.lane_heights(),
             started: false,
             lifted: false,
+            beyond: None,
         };
     }
 
@@ -168,6 +169,22 @@ impl Studio {
         let shown = doc_view::preview(&self.document, command)
             .unwrap_or_else(|| Doc::clone(&self.document));
         self.echo = Some(shown);
+    }
+
+    /// Whether a lane is made for these clips past that end of the stack:
+    /// pictures at either, sounds at the foot, where the sounds are.
+    /// Captions keep to their own lanes.
+    fn takes_new_lane(&self, ids: &[ItemId], bottom: bool) -> bool {
+        let doc = self.committed();
+        let items: Vec<&Item> = ids.iter().filter_map(|id| doc_view::item(doc, *id)).collect();
+        let captions = items.iter().any(|item| {
+            doc_view::lane(doc, item.lane).is_none_or(|lane| lane.captions.is_some())
+        });
+        let sounds = items
+            .iter()
+            .filter(|item| meatika_doc::commands::is_sound_clip(doc, item))
+            .count();
+        !items.is_empty() && !captions && (sounds == 0 || (bottom && sounds == items.len()))
     }
 
     /// The pointer moved: the echo follows it.
@@ -183,6 +200,7 @@ impl Studio {
             *started = true;
         }
         let mut now_lifted = None;
+        let mut now_beyond = None;
         match &gesture {
             Gesture::Move {
                 primary,
@@ -205,6 +223,18 @@ impl Studio {
                         Some((id, doc_view::item(self.committed(), id)?.clone()))
                     })
                     .collect();
+                // Clear of the first lane or the last, a lane of its own.
+                // Over the captions is over the pictures too: they have
+                // their lanes to themselves.
+                let over = nearest_row(lanes, row_top(lanes, anchor.row) + pixels);
+                let on_captions = over < anchor.row
+                    && doc_view::lane_at_row(self.committed(), over.max(0) as usize)
+                        .and_then(|lane| doc_view::lane(self.committed(), lane))
+                        .is_some_and(|lane| lane.captions.is_some());
+                let wants =
+                    beyond_stack(lanes, anchor.row, pixels).or(on_captions.then_some(false));
+                let ids: Vec<ItemId> = before.iter().map(|(id, _)| *id).collect();
+                now_beyond = wants.filter(|bottom| self.takes_new_lane(&ids, *bottom));
                 let rows = nearest_row(lanes, row_top(lanes, anchor.row) + pixels) - anchor.row;
                 let count = doc_view::lanes(self.committed()).len() as i32;
                 // The lane each clip lands on: the pointer's rows away from
@@ -212,10 +242,13 @@ impl Studio {
                 let lands_on: Vec<LaneId> = before
                     .iter()
                     .map(|(id, item)| {
-                        let row = (self.row_of_lane(item.lane) + rows).clamp(0, count - 1);
+                        // Rows of the document, not of the echo, which may
+                        // be showing a lane made for the clips.
+                        let own = doc_view::row_of(self.committed(), item.lane).unwrap_or(0);
+                        let row = (own as i32 + rows).clamp(0, count - 1);
                         // A sound over the pictures, or a caption under
                         // them, keeps to its own lane.
-                        self.row_track(row)
+                        doc_view::lane_at_row(self.committed(), row as usize)
                             .filter(|lane| !self.lane_locked(*lane))
                             .map_or(item.lane, |lane| {
                                 meatika_doc::commands::landing_lane(self.committed(), *id, lane)
@@ -246,12 +279,12 @@ impl Studio {
                         lane: Some(lane),
                     })
                     .collect();
-                let ids: Vec<ItemId> = before.iter().map(|(id, _)| *id).collect();
                 // One clip pushed into a neighbour rests against it on the
                 // lane under the pointer, and is lifted to the lane above
                 // only once pushed well in. A group keeps its shape and
                 // goes by the document's rule alone.
-                if let ([only], [(_, item)]) = (moves.as_mut_slice(), before.as_slice())
+                if now_beyond.is_none()
+                    && let ([only], [(_, item)]) = (moves.as_mut_slice(), before.as_slice())
                     && let Some(lane) = only.lane
                 {
                     let doc = self.committed();
@@ -270,8 +303,14 @@ impl Studio {
                         }
                     }
                 }
-                let command =
-                    doc_view::sweep_strays(&self.document, Command::MoveClips { moves }, &ids);
+                let command = doc_view::sweep_strays(
+                    &self.document,
+                    match now_beyond {
+                        Some(bottom) => Command::MoveClipsToNewTrack { moves, bottom },
+                        None => Command::MoveClips { moves },
+                    },
+                    &ids,
+                );
                 // The echo shows where the clips will land by the
                 // document's own rule, or back where they started when it
                 // would refuse the move.
@@ -370,6 +409,9 @@ impl Studio {
         if let (Some(now), Gesture::Move { lifted, .. }) = (now_lifted, &mut gesture) {
             *lifted = now;
         }
+        if let Gesture::Move { beyond, .. } = &mut gesture {
+            *beyond = now_beyond;
+        }
         self.gesture = gesture;
     }
 
@@ -380,7 +422,7 @@ impl Studio {
             return;
         };
         match gesture {
-            Gesture::Move { origins, .. } => {
+            Gesture::Move { origins, beyond, .. } => {
                 let moves: Vec<ClipMove> = origins
                     .iter()
                     .filter_map(|origin| {
@@ -400,8 +442,14 @@ impl Studio {
                 // upstream #247
                 if moved_any(&moves, |id| doc_view::item(self.committed(), id)) {
                     let ids: Vec<ItemId> = moves.iter().map(|wanted| wanted.item).collect();
-                    let command =
-                        doc_view::sweep_strays(&self.document, Command::MoveClips { moves }, &ids);
+                    let command = doc_view::sweep_strays(
+                        &self.document,
+                        match beyond {
+                            Some(bottom) => Command::MoveClipsToNewTrack { moves, bottom },
+                            None => Command::MoveClips { moves },
+                        },
+                        &ids,
+                    );
                     self.apply(command);
                 }
             }
@@ -488,9 +536,26 @@ impl Studio {
     }
 }
 
+/// Which end of the stack a clip dragged `pixels` down from `row` has been
+/// taken clear of - its foot when true - or none while it is over a lane.
+/// More than half of it has to be past the edge, so a clip carried within
+/// its own lane makes nothing.
+fn beyond_stack(heights: &[f32], row: i32, pixels: f32) -> Option<bool> {
+    let height = heights.get(usize::try_from(row).ok()?).copied()?;
+    let top = row_top(heights, row) + pixels;
+    let stack: f32 = heights.iter().sum();
+    if top + height * 0.6 < 0.0 {
+        Some(false)
+    } else if top + height * 0.4 > stack {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{in_dead_zone, resting_start, shifted_starts};
+    use super::{beyond_stack, in_dead_zone, resting_start, shifted_starts};
 
     /// #943, #961: at 0.01 s a pixel, a clip pushed 10 px into its
     /// neighbour rests against it; 30 px in, it is lifted; once lifted it
@@ -506,6 +571,19 @@ mod tests {
         assert_eq!(resting_start(tick(4.0), free, 0.1, false), Some(free));
     }
     use crate::doc_view::{dur, tick};
+
+    #[test]
+    fn a_clip_dragged_clear_of_the_stack_wants_a_lane_of_its_own() {
+        let lanes = [60.0, 40.0];
+        // The top one: up by less than most of itself is still its lane.
+        assert_eq!(beyond_stack(&lanes, 0, -30.0), None);
+        assert_eq!(beyond_stack(&lanes, 0, -40.0), Some(false));
+        // Down over the lane below is that lane; past it, a new one.
+        assert_eq!(beyond_stack(&lanes, 0, 60.0), None);
+        assert_eq!(beyond_stack(&lanes, 0, 90.0), Some(true));
+        assert_eq!(beyond_stack(&lanes, 1, 30.0), Some(true));
+        assert_eq!(beyond_stack(&lanes, 1, -90.0), Some(false));
+    }
 
     #[test]
     fn a_wobbling_click_is_not_a_drag() {

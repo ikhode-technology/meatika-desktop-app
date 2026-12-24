@@ -150,20 +150,15 @@ export component ConfigPane inherits Rectangle {
     in property <[AppliedParamData]> transition-knobs;
     in property <[TransitionChoiceData]> transition-choices;
     property <bool> on-transition: root.transition.present && !root.has-selection;
-    /// The captions' own inspector is up: the Library is on its Captions
-    /// page and what is selected, if anything, is a caption.
-    property <bool> caption-mode: !root.on-transition
-        && ((CaptionList.inspecting && !root.has-selection) || CaptionList.on-caption);
+    /// The captions' own inspector is up: what is selected is captions. What
+    /// page the Library is on has no say in it.
+    property <bool> caption-mode: !root.on-transition && root.has-selection && CaptionList.on-caption;
     /// The captions' tabs: 0 Preset (every style, picked for the track), 1
     /// Style (the look, by hand), 2 Content (the caption list, find and
     /// replace, split and merge).
     property <int> caption-tab <=> CaptionList.tab;
     property <bool> caption-list-shown: root.caption-mode && root.caption-tab == 2;
     property <bool> caption-preset-shown: root.caption-mode && root.caption-tab == 0;
-    property <bool> caption-style-bare: root.caption-mode && root.caption-tab == 1 && !root.has-selection;
-    changed caption-style-bare => {
-        if (root.caption-style-bare) { CaptionList.pick-nearest(); }
-    }
     in property <string> project-name: I18n.t("common.untitledProject");
     in property <string> project-folder: "—";
     /// The active timeline, whose frame, rate and duration the rows below
@@ -765,15 +760,6 @@ export component ConfigPane inherits Rectangle {
                         removed => { root.pane-removed(); }
                     }
                 }
-            }
-        }
-
-        if root.caption-style-bare: PaneBody {
-            Text {
-                text: I18n.t("captions.listEmpty");
-                color: Theme.fg-muted;
-                font-size: Theme.fs-prose;
-                wrap: word-wrap;
             }
         }
 

@@ -315,13 +315,8 @@ export struct CaptionRowData {
 /// every layer between.
 export global CaptionList {
     in property <[CaptionRowData]> rows;
-    /// The desk's Library is on its Captions page: the inspector beside it
-    /// is the captions' own while it is, the list in it.
-    in property <bool> inspecting;
     /// The one clip selected is a caption.
     in property <bool> on-caption;
-    /// The Style tab wants a caption to show and none is selected.
-    callback pick-nearest();
     /// The captions' inspector tab: 0 Preset, 1 Style, 2 Content.
     in-out property <int> tab;
     /// What the list is searched for; the rows are those that hold it.

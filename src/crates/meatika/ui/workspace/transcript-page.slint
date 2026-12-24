@@ -4,7 +4,8 @@
 // The transcript: what is said on one track, as text. Words chosen here
 // and deleted are cut out of the video on every track at once; a silence
 // is a box with a bin of its own. Click a word and the playhead goes to
-// it; double-click it to write it another way.
+// it. Words chosen have a bar by them, to edit, copy or delete them, and
+// a double-click on a word edits it at once.
 
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
@@ -37,8 +38,8 @@ export global Transcript {
     in property <[TranscriptBlock]> blocks;
     /// There are words to show.
     in property <bool> ready;
-    /// What the page shows: 0 the words, 1 the styles, 2 the options, 3 a
-    /// script.
+    /// What the page shows: 0 the words, 1 the styles captions are made
+    /// in, 2 the options, 3 a script.
     in property <int> view;
     /// The tracks with sound, and the one read.
     in property <[string]> tracks;
@@ -48,9 +49,15 @@ export global Transcript {
     in-out property <int> from: -1;
     in-out property <int> to: -1;
     in property <string> selected-text;
-    in property <float> selected-seconds;
-    /// The word being written another way.
-    in-out property <int> editing: -1;
+    /// The words chosen as they are edited, as running text.
+    in property <string> edit-text;
+    /// The words chosen are being written another way.
+    in-out property <bool> editing;
+    /// Where the first of the words chosen is, and the foot of the last,
+    /// in the text's own coordinates.
+    in-out property <length> bar-x;
+    in-out property <length> bar-y;
+    in-out property <length> bar-foot;
     /// Where the playhead is.
     in property <float> at;
 
@@ -75,7 +82,8 @@ export global Transcript {
     callback cut();
     callback cut-gap(block: int);
     callback pauses(over: float, to: float);
-    callback correct(index: int, text: string);
+    /// The words chosen written this way.
+    callback correct(text: string);
     callback view-changed(view: int);
 }
 
@@ -96,7 +104,7 @@ component ToolWord inherits Rectangle {
             alignment: center;
             Icon { glyph: root.glyph; size: 13px; tint: hit.has-hover ? Theme.fg : Theme.fg-muted; }
         }
-        Text {
+        if root.text != "": Text {
             text: root.text;
             color: hit.has-hover ? Theme.fg : Theme.fg-muted;
             font-size: Theme.fs;
@@ -184,13 +192,24 @@ component Word inherits Rectangle {
     /// Where the text begins, in the window.
     in property <length> from-x;
     in property <length> from-y;
-    /// Its writing is done: the page takes the keys.
-    callback taken();
-
     property <bool> chosen: Transcript.from >= 0
         && root.word.index >= Transcript.from && root.word.index <= Transcript.to;
     property <bool> now: Transcript.at >= root.word.start && Transcript.at < root.word.end;
-    property <bool> writing: Transcript.editing == root.word.index;
+    property <bool> first: root.word.index == Transcript.from;
+    property <bool> last: root.word.index == Transcript.to;
+    // The bar is placed by the first and the last of the words chosen.
+    function place() {
+        if (root.first) {
+            Transcript.bar-x = root.at-x;
+            Transcript.bar-y = root.at-y;
+        }
+        if (root.last) { Transcript.bar-foot = root.at-y + root.height; }
+    }
+    init => { root.place(); }
+    changed first => { root.place(); }
+    changed last => { root.place(); }
+    changed at-x => { root.place(); }
+    changed at-y => { root.place(); }
 
     // In reading order against a point: a line under it or right of it on
     // its line, and the other way. A word between the drag's two ends is
@@ -211,7 +230,7 @@ component Word inherits Rectangle {
     }
 
     // The space after it is its own, so a selection has no holes.
-    width: Math.max(said.preferred-width, root.writing ? 60px : 0px) + 5px;
+    width: said.preferred-width + 5px;
     height: 24px;
     background: root.chosen ? Theme.accent-soft : transparent;
 
@@ -219,7 +238,6 @@ component Word inherits Rectangle {
         x: 2px;
         height: parent.height;
         text: root.word.text;
-        visible: !root.writing;
         color: root.now ? Theme.accent : Theme.fg;
         font-size: Theme.fs-prose;
         vertical-alignment: center;
@@ -233,48 +251,152 @@ component Word inherits Rectangle {
         border-radius: 1px;
         background: Theme.accent;
     }
+}
 
-    if root.writing: Rectangle {
-        width: parent.width;
-        height: parent.height;
-        border-radius: Theme.r-sm;
-        border-width: 1px;
-        border-color: Theme.accent;
-        background: Theme.field;
-        input := TextInput {
-            x: 3px;
-            width: parent.width - 6px;
-            height: parent.height;
-            text: root.word.text;
-            color: Theme.fg;
-            font-size: Theme.fs-prose;
+/// One of the bar's buttons: a mark and its word.
+component BarButton inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <string> text;
+    in property <bool> danger;
+    callback clicked();
+    height: 26px;
+    border-radius: Theme.r-sm;
+    background: hit.has-hover ? (root.danger ? Theme.danger-soft : Theme.field-hover) : transparent;
+    property <color> ink: root.danger ? Theme.danger : Theme.fg;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 9px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Icon { glyph: root.glyph; size: 13px; tint: root.ink; }
+        }
+        Text {
+            text: root.text;
+            color: root.ink;
+            font-size: Theme.fs;
+            font-weight: 500;
             vertical-alignment: center;
-            single-line: true;
-            property <bool> had;
-            changed has-focus => {
-                if (self.has-focus) {
-                    self.had = true;
-                } else if (self.had) {
-                    Transcript.editing = -1;
-                    Transcript.correct(root.word.index, self.text);
-                }
-            }
-            accepted => { root.taken(); }
-            key-pressed(event) => {
-                if (event.text == Key.Escape) {
-                    self.text = root.word.text;
-                    root.taken();
-                    return accept;
-                }
-                return reject;
-            }
         }
-        // A field just made takes the caret a moment later.
-        Timer {
-            interval: 20ms;
-            running: !input.had;
-            triggered => { input.focus(); input.select-all(); }
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// What can be done with the words chosen, floating by them.
+component WordsBar inherits Card {
+    callback copied();
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000059;
+    width: row.preferred-width;
+    height: 34px;
+    // Its gaps are its own, not the text's.
+    TouchArea { }
+    row := HorizontalLayout {
+        padding: 4px;
+        spacing: 2px;
+        BarButton {
+            glyph: Glyph.text-mark;
+            text: I18n.t("transcript.correct");
+            clicked => { Transcript.editing = true; }
         }
+        BarButton {
+            glyph: Glyph.copy;
+            text: I18n.t("common.copy");
+            clicked => { root.copied(); }
+        }
+        BarButton {
+            glyph: Glyph.trash;
+            text: I18n.t("transcript.cut");
+            danger: true;
+            clicked => { Transcript.cut(); }
+        }
+    }
+}
+
+/// The words chosen, to be written another way: a tick puts them in and a
+/// cross leaves them as they were.
+component WordsField inherits Rectangle {
+    /// It is done with: the page takes the keys.
+    callback done();
+    public function keep() {
+        Transcript.editing = false;
+        Transcript.correct(input.text);
+        root.done();
+    }
+    function drop() {
+        Transcript.editing = false;
+        root.done();
+    }
+    height: Math.max(36px, input.preferred-height + 16px);
+    border-radius: Theme.r;
+    border-width: 1px;
+    border-color: Theme.accent;
+    background: Theme.raised;
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000059;
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+    input := TextInput {
+        x: 10px;
+        y: 8px;
+        width: parent.width - 74px;
+        height: parent.height - 16px;
+        text: Transcript.edit-text;
+        color: Theme.fg;
+        font-size: Theme.fs-prose;
+        vertical-alignment: center;
+        single-line: false;
+        wrap: word-wrap;
+        selection-background-color: Theme.accent;
+        selection-foreground-color: Theme.on-accent;
+        key-pressed(event) => {
+            if (event.text == Key.Return && !event.modifiers.shift) {
+                root.keep();
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                root.drop();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    IconButton {
+        x: parent.width - 60px;
+        y: 4px;
+        width: 28px;
+        height: 28px;
+        glyph: Glyph.check;
+        idle: Theme.accent;
+        label: I18n.t("transcript.keepEdit");
+        clicked => { root.keep(); }
+    }
+    IconButton {
+        x: parent.width - 32px;
+        y: 4px;
+        width: 28px;
+        height: 28px;
+        glyph: Glyph.close;
+        icon-size: 12px;
+        label: I18n.t("common.cancel");
+        clicked => { root.drop(); }
+    }
+    // A field just made takes the caret a moment later.
+    property <bool> begun;
+    Timer {
+        interval: 20ms;
+        running: !root.begun;
+        triggered => { root.begun = true; input.focus(); input.select-all(); }
     }
 }
 
@@ -286,8 +408,10 @@ export component TranscriptPage inherits Rectangle {
 
     property <float> over: 0.5;
     property <float> down-to: 0.2;
-    property <bool> choosing: Transcript.from >= 0;
-    property <length> text-height: Math.max(0px, root.fill-height - 38px - (root.choosing ? 45px : 0px));
+    property <bool> choosing: Transcript.from >= 0 && !Transcript.brushing;
+    /// Counted up to end the edit under way.
+    property <int> finish;
+    property <length> text-height: Math.max(0px, root.fill-height - 38px);
 
     // Under everything, so the presses are the words' and the keys its own.
     keys := FocusScope {
@@ -302,7 +426,7 @@ export component TranscriptPage inherits Rectangle {
                 return accept;
             }
             if (event.text == Key.Return && Transcript.from >= 0) {
-                Transcript.editing = Transcript.from;
+                Transcript.editing = true;
                 return accept;
             }
             if (event.modifiers.control && event.text == "a") {
@@ -349,7 +473,7 @@ export component TranscriptPage inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
             pauses := ToolWord {
                 glyph: Glyph.clock;
-                text: I18n.t("transcript.pauses");
+                text: root.width < 285px ? "" : I18n.t("transcript.pauses");
                 opens: false;
                 clicked => { pauses-card.show(); }
             }
@@ -403,6 +527,12 @@ export component TranscriptPage inherits Rectangle {
                             return;
                         }
                         self.ending = false;
+                        // A press on the text while words are written ends
+                        // that and keeps them, as leaving a field does.
+                        if (Transcript.editing) {
+                            root.finish += 1;
+                            return;
+                        }
                         keys.focus();
                         self.extends = event.modifiers.shift && Transcript.from >= 0;
                         self.dragged = false;
@@ -416,14 +546,14 @@ export component TranscriptPage inherits Rectangle {
                         Transcript.brushing = true;
                     }
                     moved => {
-                        if (!self.pressed) { return; }
+                        if (!self.pressed || !Transcript.brushing) { return; }
                         if (Math.abs(self.mouse-x - Transcript.ax) > 3px || Math.abs(self.mouse-y - Transcript.ay) > 3px) {
                             self.dragged = true;
                         }
                         Transcript.px = self.mouse-x;
                         Transcript.py = self.mouse-y;
                     }
-                    double-clicked => { self.writes = true; }
+                    double-clicked => { self.writes = Transcript.brushing || self.ending; }
                 }
 
                 // The last word's change comes a turn after the press ends,
@@ -436,7 +566,7 @@ export component TranscriptPage inherits Rectangle {
                         Transcript.brushing = false;
                         Transcript.brush-ended(!area.dragged && !area.extends);
                         if (area.writes && Transcript.from >= 0) {
-                            Transcript.editing = Transcript.from;
+                            Transcript.editing = true;
                         }
                         area.writes = false;
                     }
@@ -479,50 +609,27 @@ export component TranscriptPage inherits Rectangle {
                                 word: word;
                                 from-x: text.absolute-position.x;
                                 from-y: text.absolute-position.y;
-                                taken => { keys.focus(); }
                             }
                         }
                     }
                 }
-            }
-        }
 
-        if root.choosing: Rectangle {
-            height: 1px;
-            background: Theme.line;
-        }
-
-        if root.choosing: HorizontalLayout {
-            height: 44px;
-            padding-left: 12px;
-            padding-right: 8px;
-            padding-top: 8px;
-            padding-bottom: 8px;
-            spacing: 4px;
-            Text {
-                horizontal-stretch: 1;
-                text: I18n.t2("transcript.selected", Transcript.to - Transcript.from + 1,
-                    Fmt.round-to(Transcript.selected-seconds, 1));
-                color: Theme.fg-muted;
-                font-size: Theme.fs-sm;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            IconButton {
-                glyph: Glyph.copy;
-                label: I18n.t("common.copy");
-                clicked => { clip.select-all(); clip.copy(); }
-            }
-            if Transcript.from == Transcript.to: IconButton {
-                glyph: Glyph.text-mark;
-                label: I18n.t("transcript.correct");
-                clicked => { Transcript.editing = Transcript.from; }
-            }
-            Button {
-                label: I18n.t("transcript.cut");
-                glyph: Glyph.trash;
-                danger: true;
-                clicked => { Transcript.cut(); }
+                // Over the words chosen, or under them where the text begins.
+                if root.choosing && !Transcript.editing: WordsBar {
+                    x: Math.clamp(Transcript.bar-x, 8px, Math.max(8px, text.width - self.width - 12px));
+                    y: Transcript.bar-y + scroll.at >= self.height + 4px
+                        ? Transcript.bar-y - self.height - 4px
+                        : Math.min(Transcript.bar-foot + 4px, Math.max(0px, text.height - self.height));
+                    copied => { clip.select-all(); clip.copy(); keys.focus(); }
+                }
+                if root.choosing && Transcript.editing: WordsField {
+                    property <int> finish: root.finish;
+                    changed finish => { self.keep(); }
+                    x: 8px;
+                    y: Math.clamp(Transcript.bar-y - 6px, 0px, Math.max(0px, text.height - self.height));
+                    width: text.width - 20px;
+                    done => { keys.focus(); }
+                }
             }
         }
     }

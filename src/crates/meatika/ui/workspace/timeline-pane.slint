@@ -232,8 +232,11 @@ export component TimelinePane inherits Rectangle {
         ? root.tracks[root.tracks.length - 1].top
             + root.tracks[root.tracks.length - 1].height
         : 0px;
+    /// There is always a strip of bare ground over the stack and under it,
+    /// to drag a clip into: that makes a lane for it.
+    property <length> margin: 34px;
     property <length> overflow: Math.max(0px,
-        root.stack-h - Math.max(0px, lanes.height - root.ruler-height));
+        root.stack-h + 2 * root.margin - Math.max(0px, lanes.height - root.ruler-height));
     /// `track-scroll` is measured up from the foot of the stack, where the
     /// main lane is: a phone editor's main track is the row always in view, with the
     /// overlays stacked above it. Read from the head, a project with more
@@ -242,7 +245,7 @@ export component TimelinePane inherits Rectangle {
     /// The room over a stack shorter than the pane: it stands in the
     /// middle. Taken off the offset both sides draw by, so the rows and
     /// what is under the pointer move as one.
-    property <length> lead: Math.max(0px,
+    property <length> lead: Math.max(root.margin,
         (lanes.height - root.ruler-height - root.stack-h) / 2);
     property <length> at: Math.max(0px,
         root.overflow - Math.min(root.overflow, root.track-scroll));
@@ -533,6 +536,7 @@ export component TimelinePane inherits Rectangle {
                 ruler-height: root.ruler-height;
                 track-scroll: root.at - root.lead;
                 overflow: root.overflow;
+                lead: root.lead;
                 time: Fmt.frames-timecode(root.playhead, root.frame-rate);
 
                 scrolled(to) => {

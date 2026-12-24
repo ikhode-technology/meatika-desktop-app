@@ -520,6 +520,9 @@ pub enum Gesture {
         /// its way, rather than resting against it: it takes a longer pull
         /// back to come down again, so the two never flicker between.
         lifted: bool,
+        /// Dragged clear of the stack: let go here, a lane is made for the
+        /// clips, under the others when true and over them when not.
+        beyond: Option<bool>,
     },
     Trim {
         clip: String,
@@ -779,6 +782,9 @@ pub struct DropPlan {
     pub start: f32,
     pub duration: f32,
     pub row: i32,
+    /// Past the stack's edge: a lane is made for it beside `row`, under it
+    /// when true and over it when not.
+    pub beyond: Option<bool>,
 }
 
 /// Every model the window is handed, kept for its lifetime rather than

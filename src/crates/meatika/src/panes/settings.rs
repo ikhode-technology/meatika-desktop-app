@@ -148,6 +148,8 @@ pub enum SettingsMsg {
     VersionChosen(i32),
     /// Put the picked release in this one's place.
     InstallVersion,
+    /// The newest release put in this one's place.
+    Upgrade,
     InstallCancel,
     /// The switch's worker reporting its download, in megabytes.
     InstallProgress {
@@ -748,6 +750,13 @@ impl SettingsPane {
                     (index.max(0) as usize).min(self.releases.len().saturating_sub(1));
             }
             SettingsMsg::InstallVersion => self.install_version(studio),
+            SettingsMsg::Upgrade => {
+                if self.upgrade().is_some() {
+                    // The list is newest first.
+                    self.version_choice = 0;
+                    self.install_version(studio);
+                }
+            }
             SettingsMsg::InstallCancel => self.install_cancel.store(true, Ordering::Relaxed),
             SettingsMsg::InstallProgress { fetched, total } => {
                 if self.install.is_some() {
@@ -860,6 +869,14 @@ impl SettingsPane {
                 }));
             },
         );
+    }
+
+    /// The newest release, when it is newer than this build.
+    fn upgrade(&self) -> Option<Version> {
+        match updates::standing(Version::current(), &self.releases) {
+            Standing::Behind(newer) => Some(newer),
+            _ => None,
+        }
     }
 
     /// The Version page's list: each release's number.
@@ -1440,6 +1457,7 @@ impl SettingsPane {
             version: env!("CARGO_PKG_VERSION").into(),
             update_status: self.update_status.as_str().into(),
             checking: self.checking,
+            upgrade: self.upgrade().map(|version| version.to_string()).unwrap_or_default().into(),
             version_choice: self.version_choice as i32,
             installing: self.install.is_some(),
             install_progress: match self.install {

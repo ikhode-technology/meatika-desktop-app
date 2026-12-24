@@ -435,6 +435,8 @@ export component TrackHeaders inherits Rectangle {
     /// than measured here: the pane already works it out to clamp the offset,
     /// and two answers to one question is one answer too many.
     in property <length> overflow;
+    /// The room left over the stack, which `track-scroll` is short by.
+    in property <length> lead;
 
     /// The bar was dragged, or the column wheeled. Absolute, and already
     /// inside 0..overflow.
@@ -447,6 +449,8 @@ export component TrackHeaders inherits Rectangle {
     callback caption-action(index: int, action: string);
 
     clip: true;
+    // The lanes' own ground past the first and the last.
+    background: Theme.page;
 
     // A wheel over a lane's name scrolls the stack, the same stack a wheel
     // over its lane scrolls: the column is the left end of the same rows,
@@ -462,7 +466,7 @@ export component TrackHeaders inherits Rectangle {
             // and up is a smaller offset. Clamped here the way the pane
             // clamps the lanes' wheel, so the two never disagree.
             root.scrolled(Math.max(0px, Math.min(root.overflow,
-                Math.max(0px, root.track-scroll) - event.delta-y)));
+                Math.max(0px, root.track-scroll + root.lead) - event.delta-y)));
             return EventResult.accept;
         }
 
@@ -471,6 +475,7 @@ export component TrackHeaders inherits Rectangle {
             y: root.ruler-height + track.top - root.track-scroll;
             width: parent.width;
             height: track.height;
+            background: Theme.panel;
             visible: self.y + track.height > root.ruler-height && self.y < root.height;
 
             if track.captions: CaptionHeader {
@@ -521,7 +526,7 @@ export component TrackHeaders inherits Rectangle {
             height: Math.max(0px, root.height - root.ruler-height - 8px);
             viewport: self.height;
             content: self.height + root.overflow;
-            offset: Math.max(0px, root.track-scroll);
+            offset: Math.max(0px, root.track-scroll + root.lead);
             min-thumb: 16px;
             max-thumb: 0.5;
             scrolled(to) => { root.scrolled(to); }

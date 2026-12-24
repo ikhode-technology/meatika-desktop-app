@@ -1080,6 +1080,56 @@ component ProjectsGrid inherits Rectangle {
     }
 }
 
+/// What can be done with a project, for its card on Home and its row in
+/// the navigation. As wide as the window it is over, so it folds back at
+/// the edges.
+export component ProjectMenu inherits Rectangle {
+    /// A row of the menu, for the project it was opened on; see
+    /// `Studio::project_action` in Rust.
+    callback action(path: string, id: string);
+
+    property <string> path;
+    property <bool> missing;
+    /// It is the one open here, which can be neither opened again, taken off
+    /// the list nor deleted.
+    property <bool> current;
+    /// At a point in the window.
+    public function show(path: string, missing: bool, current: bool, at-x: length, at-y: length) {
+        root.path = path;
+        root.missing = missing;
+        root.current = current;
+        menu.request-x = at-x - root.absolute-position.x;
+        menu.request-y = at-y - root.absolute-position.y;
+        menu.token += 1;
+    }
+    pure function entry(id: string, label: string, glyph: Glyph, danger: bool) -> MenuItemData {
+        return {
+            id: id, label: label, kind: MenuRow.action, glyph: glyph, shortcut: "",
+            // One whose folder has gone can only leave the list.
+            enabled: root.missing ? id == "forget"
+                : !root.current || (id != "window" && id != "forget" && id != "delete"),
+            danger: danger, checkable: false, checked: false,
+        };
+    }
+    menu := ContextMenu {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        items: [
+            root.entry("window", I18n.t("start.openInWindow"), Glyph.arrow-up-right, false),
+            root.entry("package", I18n.t("start.exportPackage"), Glyph.export, false),
+            root.entry("reveal", I18n.t("start.showInFileManager"), Glyph.folder, false),
+            { kind: MenuRow.separator },
+            root.entry("rename", I18n.t("common.rename"), Glyph.text-mark, false),
+            root.entry("forget", I18n.t("start.removeFromRecents"), Glyph.close, false),
+            root.entry("delete", I18n.t("common.delete"), Glyph.trash, true),
+        ];
+        menu-height: 6 * MenuMetrics.action + MenuMetrics.separator + MenuMetrics.padding;
+        selected(id) => { root.action(root.path, id); }
+    }
+}
+
 // One project as a row of a list: the narrow page's shape, where a grid of
 // posters a thumb wide is a column of stamps. The poster small at the
 // start, the name and what it is beside it, Remove at the end.
@@ -2245,22 +2295,8 @@ export component StartScreen inherits Rectangle {
     background: Theme.launch-page;
     clip: true;
 
-    property <string> menu-path;
-    property <bool> menu-missing;
     function show-menu(path: string, missing: bool, at-x: length, at-y: length) {
-        root.menu-path = path;
-        root.menu-missing = missing;
-        menu.request-x = at-x - root.absolute-position.x;
-        menu.request-y = at-y - root.absolute-position.y;
-        menu.token += 1;
-    }
-    pure function entry(id: string, label: string, glyph: Glyph, danger: bool) -> MenuItemData {
-        return {
-            id: id, label: label, kind: MenuRow.action, glyph: glyph, shortcut: "",
-            // One whose folder has gone can only leave the list.
-            enabled: !root.menu-missing || id == "forget", danger: danger,
-            checkable: false, checked: false,
-        };
+        menu.show(path, missing, false, at-x, at-y);
     }
 
     if !root.narrow: WideHome {
@@ -2306,22 +2342,12 @@ export component StartScreen inherits Rectangle {
     }
 
     // Over the page, as wide as it, so its menu folds back at the edges.
-    menu := ContextMenu {
+    menu := ProjectMenu {
         x: 0;
         y: 0;
         width: root.width;
         height: root.height;
-        items: [
-            root.entry("window", I18n.t("start.openInWindow"), Glyph.arrow-up-right, false),
-            root.entry("package", I18n.t("start.exportPackage"), Glyph.export, false),
-            root.entry("reveal", I18n.t("start.showInFileManager"), Glyph.folder, false),
-            { kind: MenuRow.separator },
-            root.entry("rename", I18n.t("common.rename"), Glyph.text-mark, false),
-            root.entry("forget", I18n.t("start.removeFromRecents"), Glyph.close, false),
-            root.entry("delete", I18n.t("common.delete"), Glyph.trash, true),
-        ];
-        menu-height: 6 * MenuMetrics.action + MenuMetrics.separator + MenuMetrics.padding;
-        selected(id) => { root.project-action(root.menu-path, id); }
+        action(path, id) => { root.project-action(path, id); }
     }
 }
 

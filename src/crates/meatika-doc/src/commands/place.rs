@@ -146,6 +146,17 @@ pub fn landing_lane(m: &Model, id: ItemId, wanted: LaneId) -> LaneId {
     }
 }
 
+/// The highest of a sequence's lanes kept for sound: the run from the foot
+/// up of lanes of sounds and empty ones, while a picture is over them. A
+/// picture's new lane at the foot of the pictures goes just above it.
+pub(crate) fn sound_foot(m: &Model, sequence: SequenceId) -> Option<LaneId> {
+    let all = lanes(m, sequence);
+    let over = all
+        .iter()
+        .position(|lane| !matches!(lane_role(m, *lane), LaneRole::Sound | LaneRole::Empty))?;
+    all[..over].last().copied()
+}
+
 /// The lane something dropped over `wanted` lands on: `wanted` when it is
 /// a lane for it, else the first of its own kind free over the span; none
 /// when a lane will be made for it. `sound` is a clip only heard.

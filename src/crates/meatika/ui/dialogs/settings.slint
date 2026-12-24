@@ -138,6 +138,8 @@ export struct SettingsData {
     /// a newer release out, or why it could not look
     update-status: string,
     checking: bool,
+    /// the newer release there is; empty when this is the newest
+    upgrade: string,
     /// which of the sheet's `versions` the dropdown shows
     version-choice: int,
     /// a switch in flight: how far its download is, and "12 MB of 90 MB"
@@ -727,6 +729,8 @@ export component SettingsDialog inherits Sheet {
     callback server-revert();
     /// the Version page: look for the releases, pick one, put it in place
     callback check-updates();
+    /// The newest release put in this one's place.
+    callback upgrade();
     callback version-chosen(index: int);
     callback install-version();
     callback install-cancel();
@@ -1774,6 +1778,22 @@ export component SettingsDialog inherits Sheet {
 
                         HorizontalLayout {
                             alignment: start;
+                            spacing: 8px;
+
+                            // Always here, and live only when there is
+                            // something to upgrade to.
+                            if root.data.upgrade != "": Button {
+                                label: I18n.t1("settings.upgradeTo", root.data.upgrade);
+                                glyph: Glyph.import;
+                                primary: true;
+                                enabled: root.data.can-install && !root.data.installing;
+                                clicked => { root.upgrade(); }
+                            }
+                            if root.data.upgrade == "": Button {
+                                label: I18n.t("settings.upgrade");
+                                glyph: Glyph.import;
+                                enabled: false;
+                            }
 
                             Button {
                                 label: root.data.checking

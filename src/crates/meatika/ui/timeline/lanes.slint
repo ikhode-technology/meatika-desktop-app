@@ -282,7 +282,7 @@ component Clip inherits Rectangle {
     // renderer now, clips a rounded rect in place.) The GPU refuses
     // a texture past its limit - 8192 on the wgpu defaults - and the window
     // dies on the frame that draws it. The body and the filmstrip clip
-    // themselves (square, so a scissor and not a layer); the outline is
+    // themselves; the outline is
     // drawn over the children below, and a locked lane dims through the
     // scrim after it.
     border-radius: Theme.r;
@@ -294,6 +294,13 @@ component Clip inherits Rectangle {
         y: 0;
         width: parent.width;
         height: root.body-h;
+        // Round where the clip is: along the top, and at the foot too when
+        // no name strip is under it. Skia clips it in place, whatever the
+        // width.
+        border-top-left-radius: Theme.r;
+        border-top-right-radius: Theme.r;
+        border-bottom-left-radius: root.header-h > 0px ? 0px : Theme.r;
+        border-bottom-right-radius: root.header-h > 0px ? 0px : Theme.r;
         clip: true;
 
         // The audio envelope. The commands arrive normalised into a 1x1 box
@@ -605,7 +612,7 @@ component Clip inherits Rectangle {
         y: 0;
         width: parent.width;
         height: parent.height;
-        border-radius: Theme.r-sm;
+        border-radius: Theme.r;
         background: Theme.lane.with-alpha(0.45);
     }
 
@@ -1460,6 +1467,11 @@ export component Lanes inherits Rectangle {
     pure function row-y(row: int) -> length {
         return root.ruler-height + root.tracks[row].top - root.track-scroll;
     }
+    /// Where the lanes begin and end, as far as they show.
+    property <length> stack-top: Math.max(root.ruler-height, root.ruler-height - root.track-scroll);
+    property <length> stack-foot: root.tracks.length == 0 ? root.stack-top
+        : Math.clamp(root.row-y(root.tracks.length - 1) + root.tracks[root.tracks.length - 1].height,
+            root.ruler-height, Math.max(root.ruler-height, root.height));
 
     // The ruler's tick ladder, from Rust. Zero means unbound, which draws no
     // ticks rather than dividing by it.
@@ -1467,7 +1479,9 @@ export component Lanes inherits Rectangle {
     property <float> first-tick: root.tick > 0
         ? Math.ceil(root.scroll-left / root.tick) * root.tick : 0;
 
-    background: Theme.lane;
+    // The ground past the first lane and the last: darker than a lane, so
+    // each lane ends where it ends.
+    background: Theme.page;
     clip: true;
 
     // Two fingers pinched, or a trackpad's pinch: the zoom, through the
@@ -1565,6 +1579,16 @@ export component Lanes inherits Rectangle {
             }
         }
 
+        // The first lane's own top edge.
+        if root.tracks.length > 0: Rectangle {
+            y: root.row-y(0) - 1px;
+            height: 1px;
+            x: 0;
+            width: parent.width;
+            background: Theme.line;
+            visible: self.y >= root.ruler-height;
+        }
+
         // The grid: one rule per ruler tick, so a clip edge can be read
         // against the ruler without following it all the way up there. Same
         // ladder, same positions — they are the same `tick`.
@@ -1572,9 +1596,9 @@ export component Lanes inherits Rectangle {
             property <float> seconds: root.first-tick + step * root.tick;
 
             x: root.at(self.seconds);
-            y: root.ruler-height;
+            y: root.stack-top;
             width: 1px;
-            height: root.lanes-h;
+            height: Math.max(0px, root.stack-foot - root.stack-top);
             background: Theme.grid;
             // Nothing before the start of the cut: a centred view begins
             // half a screen before it, and that half is empty ground.
@@ -1791,9 +1815,12 @@ export component Lanes inherits Rectangle {
         // would sit there after the pointer had gone.
         if root.drop.active && landing.has-drag: Rectangle {
             x: root.at(root.drop.start);
-            y: root.row-y(root.drop.row) + 4px;
+            // On its lane, or just past it where a lane will be made.
+            property <length> own-h: root.drop.beyond == 0 ? root.tracks[root.drop.row].height : 38px;
+            y: root.row-y(root.drop.row) + 4px
+                + (root.drop.beyond < 0 ? -self.own-h : root.drop.beyond > 0 ? root.tracks[root.drop.row].height : 0px);
             width: Math.max(2px, root.drop.duration * root.px-per-second);
-            height: Math.max(2px, root.tracks[root.drop.row].height - 10px);
+            height: Math.max(2px, self.own-h - 10px);
             border-radius: Theme.r-sm;
             // Alpha in the paints, not `opacity`: it makes Slint flatten
             // this element into an offscreen layer (as a rounded `clip` did

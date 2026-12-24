@@ -1477,16 +1477,14 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                                       payload: SharedString,
                                       seconds: f32,
                                       y: f32| {
-        let row = state.row_at(y);
-        state.drop = state.plan(payload.as_str(), seconds, row);
+        state.drop = state.plan_at(payload.as_str(), seconds, y);
     }));
     editor.on_dropped(on_window!(|state,
                                   payload: SharedString,
                                   seconds: f32,
                                   y: f32| {
         state.drop = None;
-        let row = state.row_at(y);
-        if let Some(plan) = state.plan(payload.as_str(), seconds, row) {
+        if let Some(plan) = state.plan_at(payload.as_str(), seconds, y) {
             state.place(&plan);
         }
     }));
@@ -1823,9 +1821,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         list.on_query_changed(on_window!(|state, text: SharedString| {
             state.handle(Msg::Captions(M::Query(text.to_string())));
         }));
-        list.on_pick_nearest(on_window!(|state| {
-            state.handle(Msg::Captions(M::PickNearest));
-        }));
         {
             use crate::panes::transcript::TranscriptMsg as T;
             let page = app.global::<crate::ui::Transcript>();
@@ -1856,8 +1851,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                     to: f64::from(to),
                 })));
             }));
-            page.on_correct(on_window!(|state, index: i32, text: SharedString| {
-                state.handle(Msg::Captions(M::Transcript(T::Correct(index, text.to_string()))));
+            page.on_correct(on_window!(|state, text: SharedString| {
+                state.handle(Msg::Captions(M::Transcript(T::Correct(text.to_string()))));
             }));
             page.on_view_changed(on_window!(|state, view: i32| {
                 let view = crate::panes::transcript::View::at(view);
@@ -2965,6 +2960,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_settings_version_chosen(on_window!(|state, index: i32| {
         state.handle(Msg::Settings(SettingsMsg::VersionChosen(index)));
+    }));
+    app.on_settings_upgrade(on_window!(|state| {
+        state.handle(Msg::Settings(SettingsMsg::Upgrade));
     }));
     app.on_settings_install_version(on_window!(|state| {
         state.handle(Msg::Settings(SettingsMsg::InstallVersion));

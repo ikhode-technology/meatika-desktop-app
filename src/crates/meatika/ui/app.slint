@@ -74,6 +74,7 @@ import { PaneKind, Panes } from "workspace/pane-switcher.slint";
 import {
     ChipOption,
     NewProjectDialog,
+    ProjectMenu,
     RecentProjectData,
     StartData,
     StartScreen,
@@ -475,6 +476,7 @@ export component App inherits Window {
     callback settings-server-apply();
     callback settings-server-revert();
     callback settings-check-updates();
+    callback settings-upgrade();
     callback settings-version-chosen(index: int);
     callback settings-install-version();
     callback settings-install-cancel();
@@ -880,6 +882,9 @@ export component App inherits Window {
                         AiAgent.shown = false;
                         root.start-open-recent(path);
                     }
+                    project-menu(project, at-x, at-y) => {
+                        navmenu.show(project.path, project.missing, project.current && !root.on-start, at-x, at-y);
+                    }
                     account(at-x, at-y) => {
                         if (root.signed-in) {
                             // Over its row, as the menu turns back up near
@@ -1149,6 +1154,7 @@ export component App inherits Window {
         server-apply => { root.settings-server-apply(); }
         server-revert => { root.settings-server-revert(); }
         check-updates => { root.settings-check-updates(); }
+        upgrade => { root.settings-upgrade(); }
         version-chosen(index) => { root.settings-version-chosen(index); }
         install-version => { root.settings-install-version(); }
         install-cancel => { root.settings-install-cancel(); }
@@ -1405,6 +1411,15 @@ export component App inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
+    }
+
+    // A project's menu, from its row in the navigation.
+    navmenu := ProjectMenu {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        action(path, id) => { root.start-project-action(path, id); }
     }
 
     // Above the dialogs as well as the workspace. A PopupWindow is its own

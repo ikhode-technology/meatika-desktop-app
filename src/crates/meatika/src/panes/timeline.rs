@@ -18,6 +18,7 @@
 use std::collections::HashMap;
 
 use meatika_doc::commands::Command;
+use meatika_doc::model::LaneId;
 
 use crate::studio::Studio;
 use crate::ui::{TimelineTool, TrackSize};
@@ -104,6 +105,9 @@ pub struct TimelinePane {
     /// Hand tool: wheel and drag pan time instead of scrolling the stack.
     pub pan_mode: bool,
     pub lane_view: HashMap<String, LaneView>,
+    /// What each lane last held, true for pictures and false for sound
+    /// alone: how one emptied since keeps its tag.
+    pub held: std::cell::RefCell<HashMap<LaneId, bool>>,
     /// The lanes' width on screen, in logical pixels; zero until Slint has
     /// said, and then every clip is published.
     pub width: f32,
@@ -118,6 +122,7 @@ impl Default for TimelinePane {
             snap: true,
             pan_mode: false,
             lane_view: HashMap::new(),
+            held: Default::default(),
             width: 0.0,
         }
     }
@@ -203,6 +208,7 @@ impl TimelinePane {
             TimelineMsg::Reset => {
                 self.scroll_left = 0.0;
                 self.lane_view.clear();
+                self.held.borrow_mut().clear();
             }
         }
     }
