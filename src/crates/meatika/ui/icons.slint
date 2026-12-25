@@ -199,6 +199,8 @@ export enum Glyph {
     circle-play,
     bug,
     arrow-up-right,
+    /// send what is written: a prompt's go
+    arrow-up,
     /// two marks of other people's, filled, from Simple Icons (CC0): the
     /// repository's host and the community's chat
     github,
@@ -328,6 +330,12 @@ export component Icon inherits Rectangle {
             + " M14.12 3.88L16 2 M21 21a4 4 0 0 0 -3.81 -4 M21 5a4 4 0 0 1 -3.55 3.97"
             + " M22 13h-4 M3 21a4 4 0 0 1 3.81 -4 M3 5a4 4 0 0 0 3.55 3.97 M6 13H2"
             + " M8 2l1.88 1.88 M9 7.13V6a3 3 0 1 1 6 0v1.13";
+    }
+
+    // lucide/arrow-up
+    if root.glyph == Glyph.arrow-up: Stroked {
+        size: root.size; tint: root.tint; weight: root.weight;
+        commands: "M5 12l7-7 7 7 M12 19V5";
     }
 
     // lucide/arrow-up-right

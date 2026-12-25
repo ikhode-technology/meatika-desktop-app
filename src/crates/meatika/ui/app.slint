@@ -530,7 +530,12 @@ export component App inherits Window {
     in property <NewVoiceData> new-voice;
     callback new-voice-closed();
     callback new-voice-name-edited(name: string);
-    callback new-voice-description-edited(text: string);
+    callback new-voice-pick-source();
+    callback new-voice-record();
+    callback new-voice-record-stop();
+    callback new-voice-listen();
+    callback new-voice-clear();
+    callback new-voice-profile(row: int);
     callback new-voice-start-changed(seconds: float);
     callback new-voice-pick-picture();
     callback new-voice-save();
@@ -1212,7 +1217,12 @@ export component App inherits Window {
 
         closed => { root.new-voice-closed(); }
         name-edited(name) => { root.new-voice-name-edited(name); }
-        description-edited(text) => { root.new-voice-description-edited(text); }
+        pick-source => { root.new-voice-pick-source(); }
+        record => { root.new-voice-record(); }
+        record-stop => { root.new-voice-record-stop(); }
+        listen => { root.new-voice-listen(); }
+        clear => { root.new-voice-clear(); }
+        profile-picked(row) => { root.new-voice-profile(row); }
         start-changed(seconds) => { root.new-voice-start-changed(seconds); }
         pick-picture => { root.new-voice-pick-picture(); }
         save => { root.new-voice-save(); }

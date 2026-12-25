@@ -1854,6 +1854,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             page.on_correct(on_window!(|state, text: SharedString| {
                 state.handle(Msg::Captions(M::Transcript(T::Correct(text.to_string()))));
             }));
+            page.on_make(on_window!(|state| {
+                state.handle(Msg::Captions(M::BeginTrack));
+            }));
             page.on_view_changed(on_window!(|state, view: i32| {
                 let view = crate::panes::transcript::View::at(view);
                 state.handle(Msg::Captions(M::Transcript(T::View(view))));
@@ -2121,9 +2124,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         sounds.on_voice_remove(on_window!(|state, id: SharedString| {
             state.forget_voice(id.as_str());
         }));
-        // Import voice: a recording from the system's picker, sound or
-        // video, and the New voice sheet on the first one picked.
-        let import = || {
+        // Import voice and Add voice: the New voice sheet, and in it a
+        // recording from the system's picker, sound or video.
+        app.on_new_voice_pick_source(|| {
             host::pick_files_then(
                 i18n::t("voices.importVoice"),
                 Some((
@@ -2136,10 +2139,14 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                     }
                 },
             );
-        };
-        sounds.on_voice_import(import);
+        });
+        sounds.on_voice_import(on_window!(|state| {
+            state.handle(Msg::Speech(SpeechMsg::NewVoiceOpen));
+        }));
         let speech = app.global::<Speech>();
-        speech.on_clone_voice(import);
+        speech.on_clone_voice(on_window!(|state| {
+            state.handle(Msg::Speech(SpeechMsg::NewVoiceOpen));
+        }));
         speech.on_preview_voice(on_window!(|state, index: i32| {
             state.handle(Msg::Speech(SpeechMsg::PreviewVoice(index)));
         }));
@@ -2164,7 +2171,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             );
         });
     }
-    // The New voice sheet: the recording's name, a line about it, where
+    // The New voice sheet: its recording, picked or made, its name, where
     // in it the voice is kept from, a picture through the same picker as
     // Text to speech's, and the save.
     app.on_new_voice_closed(on_window!(|state| {
@@ -2173,10 +2180,20 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_new_voice_name_edited(on_window!(|state, name: SharedString| {
         state.handle(Msg::Speech(SpeechMsg::NewVoiceNameEdited(name.to_string())));
     }));
-    app.on_new_voice_description_edited(on_window!(|state, text: SharedString| {
-        state.handle(Msg::Speech(SpeechMsg::NewVoiceDescriptionEdited(
-            text.to_string(),
-        )));
+    app.on_new_voice_record(on_window!(|state| {
+        state.handle(Msg::Speech(SpeechMsg::NewVoiceRecord));
+    }));
+    app.on_new_voice_record_stop(on_window!(|state| {
+        state.handle(Msg::Speech(SpeechMsg::NewVoiceRecorded));
+    }));
+    app.on_new_voice_listen(on_window!(|state| {
+        state.handle(Msg::Speech(SpeechMsg::NewVoiceListen));
+    }));
+    app.on_new_voice_clear(on_window!(|state| {
+        state.handle(Msg::Speech(SpeechMsg::NewVoiceClear));
+    }));
+    app.on_new_voice_profile(on_window!(|state, row: i32| {
+        state.handle(Msg::Speech(SpeechMsg::NewVoiceProfile(row)));
     }));
     app.on_new_voice_start_changed(on_window!(|state, seconds: f32| {
         state.handle(Msg::Speech(SpeechMsg::NewVoiceStartChanged(seconds)));

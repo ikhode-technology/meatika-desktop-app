@@ -24,6 +24,7 @@ use meatika_core::Halt;
 use meatika_doc::commands::{Command, ItemPatch};
 use meatika_doc::model::{ItemId, Media, MediaId, MediaOrigin};
 use meatika_host::media::{self, MediaSummary};
+use meatika_host::record::{self, Microphone};
 use meatika_host::voices::{self, Heard, SavedVoice};
 
 use crate::doc_view::{self, Kind};
@@ -31,7 +32,7 @@ use meatika_speech::JobStage;
 use meatika_speech::tts::{
     CHATTERBOX_CLONE, Family, Reference, VoiceInfo, family_of, is_clone, voice_family,
 };
-use slint::SharedString;
+use slint::{ComponentHandle, SharedString};
 
 use crate::format::{WAVE_FLOOR, wave_path};
 use crate::host::{on_ui_in_project, spawn_long_in_project};
@@ -147,16 +148,26 @@ pub enum SpeechMsg {
     VoiceSaved(Box<Result<SavedVoice, String>>),
     /// A saved voice deleted, by its id.
     ForgetVoice(String),
-    /// A recording picked by the Voices shelf's Import voice: the New
-    /// voice sheet on it.
+    /// Add voice: the New voice sheet, with nothing in it yet.
+    NewVoiceOpen,
+    /// A recording picked for the New voice sheet.
     ImportVoice(PathBuf),
     /// The listen's worker is done: what it heard in that recording.
     VoiceHeard(PathBuf, Box<Result<Heard, String>>),
-    /// The New voice sheet's name, its description, and the seconds into
-    /// the recording its sample starts at.
+    /// The New voice sheet's name, and the seconds into the recording its
+    /// sample starts at.
     NewVoiceNameEdited(String),
-    NewVoiceDescriptionEdited(String),
     NewVoiceStartChanged(f32),
+    /// The sheet's microphone started, and stopped: what it heard is the
+    /// recording.
+    NewVoiceRecord,
+    NewVoiceRecorded,
+    /// The sheet's recording heard, or stopped; and let go of, for another.
+    NewVoiceListen,
+    NewVoiceClear,
+    /// One of the ready-made pictures, by its row of [`PROFILES`]; the one
+    /// already chosen, or -1, takes the picture off.
+    NewVoiceProfile(i32),
     /// A picture for the new voice, from the system's picker.
     NewVoicePicturePicked(PathBuf),
     /// Keep the new voice.
@@ -208,19 +219,89 @@ pub enum SpeechMsg {
     Finished(Box<Result<MediaSummary, Halt>>),
 }
 
-/// The Voices shelf's New voice sheet: a recording from the system's
-/// files, to be kept as a voice under a name, with a picture and a line
-/// about it when given them (#518). It opens on the file's name and, once
-/// the recording has been listened to, on the stretch of it most given to
-/// speech; see `voices::listen`.
+/// The pictures a voice can wear without one of the user's own: animals,
+/// then faces, in the order `VoiceProfiles.all` shows them. Drawn by
+/// scripts/voice_profiles.py.
+macro_rules! profiles {
+    ($($name:literal),* $(,)?) => {
+        [$(($name, include_bytes!(concat!("../../assets/voice-profiles/", $name, ".png")) as &[u8])),*]
+    };
+}
+const PROFILES: [(&str, &[u8]); 24] = profiles![
+    "cat", "dog", "panda", "fox", "bunny", "bear", "koala", "lion", "tiger", "penguin", "frog", "owl",
+    "face-01", "face-02", "face-03", "face-04", "face-05", "face-06", "face-07", "face-08", "face-09",
+    "face-10", "face-11", "face-12",
+];
+
+/// The least and the most the New voice sheet records, in seconds.
+const TAKE_SECONDS: (f64, f64) = (3.0, 30.0);
+
+/// The card the New voice sheet's recording is heard under.
+const TAKE_CARD: &str = "new-voice";
+
+/// The New voice sheet's picture.
+#[derive(Default, Clone, PartialEq)]
+enum Portrait {
+    /// None: the voice wears its initial.
+    #[default]
+    Initial,
+    /// A row of [`PROFILES`].
+    Profile(usize),
+    /// A file of the user's own, and the picture in it.
+    Own(PathBuf, slint::Image),
+}
+
+impl Portrait {
+    /// The file it is saved from; a ready-made one is written into
+    /// `folder` first.
+    fn file(&self, folder: &std::path::Path) -> Result<Option<PathBuf>, String> {
+        match self {
+            Portrait::Initial => Ok(None),
+            Portrait::Own(path, _) => Ok(Some(path.clone())),
+            Portrait::Profile(row) => {
+                let Some((name, bytes)) = PROFILES.get(*row) else {
+                    return Ok(None);
+                };
+                let path = folder.join(format!("{name}.png"));
+                std::fs::create_dir_all(folder)
+                    .and_then(|()| std::fs::write(&path, bytes))
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                Ok(Some(path))
+            }
+        }
+    }
+}
+
+/// Where the New voice sheet's microphone is.
+#[derive(Default)]
+enum Take {
+    #[default]
+    Off,
+    /// Being opened.
+    Opening,
+    /// Recording, with what feeds the meter.
+    On(Microphone, #[allow(dead_code)] slint::Timer),
+}
+
+/// The New voice sheet: a recording from the system's files or straight
+/// from the microphone, to be kept as a voice under a name, with a picture
+/// when given one (#518). Once the recording has been listened to it is on
+/// the stretch most given to speech; see `voices::listen`.
 #[derive(Default)]
 pub struct NewVoice {
     pub open: bool,
-    /// The recording picked.
-    source: PathBuf,
+    /// Counts sheets, so a microphone that opens after its sheet is gone
+    /// is closed again.
+    token: u32,
+    /// The recording, once there is one.
+    source: Option<PathBuf>,
+    /// It was recorded here, and goes with the sheet.
+    recorded: bool,
+    take: Take,
+    /// What went wrong last, or empty.
+    message: String,
     name: String,
-    description: String,
-    picture: Option<PathBuf>,
+    picture: Portrait,
     /// The recording's length, once it has been listened to; zero before.
     duration: f64,
     /// Seconds into the recording the kept sample starts at, and where
@@ -571,12 +652,47 @@ impl SpeechPane {
                     Err(error) => studio.notify(&error, true),
                 }
             }
-            SpeechMsg::ImportVoice(source) => self.import_voice(source),
+            SpeechMsg::NewVoiceOpen => {
+                if !self.new_voice.saving {
+                    self.close_new_voice(studio);
+                    self.new_voice.open = true;
+                }
+            }
+            SpeechMsg::ImportVoice(source) => {
+                if !self.new_voice.saving {
+                    self.drop_take(studio);
+                    self.hear_new(source, false);
+                }
+            }
+            SpeechMsg::NewVoiceRecord => self.record_new(studio),
+            SpeechMsg::NewVoiceRecorded => self.recorded_new(),
+            SpeechMsg::NewVoiceListen => {
+                if let Some(source) = self.new_voice.source.clone() {
+                    if studio.source.as_ref().is_some_and(|held| held.card == TAKE_CARD) {
+                        studio.source_toggle();
+                    } else {
+                        studio.preview_once(TAKE_CARD, &self.new_voice.name, &source);
+                    }
+                }
+            }
+            SpeechMsg::NewVoiceClear => {
+                if !self.new_voice.saving {
+                    self.drop_take(studio);
+                }
+            }
+            SpeechMsg::NewVoiceProfile(row) => {
+                let next = usize::try_from(row)
+                    .ok()
+                    .filter(|row| *row < PROFILES.len())
+                    .map_or(Portrait::Initial, Portrait::Profile);
+                let sheet = &mut self.new_voice;
+                sheet.picture = if sheet.picture == next { Portrait::Initial } else { next };
+            }
             SpeechMsg::VoiceHeard(source, heard) => {
                 // An answer about a recording the sheet has since let go
                 // of is not the sheet's.
                 let sheet = &mut self.new_voice;
-                if !sheet.open || sheet.source != source {
+                if !sheet.open || sheet.source.as_ref() != Some(&source) {
                     return;
                 }
                 sheet.listening = false;
@@ -586,16 +702,15 @@ impl SpeechPane {
                         sheet.start = heard.start;
                         sheet.found = heard.start;
                     }
-                    // Nothing to keep a voice from: the sheet goes, and
-                    // the notice says why.
+                    // Nothing to keep a voice from: another is asked for,
+                    // and the sheet says why.
                     Err(error) => {
-                        self.new_voice = NewVoice::default();
-                        studio.notify(&error, true);
+                        self.drop_take(studio);
+                        self.new_voice.message = error;
                     }
                 }
             }
             SpeechMsg::NewVoiceNameEdited(name) => self.new_voice.name = name,
-            SpeechMsg::NewVoiceDescriptionEdited(text) => self.new_voice.description = text,
             SpeechMsg::NewVoiceStartChanged(seconds) => {
                 let sheet = &mut self.new_voice;
                 // Held short of the end, as the speech sheet's start is,
@@ -606,25 +721,33 @@ impl SpeechPane {
                     sheet.found
                 }
             }
-            SpeechMsg::NewVoicePicturePicked(path) => self.new_voice.picture = Some(path),
+            SpeechMsg::NewVoicePicturePicked(path) => {
+                match slint::Image::load_from_path(&path) {
+                    Ok(image) => {
+                        self.new_voice.message.clear();
+                        self.new_voice.picture = Portrait::Own(path, image);
+                    }
+                    Err(_) => self.new_voice.message = t("voices.pictureUnread"),
+                }
+            }
             SpeechMsg::NewVoiceSave => self.save_new_voice(studio),
             SpeechMsg::NewVoiceSaved(result) => {
                 self.new_voice.saving = false;
                 match *result {
                     Ok(voice) => {
-                        self.new_voice = NewVoice::default();
+                        self.close_new_voice(studio);
                         // Cloned to be read in: it is the voice from here.
                         self.reload_saved(studio);
                         self.message.clear();
                         self.choose(VoiceChoice::Saved(voice.id.clone()), studio);
                         studio.notify(&tf("voices.saved", &[&voice.name]), false);
                     }
-                    Err(error) => studio.notify(&error, true),
+                    Err(error) => self.new_voice.message = error,
                 }
             }
             SpeechMsg::NewVoiceClose => {
                 if !self.new_voice.saving {
-                    self.new_voice = NewVoice::default();
+                    self.close_new_voice(studio);
                 }
             }
             SpeechMsg::ClearStyle => self.style = None,
@@ -701,13 +824,13 @@ impl SpeechPane {
                 match result {
                     Ok(number) => {
                         let name = self.new_voice.name.trim().to_owned();
-                        self.new_voice = NewVoice::default();
+                        self.close_new_voice(studio);
                         self.voice = self.voice_row(Some(number));
                         self.saved_voice = None;
                         self.use_sample = false;
                         studio.notify(&tf("voices.saved", &[&name]), false);
                     }
-                    Err(error) => studio.notify(&error, true),
+                    Err(error) => self.new_voice.message = error,
                 }
             }
             SpeechMsg::ModelChanged(index) => {
@@ -1724,24 +1847,125 @@ impl SpeechPane {
         );
     }
 
-    /// The New voice sheet on a recording just picked: named for its file,
-    /// and listened to on a worker for where its voice is, the start held
-    /// until that is known. A save under way keeps the sheet it is saving.
-    fn import_voice(&mut self, source: PathBuf) {
-        if self.new_voice.saving {
-            return;
-        }
-        let name = source
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_default();
+    /// Puts the New voice sheet away, with what it recorded and anything
+    /// one left behind by a run that did not end well.
+    fn close_new_voice(&mut self, studio: &mut Studio) {
+        self.drop_take(studio);
+        let _ = std::fs::remove_dir_all(takes_dir(studio));
         self.new_voice = NewVoice {
-            open: true,
-            source: source.clone(),
-            name,
-            listening: true,
+            token: self.new_voice.token.wrapping_add(1),
             ..NewVoice::default()
         };
+    }
+
+    /// Lets go of the sheet's recording: silenced if it is being heard,
+    /// and deleted if it was made here. One being made is stopped.
+    fn drop_take(&mut self, studio: &mut Studio) {
+        if studio.source.as_ref().is_some_and(|held| held.card == TAKE_CARD) {
+            studio.close_source();
+        }
+        let sheet = &mut self.new_voice;
+        sheet.token = sheet.token.wrapping_add(1);
+        if let Take::On(mic, _) = std::mem::take(&mut sheet.take)
+            && let Ok(take) = mic.end()
+        {
+            let _ = std::fs::remove_file(take.path);
+        }
+        if let Some(source) = sheet.source.take()
+            && sheet.recorded
+        {
+            let _ = std::fs::remove_file(source);
+        }
+        sheet.recorded = false;
+        sheet.listening = false;
+        sheet.message.clear();
+        (sheet.duration, sheet.start, sheet.found) = (0.0, 0.0, 0.0);
+    }
+
+    /// Opens the microphone, the one voiceovers are recorded with, and
+    /// records from it for the sheet until it is stopped.
+    fn record_new(&mut self, studio: &mut Studio) {
+        if self.new_voice.saving || !matches!(self.new_voice.take, Take::Off) {
+            return;
+        }
+        self.drop_take(studio);
+        studio.pause();
+        studio.close_source();
+        self.new_voice.take = Take::Opening;
+        let token = self.new_voice.token;
+        let wanted = studio.prefs.voiceover.device.clone();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis());
+        let path = takes_dir(studio).join(format!("take-{stamp}.wav"));
+        crate::host::spawn_long(
+            move || {
+                let mic = Microphone::open(wanted.as_deref())?;
+                mic.begin(path)?;
+                Ok::<_, String>(mic)
+            },
+            move |studio, _, _, opened| {
+                let sheet = &mut studio.speech.new_voice;
+                if !sheet.open || sheet.token != token {
+                    // Dropped here: the device closes again.
+                    if let Ok(mic) = opened
+                        && let Ok(take) = mic.end()
+                    {
+                        let _ = std::fs::remove_file(take.path);
+                    }
+                    return;
+                }
+                match opened {
+                    Ok(mic) => sheet.take = Take::On(mic, take_meter()),
+                    Err(error) => {
+                        log::warn!("voice: wanted a microphone for a new voice: {error}");
+                        sheet.take = Take::Off;
+                        sheet.message = tf("voiceover.failed", &[&error]);
+                    }
+                }
+            },
+        );
+    }
+
+    /// Stops the sheet's microphone; what it heard is the recording, when
+    /// it heard enough to tell a voice from.
+    fn recorded_new(&mut self) {
+        let sheet = &mut self.new_voice;
+        let Take::On(mic, _) = std::mem::take(&mut sheet.take) else {
+            return;
+        };
+        let heard = mic.heard();
+        let failed = mic.failed();
+        match mic.end() {
+            Ok(take) if take.seconds < TAKE_SECONDS.0 || !heard => {
+                let _ = std::fs::remove_file(&take.path);
+                sheet.message = match failed {
+                    Some(error) => tf("voiceover.failed", &[&error]),
+                    None if heard => t("voices.takeTooShort"),
+                    None => t("voices.takeSilent"),
+                };
+            }
+            Ok(take) => self.hear_new(take.path, true),
+            Err(error) => sheet.message = tf("voiceover.failed", &[&error]),
+        }
+    }
+
+    /// The New voice sheet on `source`, `recorded` in it or picked: listened
+    /// to on a worker for where its voice is, the start held until that is
+    /// known. A sheet with no name yet takes a picked file's.
+    fn hear_new(&mut self, source: PathBuf, recorded: bool) {
+        let sheet = &mut self.new_voice;
+        sheet.open = true;
+        sheet.message.clear();
+        if sheet.name.trim().is_empty() && !recorded {
+            sheet.name = source
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default();
+        }
+        sheet.source = Some(source.clone());
+        sheet.recorded = recorded;
+        sheet.listening = true;
         crate::host::spawn_long(
             move || {
                 let heard = voices::listen(&source);
@@ -1755,18 +1979,26 @@ impl SpeechPane {
 
     /// Keeps the New voice sheet's recording as a voice, on a worker: the
     /// few seconds from where the sheet's start is, under its name, with
-    /// its picture and its description.
+    /// its picture.
     fn save_new_voice(&mut self, studio: &Studio) {
         let sheet = &mut self.new_voice;
         let name = sheet.name.trim().to_owned();
         if name.is_empty() || sheet.listening || sheet.saving {
             return;
         }
+        let Some(source) = sheet.source.clone() else {
+            return;
+        };
         let dir = voices::dir_in(&studio.host.dirs);
-        let source = sheet.source.clone();
         let start = sheet.start;
-        let picture = sheet.picture.clone();
-        let description = sheet.description.clone();
+        let picture = match sheet.picture.file(&takes_dir(studio)) {
+            Ok(picture) => picture,
+            Err(error) => {
+                sheet.message = error;
+                return;
+            }
+        };
+        sheet.message.clear();
         sheet.saving = true;
         if self.clones_online() {
             // The same seconds, cut out beside the account's things and
@@ -1801,7 +2033,7 @@ impl SpeechPane {
                     &source,
                     start,
                     picture.as_deref(),
-                    Some(&description),
+                    None,
                 )
             },
             |studio, _, _, result| {
@@ -1813,22 +2045,33 @@ impl SpeechPane {
     /// The New voice sheet as Slint shows it.
     pub fn new_voice_data(&self) -> NewVoiceData {
         let sheet = &self.new_voice;
-        let file_name = |path: &std::path::Path| {
-            path.file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        };
         NewVoiceData {
             open: sheet.open,
-            source: file_name(&sheet.source).into(),
+            source: match &sheet.source {
+                Some(_) if sheet.recorded => t("voices.yourRecording"),
+                Some(path) => path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                None => String::new(),
+            }
+            .into(),
+            take: match sheet.take {
+                Take::Off => 0,
+                Take::Opening => 1,
+                Take::On(..) => 2,
+            },
+            message: sheet.message.as_str().into(),
             name: sheet.name.as_str().into(),
-            description: sheet.description.as_str().into(),
-            picture: sheet
-                .picture
-                .as_deref()
-                .map(file_name)
-                .unwrap_or_default()
-                .into(),
+            profile: match sheet.picture {
+                Portrait::Profile(row) => row as i32,
+                _ => -1,
+            },
+            pictured: matches!(sheet.picture, Portrait::Own(..)),
+            picture: match &sheet.picture {
+                Portrait::Own(_, image) => image.clone(),
+                _ => slint::Image::default(),
+            },
             duration: sheet.duration as f32,
             start: sheet.start as f32,
             found: sheet.found as f32,
@@ -1837,6 +2080,47 @@ impl SpeechPane {
             online: self.clones_online(),
         }
     }
+}
+
+/// Where the New voice sheet keeps its recording and its picture until they
+/// are a voice. Nothing else is kept there.
+fn takes_dir(studio: &Studio) -> PathBuf {
+    studio.host.dirs.data.join("voice-takes")
+}
+
+/// Feeds the New voice sheet's meter and clock while it records, and stops
+/// it at the most it takes or when the microphone goes. Straight to the
+/// window, as the voiceover's: a reading is not a publish of all of it.
+fn take_meter() -> slint::Timer {
+    let timer = slint::Timer::default();
+    let mut shown = 0.0f32;
+    let mut done = false;
+    timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(50),
+        move || {
+            crate::host::Shell::with(|shell, app| {
+                // Under a handler that holds the studio, a beat is skipped.
+                let Ok(studio) = shell.studio.try_borrow() else {
+                    return;
+                };
+                let Take::On(mic, _) = &studio.speech.new_voice.take else {
+                    return;
+                };
+                shown = record::meter_position(mic.level().peak).max(shown * 0.8);
+                let speech = app.global::<crate::ui::Speech>();
+                speech.set_take_level(shown);
+                speech.set_take_seconds(mic.seconds() as f32);
+                if !done && (mic.seconds() >= TAKE_SECONDS.1 || mic.failed().is_some()) {
+                    done = true;
+                    crate::host::on_ui(|studio, _, _| {
+                        studio.handle(Msg::Speech(SpeechMsg::NewVoiceRecorded));
+                    });
+                }
+            });
+        },
+    );
+    timer
 }
 
 impl SpeechPane {
@@ -1993,6 +2277,25 @@ pub(crate) fn avatar_hue(name: &str) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_ready_made_pictures_are_the_ones_shown() {
+        let window = include_str!("../../ui/dialogs/new-voice.slint");
+        let shown: Vec<&str> = window
+            .split("voice-profiles/")
+            .skip(1)
+            .filter_map(|rest| rest.split(".png").next())
+            .collect();
+        let kept: Vec<&str> = super::PROFILES.iter().map(|(name, _)| *name).collect();
+        assert_eq!(shown, kept);
+        let folder = std::env::temp_dir().join(format!("meatika-profiles-{}", std::process::id()));
+        for row in 0..kept.len() {
+            let file = super::Portrait::Profile(row).file(&folder).unwrap().unwrap();
+            assert!(slint::Image::load_from_path(&file).is_ok_and(|image| image.size().width == 192));
+        }
+        assert_eq!(super::Portrait::Initial.file(&folder), Ok(None));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     use super::{after_speech, avatar_hue, avatar_letter, insert_tag, language_for_locale, voice_label};
 
     /// An avatar is the first letter of the first name, in a colour the

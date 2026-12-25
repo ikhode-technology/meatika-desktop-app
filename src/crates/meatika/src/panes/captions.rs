@@ -78,6 +78,9 @@ pub enum CaptionsMsg {
     LanguageChanged(i32),
     /// Run the pass the sheet describes.
     Begin,
+    /// Captions of the track the Captions page shows, in place of any it
+    /// has.
+    BeginTrack,
     Cancel,
     /// The transcriber's worker reporting the stage it is in.
     Progress(JobStage),
@@ -673,8 +676,10 @@ impl CaptionsPane {
             }
             CaptionsMsg::OpenOnClip(id) => {
                 self.open_on(studio, Some(id), true);
-                // Asked for on a clip, captions are to be made of it.
-                self.transcript.view.set(Some(crate::panes::transcript::View::Styles));
+                // Asked for on a clip, captions are to be made of its track.
+                if let Some(id) = &self.clip {
+                    self.transcript.show_track_of(studio, id);
+                }
                 self.show_in_library(studio);
             }
             CaptionsMsg::Close => self.open = false,
@@ -726,7 +731,20 @@ impl CaptionsPane {
                 self.message.clear();
             }
             CaptionsMsg::TextEdited(text) => self.text = text,
-            CaptionsMsg::ModelChanged(index) => self.model = index.max(0) as usize,
+            CaptionsMsg::ModelChanged(index) => {
+                self.model = index.max(0) as usize;
+                // The one in use from here on, as Settings has it.
+                let id = installed(&studio.settings.transcribers)
+                    .get(self.model)
+                    .map(|model| model.id.clone());
+                if let Some(id) = id {
+                    for model in &mut studio.settings.transcribers {
+                        model.active = model.id == id;
+                    }
+                    studio.prefs.transcriber_model = Some(id);
+                    studio.prefs.save(&studio.host.dirs);
+                }
+            }
             CaptionsMsg::LanguageChanged(index) => {
                 self.language = language_at(index);
                 studio.prefs.caption_language = self.language.clone();
@@ -738,6 +756,11 @@ impl CaptionsPane {
                 } else {
                     self.run_script(studio);
                 }
+            }
+            CaptionsMsg::BeginTrack => {
+                self.from_voice = true;
+                let clips = self.transcript.clips(studio);
+                self.run_queue(studio, clips.into());
             }
             CaptionsMsg::Cancel => {
                 studio.host.transcriber.cancel();

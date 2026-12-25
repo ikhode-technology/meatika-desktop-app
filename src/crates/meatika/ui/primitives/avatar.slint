@@ -50,12 +50,14 @@ export global AvatarPalette {
 export component Avatar inherits Rectangle {
     in property <AvatarData> data;
     in property <length> size: 18px;
+    /// Its corners: round, or less for a tile.
+    in property <length> radius: root.size / 2;
 
     property <bool> hued: root.data.hue >= 0 && root.data.hue < AvatarPalette.grounds.length;
 
     width: root.size;
     height: root.size;
-    border-radius: root.size / 2;
+    border-radius: root.radius;
     clip: true;
     background: root.hued ? AvatarPalette.grounds[root.data.hue] : Theme.field-active;
 

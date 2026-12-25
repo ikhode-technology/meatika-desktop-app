@@ -15,6 +15,7 @@ import { Button } from "../primitives/modal.slint";
 import { NumberField } from "../primitives/number-field.slint";
 import { IconButton } from "../primitives/panel.slint";
 import { PaneScroll } from "pane.slint";
+import { CaptionStylePicker } from "../dialogs/captions.slint";
 
 export struct TranscriptWord {
     /// Its place among every word.
@@ -85,6 +86,9 @@ export global Transcript {
     /// The words chosen written this way.
     callback correct(text: string);
     callback view-changed(view: int);
+    /// Captions made of what is said on the track shown, in place of any
+    /// it has.
+    callback make();
 }
 
 /// A word in the toolbar that opens a list or a card under it.
@@ -467,11 +471,13 @@ export component TranscriptPage inherits Rectangle {
                 clicked => { track-list.show(); }
             }
             view := ToolWord {
+                visible: Transcript.ready;
                 text: Transcript.by-caption ? I18n.t("transcript.captionView") : I18n.t("transcript.paragraphView");
                 clicked => { view-list.show(); }
             }
             Rectangle { horizontal-stretch: 1; }
             pauses := ToolWord {
+                visible: Transcript.ready;
                 glyph: Glyph.clock;
                 text: root.width < 285px ? "" : I18n.t("transcript.pauses");
                 opens: false;
@@ -479,28 +485,47 @@ export component TranscriptPage inherits Rectangle {
             }
         }
 
-        if !Transcript.ready: Rectangle {
+        // No words on this track yet: said, over the styles they can be
+        // made in.
+        if !Transcript.ready: PaneScroll {
             vertical-stretch: 1;
             VerticalLayout {
-                x: 24px;
-                width: parent.width - 48px;
-                y: (parent.height - self.preferred-height) / 2;
-                height: self.preferred-height;
-                spacing: 6px;
-                Text {
-                    text: I18n.t("transcript.none");
-                    color: Theme.fg;
-                    font-size: Theme.fs-lg;
-                    font-weight: Theme.weight-title;
-                    horizontal-alignment: center;
+                padding: 12px;
+                padding-top: 2px;
+                spacing: 14px;
+                Rectangle {
+                    border-radius: Theme.r;
+                    background: Theme.field;
+                    HorizontalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon { glyph: Glyph.captions; size: 18px; tint: Theme.fg-muted; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            Text {
+                                text: Transcript.track >= 0
+                                    ? I18n.t1("transcript.noneOn", Transcript.tracks[Transcript.track])
+                                    : I18n.t("transcript.none");
+                                color: Theme.fg;
+                                font-size: Theme.fs;
+                                font-weight: Theme.weight-title;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: Transcript.track >= 0 ? I18n.t("transcript.makeHint")
+                                    : I18n.t("transcript.addSound");
+                                color: Theme.fg-muted;
+                                font-size: Theme.fs-sm;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
                 }
-                Text {
-                    text: I18n.t("transcript.noneHint");
-                    color: Theme.fg-muted;
-                    font-size: Theme.fs-prose;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                }
+                CaptionStylePicker { with-reach: false; }
             }
         }
 

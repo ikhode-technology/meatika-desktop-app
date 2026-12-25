@@ -15,6 +15,7 @@ import { IconButton } from "../primitives/panel.slint";
 import { SourcePreview } from "../workspace/source-preview.slint";
 import { Wave } from "../primitives/wave.slint";
 import { Fmt } from "../util.slint";
+import { Tip } from "../primitives/tooltip.slint";
 
 // Text to speech: what the tray's Speak tool and File › Text to speech open.
 //
@@ -28,8 +29,8 @@ import { Fmt } from "../util.slint";
 // sample voice instead of its stock one: a section of its own, switched on at its header, offering the bin's recordings by their
 // waveforms and how far into the chosen one the speaking starts. Opened
 // from a title the script is the title's words; opened from the menu it is
-// whatever you type. The voice is on top and scrolls; the script and the
-// Generate button stay at the foot. What is read lands on the timeline by
+// whatever you type. The voice is on top and scrolls; the script, with who
+// says it and the button that does, stays at the foot. What is read lands on the timeline by
 // itself, on a sound lane, and in the bin with everything else.
 //
 // On a desk it is a pane of the dock, like Keyframes: it sits beside the
@@ -294,11 +295,13 @@ export global Speech {
     callback captioned-changed(on: bool);
     /// Settings, on the page voice models are downloaded from.
     callback open-settings();
+    /// The New voice sheet's microphone: how loud, 0..1, and how long.
+    in property <float> take-level;
+    in property <float> take-seconds;
     /// Which voices are the user's own, and the card each is heard under.
     in property <[bool]> voice-mine;
     in property <[string]> voice-cards;
-    /// A recording picked to clone a voice from, as the website's Add your
-    /// voice does.
+    /// The New voice sheet, as the website's Add voice.
     callback clone-voice();
     /// A row's voice heard, or stopped.
     callback preview-voice(index: int);
@@ -348,17 +351,18 @@ component VoiceListRow inherits Rectangle {
     }
 
     Avatar {
-        x: 8px;
-        y: 7px;
-        size: 34px;
+        x: 7px;
+        y: 6px;
+        size: 36px;
+        radius: 10px;
         data: root.avatar;
     }
     Rectangle {
-        x: 8px;
-        y: 7px;
-        width: 34px;
-        height: 34px;
-        border-radius: 17px;
+        x: 7px;
+        y: 6px;
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
         background: #000000a0;
         visible: root.lit || root.playing || root.loading;
         Icon {
@@ -383,7 +387,7 @@ component VoiceListRow inherits Rectangle {
     if !root.renaming: VerticalLayout {
         x: 52px;
         y: 0;
-        width: root.width - 52px - (root.mine ? 62px : 30px);
+        width: root.width - 52px - (root.mine ? 64px : 34px);
         height: 48px;
         alignment: center;
         Text {
@@ -441,12 +445,23 @@ component VoiceListRow inherits Rectangle {
         }
     }
 
-    if root.chosen && !root.renaming: Icon {
-        x: root.width - (root.mine ? 56px : 26px);
-        y: 17px;
-        glyph: Glyph.check;
-        size: 14px;
-        tint: Theme.accent;
+    // One of them is chosen, as a radio's: a ring, and a tick in the one.
+    if !root.renaming: Rectangle {
+        x: root.width - (root.mine ? 58px : 28px);
+        y: 15px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        border-width: root.chosen ? 0px : 1px;
+        border-color: Theme.line-strong;
+        background: root.chosen ? Theme.accent : Colors.transparent;
+        if root.chosen: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            glyph: Glyph.check;
+            size: 11px;
+            tint: Theme.on-accent;
+        }
     }
     if root.mine && !root.renaming: IconButton {
         x: root.width - self.width - 6px;
@@ -494,8 +509,8 @@ component VoiceListRow inherits Rectangle {
 }
 
 /// The voices as the website has them: the user's own on one tab and the
-/// library on the other, each with its count, a search, and Clone voice
-/// always in reach.
+/// library on the other, each with its count, and a search once there are
+/// too many to see at once.
 component VoiceList inherits VerticalLayout {
     in property <int> current;
     in property <bool> enabled: true;
@@ -505,6 +520,9 @@ component VoiceList inherits VerticalLayout {
     /// 0 the user's own, 1 the library.
     property <int> tab: 1;
     property <int> open-row: -1;
+    /// Counted up to show the tab the chosen voice is on.
+    in property <int> reveal;
+    changed reveal => { root.tab = root.current-mine ? 0 : 1; root.query = ""; }
     property <int> own: Speech.data.own-count;
     property <int> library: Speech.voices.length - root.own;
     property <bool> current-mine: root.current >= 0 && root.current < Speech.voice-mine.length
@@ -527,20 +545,10 @@ component VoiceList inherits VerticalLayout {
         changed(index) => { root.tab = index; root.open-row = -1; }
     }
 
-    HorizontalLayout {
-        spacing: 6px;
-        Field {
-            value: root.query;
-            placeholder: I18n.t("speech.searchVoices");
-            edited(text) => { root.query = text; }
-        }
-        Button {
-            label: I18n.t("speech.cloneVoice");
-            glyph: Glyph.mic;
-            primary: root.tab == 0 && root.own == 0;
-            enabled: root.enabled;
-            clicked => { Speech.clone-voice(); }
-        }
+    if root.query != "" || (root.tab == 0 ? root.own : root.library) > 8: Field {
+        value: root.query;
+        placeholder: I18n.t("speech.searchVoices");
+        edited(text) => { root.query = text; }
     }
 
     if root.tab == 0 && root.own == 0: VerticalLayout {
@@ -564,6 +572,17 @@ component VoiceList inherits VerticalLayout {
             font-size: Theme.fs-sm;
             horizontal-alignment: center;
             wrap: word-wrap;
+        }
+        Rectangle { height: 4px; }
+        HorizontalLayout {
+            alignment: center;
+            Button {
+                label: I18n.t("speech.addVoice");
+                glyph: Glyph.plus;
+                primary: true;
+                enabled: root.enabled;
+                clicked => { Speech.clone-voice(); }
+            }
         }
     }
 
@@ -638,6 +657,10 @@ export component SpeechForm inherits VerticalLayout {
     /// There is a voice to read with: a sample, or a named one on the list.
     property <bool> has-voice: root.data.use-sample || root.data.voice-count > 0;
 
+    property <int> reveal;
+    property <int> voice: root.data.voice;
+    property <bool> named: root.data.ready && !root.data.use-sample && root.voice >= 0 && root.voice < Speech.voices.length;
+
     /// Seconds since the run began; the reference beside the bar.
     property <int> elapsed;
     changed running => { root.elapsed = 0; }
@@ -655,10 +678,48 @@ export component SpeechForm inherits VerticalLayout {
     PaneScroll {
         vertical-stretch: 1;
 
-        DialogSection {
-            first: true;
-            title: I18n.t("speech.chooseVoice");
-            foot: 6px;
+        HorizontalLayout {
+            padding: 14px;
+            padding-top: 12px;
+            padding-bottom: 0px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 9px;
+                    background: Theme.accent-soft;
+                    Text {
+                        text: "1";
+                        color: Theme.accent;
+                        font-size: Theme.fs-sm;
+                        font-weight: 700;
+                    }
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: I18n.t("speech.chooseVoice");
+                color: Theme.fg;
+                font-size: Theme.fs-lg;
+                font-weight: Theme.weight-title;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Button {
+                label: I18n.t("speech.addVoice");
+                glyph: Glyph.plus;
+                enabled: !root.running;
+                clicked => { Speech.clone-voice(); }
+            }
+        }
+
+        VerticalLayout {
+            padding: 14px;
+            padding-top: 10px;
+            padding-bottom: 6px;
+            spacing: 6px;
 
             // The model first: it decides which voices there are and which
             // of the dials below are shown.
@@ -765,6 +826,7 @@ export component SpeechForm inherits VerticalLayout {
             if root.data.ready && !root.data.use-sample: VoiceList {
                 current: root.data.voice-count > 0 ? root.data.voice : -1;
                 enabled: !root.running;
+                reveal: root.reveal;
                 picked(index) => { Speech.voice-changed(index); }
             }
         }
@@ -896,99 +958,6 @@ export component SpeechForm inherits VerticalLayout {
             }
         }
 
-        script-box := ResizeBox {
-            // A short pane leaves the room to the voices.
-            box-height: root.fill-height < 420px ? 56px : 88px;
-            max-box: 320px;
-            content-height: script.preferred-height;
-            focused: script.has-focus;
-            ground: Theme.field;
-
-            script := TextInput {
-                x: 0;
-                y: script-box.pad-y;
-                width: script-box.view-width;
-                height: Math.max(self.preferred-height, script-box.view-height);
-                cursor-position-changed(at) => { script-box.reveal(at.y, self.font-size * 1.4); }
-                text <=> root.draft;
-                enabled: !root.running;
-                color: Theme.fg;
-                font-size: Theme.fs-lg;
-                single-line: false;
-                wrap: word-wrap;
-                selection-background-color: Theme.accent;
-                selection-foreground-color: Theme.on-accent;
-                changed has-focus => { root.typing = self.has-focus; }
-                edited => { Speech.text-edited(self.text); }
-                key-pressed(event) => {
-                    // Enter is a new line, as in any box of text; with Ctrl
-                    // or Cmd it generates.
-                    if (event.text == Key.Return && event.modifiers.control) {
-                        if (root.can-read) {
-                            Speech.begin();
-                        }
-                        return accept;
-                    }
-                    // Home and End are unbound in Slint on macOS and
-                    // would walk up to the window's playhead shortcuts.
-                    if (event.text == Key.Home) {
-                        self.set-selection-offsets(0, 0);
-                        return accept;
-                    }
-                    if (event.text == Key.End) {
-                        self.set-selection-offsets(1000000000, 1000000000);
-                        return accept;
-                    }
-                    return reject;
-                }
-            }
-
-            if root.draft == "" && !script.has-focus: Text {
-                x: 0;
-                y: script-box.pad-y;
-                width: script-box.view-width;
-                text: I18n.t("speech.typeNarrationReadAloud");
-                color: Theme.fg-dim;
-                font-size: Theme.fs-lg;
-                wrap: word-wrap;
-            }
-        }
-
-        if !root.running: HorizontalLayout {
-            spacing: 8px;
-            Text {
-                text: I18n.t("speech.addCaptionsToo");
-                color: Theme.fg;
-                font-size: Theme.fs;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            VerticalLayout {
-                alignment: center;
-                Switch {
-                    checked: root.data.captioned;
-                    toggled(on) => { Speech.captioned-changed(on); }
-                }
-            }
-            Text {
-                horizontal-stretch: 1;
-                min-width: 0px;
-                text: root.draft == "" ? "" : root.data.estimate;
-                color: Theme.fg-dim;
-                font-size: Theme.fs-sm;
-                horizontal-alignment: right;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            Text {
-                text: "\{root.draft.character-count}/\{root.limit}";
-                color: root.draft.character-count > root.limit ? Theme.danger : Theme.fg-dim;
-                font-family: Theme.font-technical;
-                font-size: Theme.fs-sm;
-                vertical-alignment: center;
-            }
-        }
-
         if root.running: row := HorizontalLayout {
             spacing: 8px;
             // The time left, once the work has been timed: counted down
@@ -1028,21 +997,195 @@ export component SpeechForm inherits VerticalLayout {
             }
         }
 
-        if !root.running: Button {
-            label: I18n.t("speech.generateSpeech");
-            glyph: Glyph.waveform;
-            primary: true;
-            large: true;
-            block: true;
-            enabled: root.can-read;
-            clicked => { Speech.begin(); }
+        // The prompt: the words, and under them in the same box who says
+        // them and the button that does it.
+        prompt := Rectangle {
+            border-radius: Theme.r-lg;
+            background: Theme.field;
+            border-width: 1px;
+            border-color: script.has-focus ? Theme.accent : Theme.line-strong;
+            animate border-color { duration: 100ms; easing: ease-out; }
+
+            VerticalLayout {
+                padding: 1px;
+                script-box := ResizeBox {
+                    // A short pane leaves the room to the voices.
+                    box-height: root.fill-height < 420px ? 48px : 76px;
+                    min-box: 48px;
+                    max-box: 320px;
+                    content-height: script.preferred-height;
+                    ground: Colors.transparent;
+                    border-width: 0px;
+                    pad-x: 12px;
+                    pad-y: 10px;
+
+                    script := TextInput {
+                        x: 0;
+                        y: script-box.pad-y;
+                        width: script-box.view-width;
+                        height: Math.max(self.preferred-height, script-box.view-height);
+                        cursor-position-changed(at) => { script-box.reveal(at.y, self.font-size * 1.4); }
+                        text <=> root.draft;
+                        enabled: !root.running;
+                        color: Theme.fg;
+                        font-size: Theme.fs-lg;
+                        single-line: false;
+                        wrap: word-wrap;
+                        selection-background-color: Theme.accent;
+                        selection-foreground-color: Theme.on-accent;
+                        changed has-focus => { root.typing = self.has-focus; }
+                        edited => { Speech.text-edited(self.text); }
+                        key-pressed(event) => {
+                            // Enter generates, as in the website's box, and
+                            // with Shift it is a new line.
+                            if (event.text == Key.Return && !event.modifiers.shift) {
+                                if (root.can-read) {
+                                    Speech.begin();
+                                }
+                                return accept;
+                            }
+                            // Home and End are unbound in Slint on macOS and
+                            // would walk up to the window's playhead shortcuts.
+                            if (event.text == Key.Home) {
+                                self.set-selection-offsets(0, 0);
+                                return accept;
+                            }
+                            if (event.text == Key.End) {
+                                self.set-selection-offsets(1000000000, 1000000000);
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+
+                    if root.draft == "" && !script.has-focus: Text {
+                        x: 0;
+                        y: script-box.pad-y;
+                        width: script-box.view-width;
+                        text: I18n.t("speech.typeNarrationReadAloud");
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-lg;
+                        wrap: word-wrap;
+                    }
+                }
+
+                HorizontalLayout {
+                    padding: 8px;
+                    padding-top: 4px;
+                    spacing: 8px;
+
+                    // Who says it: a press shows them on the list.
+                    who := Rectangle {
+                        height: 32px;
+                        horizontal-stretch: 0;
+                        max-width: Math.min(190px, 66px + who-name.preferred-width);
+                        border-radius: 16px;
+                        background: chip.has-hover ? Theme.field-active : Theme.field-hover;
+                        visible: root.named;
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 12px;
+                            spacing: 7px;
+                            VerticalLayout {
+                                alignment: center;
+                                Avatar {
+                                    size: 22px;
+                                    radius: 7px;
+                                    data: root.named && root.voice < Speech.voice-avatars.length
+                                        ? Speech.voice-avatars[root.voice] : { letter: "", hue: -1 };
+                                }
+                            }
+                            who-name := Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: root.named ? Speech.voices[root.voice] : "";
+                                color: Theme.fg;
+                                font-size: Theme.fs;
+                                font-weight: Theme.weight-title;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Icon { glyph: Glyph.chevron-down; size: 11px; tint: Theme.fg-muted; }
+                            }
+                        }
+                        chip := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.reveal += 1; }
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    go := Rectangle {
+                        width: 32px;
+                        height: 32px;
+                        border-radius: 16px;
+                        property <bool> able: root.running || root.can-read;
+                        background: root.running ? (press.has-hover ? Theme.field-active : Theme.field-hover)
+                            : go.able && press.has-hover ? Theme.accent-hover : Theme.accent;
+                        opacity: go.able ? 1 : 0.4;
+                        accessible-role: button;
+                        accessible-label: root.running ? I18n.t("common.cancel") : I18n.t("speech.generateSpeech");
+                        accessible-enabled: go.able;
+                        accessible-action-default => { press.clicked(); }
+                        Icon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            glyph: root.running ? Glyph.stop : Glyph.arrow-up;
+                            size: 16px;
+                            tint: root.running ? Theme.fg : Theme.on-accent;
+                        }
+                        press := TouchArea {
+                            enabled: go.able;
+                            mouse-cursor: pointer;
+                            clicked => {
+                                if (root.running) { Speech.cancel(); } else { Speech.begin(); }
+                            }
+                        }
+                        Tip {
+                            text: root.running ? I18n.t("common.cancel") : I18n.t("speech.generateSpeech");
+                            active: press.has-hover;
+                        }
+                    }
+                }
+            }
         }
-        if root.running: Button {
-            label: I18n.t("common.cancel");
-            glyph: Glyph.close;
-            large: true;
-            block: true;
-            clicked => { Speech.cancel(); }
+
+        if !root.running: HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    checked: root.data.captioned;
+                    toggled(on) => { Speech.captioned-changed(on); }
+                }
+            }
+            Text {
+                text: I18n.t("speech.addCaptionsToo");
+                color: Theme.fg-muted;
+                font-size: Theme.fs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.draft != "" ? root.data.estimate : I18n.t("speech.enterHint");
+                color: Theme.fg-dim;
+                font-size: Theme.fs-sm;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: "\{root.draft.character-count}/\{root.limit}";
+                color: root.draft.character-count > root.limit ? Theme.danger : Theme.fg-dim;
+                font-family: Theme.font-technical;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+            }
         }
     }
 }

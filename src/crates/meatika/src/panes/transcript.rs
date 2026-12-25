@@ -118,12 +118,14 @@ pub struct Transcript {
     lane: std::cell::Cell<Option<LaneId>>,
     by_caption: bool,
     chosen: Option<(usize, usize)>,
-    /// The view asked for; none is the words once there are any, and the
-    /// styles to make them in before that.
+    /// The view asked for; none is the words.
     pub view: std::cell::Cell<Option<View>>,
     /// The captions selected on the timeline when the page was last drawn:
     /// one selected since brings the words back, whatever the page showed.
     picked: std::cell::RefCell<Vec<String>>,
+    /// The clip with sound selected then: one selected since is the track
+    /// wanted.
+    sound: std::cell::RefCell<Option<String>>,
     /// The words the drag under way is over.
     over: std::collections::BTreeSet<usize>,
     read: std::cell::RefCell<Read>,
@@ -241,6 +243,29 @@ impl Transcript {
         });
         let lane = lane.or_else(|| lanes.first().map(|(id, _)| *id));
         (lanes, lane)
+    }
+
+    /// The clips with sound on the track the page shows, in the order they
+    /// play: what captions made from here are heard in.
+    pub fn clips(&self, studio: &Studio) -> Vec<String> {
+        let Some(lane) = self.sounding(studio).1 else {
+            return Vec::new();
+        };
+        let mut clips: Vec<_> = doc_view::on_lane(studio.doc(), lane)
+            .filter(|(_, clip)| studio.clip_has_sound(clip))
+            .map(|(id, clip)| (clip.start, id))
+            .collect();
+        clips.sort();
+        clips.into_iter().map(|(_, id)| id.to_string()).collect()
+    }
+
+    /// Turns the page to the track of `clip`, when it has sound.
+    pub fn show_track_of(&self, studio: &Studio, clip: &str) {
+        if let Some(clip) = studio.clip(clip)
+            && studio.clip_has_sound(clip)
+        {
+            self.lane.set(Some(clip.lane));
+        }
     }
 
     /// Where the sound on `lane` starts and ends.
@@ -494,6 +519,14 @@ impl Transcript {
                 }
             }
         }
+        // A clip with sound selected since: the track it is on.
+        let sound = if on_caption { None } else { studio.sole_selection() };
+        if *self.sound.borrow() != sound {
+            if let Some(id) = &sound {
+                self.show_track_of(studio, id);
+            }
+            *self.sound.borrow_mut() = sound;
+        }
         let (lanes, lane) = self.sounding(studio);
         let now = lane.map_or_else(Read::default, |lane| {
             let words = words_of(&Self::rows(studio, lane));
@@ -512,8 +545,7 @@ impl Transcript {
         );
         page.set_by_caption(self.by_caption);
         page.set_ready(!now.words.is_empty());
-        let view = self.view.get().unwrap_or(if now.words.is_empty() { View::Styles } else { View::Words });
-        page.set_view(view as i32);
+        page.set_view(self.view.get().unwrap_or(View::Words) as i32);
         let chosen = self.chosen.filter(|(_, b)| *b < now.words.len());
         page.set_from(chosen.map_or(-1, |(a, _)| a as i32));
         page.set_to(chosen.map_or(-1, |(_, b)| b as i32));

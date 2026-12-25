@@ -1,34 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Jareer Abdullah
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Meatika contributors
 
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
-import { Glyph } from "../icons.slint";
-import { ActionPair, Button, DialogRow, DialogSection, Field, Modal } from "../primitives/modal.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { ActionPair, Button, CopyChip, Field, Modal } from "../primitives/modal.slint";
+import { SegmentedControl } from "../primitives/segmented-control.slint";
+import { IconButton } from "../primitives/panel.slint";
 import { Rail } from "../inspector/controls.slint";
+import { SourcePreview } from "../workspace/source-preview.slint";
+import { Speech } from "speech.slint";
 import { Fmt } from "../util.slint";
 
-// New voice: what the Voices shelf's Import voice opens on the recording
-// picked (#518).
+// Create a voice: what Add voice in Speech and Import voice on the Audio
+// page open (#518).
 //
-// A recording from anywhere - a voice memo, an interview, a video's
-// soundtrack - kept as a voice of the user's own, the way Text to speech
-// keeps the sample it reads in: the few seconds a model listens to, under
-// a name, with a picture and a line about it when they are given. The
-// name starts as the file's. Where the seconds come from starts where
-// Rust heard the most speech in the recording, since one that opens on
-// silence or a jingle would otherwise be kept as that; the rail moves it,
-// and a double-click puts it back. On a phone it is a sheet.
+// Three things, from the top: a picture, which can be left out - one of the
+// ready-made animals and faces with one press, or a file - a name, and the
+// voice itself, a file or a few seconds said into the microphone. A long
+// recording also says where in it the kept seconds come from; that starts
+// where Rust heard the most speech, since one that opens on silence or a
+// jingle would otherwise be kept as that. On a phone it is a sheet.
 
 export struct NewVoiceData {
     open: bool,
-    /// The recording's file name.
+    /// The recording, by name; empty for none yet.
     source: string,
+    /// The microphone: 0 off, 1 being opened, 2 recording.
+    take: int,
     name: string,
-    /// The line under the voice's name on the shelf, or empty.
-    description: string,
-    /// The picture's file name, or empty for none.
-    picture: string,
+    /// The ready-made picture chosen, or -1.
+    profile: int,
+    /// A picture of the user's own.
+    pictured: bool,
+    picture: image,
     /// The recording's length in seconds, once it has been listened to.
     duration: float,
     /// Seconds in where the kept sample starts, and where listening to
@@ -41,110 +46,544 @@ export struct NewVoiceData {
     saving: bool,
     /// The voice goes on the signed-in account rather than this machine.
     online: bool,
+    /// What went wrong last, or empty.
+    message: string,
+}
+
+/// The ready-made pictures, animals then faces: the rows of Rust's PROFILES.
+global VoiceProfiles {
+    out property <int> animals: 12;
+    out property <[image]> all: [
+        @image-url("../../assets/voice-profiles/cat.png"),
+        @image-url("../../assets/voice-profiles/dog.png"),
+        @image-url("../../assets/voice-profiles/panda.png"),
+        @image-url("../../assets/voice-profiles/fox.png"),
+        @image-url("../../assets/voice-profiles/bunny.png"),
+        @image-url("../../assets/voice-profiles/bear.png"),
+        @image-url("../../assets/voice-profiles/koala.png"),
+        @image-url("../../assets/voice-profiles/lion.png"),
+        @image-url("../../assets/voice-profiles/tiger.png"),
+        @image-url("../../assets/voice-profiles/penguin.png"),
+        @image-url("../../assets/voice-profiles/frog.png"),
+        @image-url("../../assets/voice-profiles/owl.png"),
+        @image-url("../../assets/voice-profiles/face-01.png"),
+        @image-url("../../assets/voice-profiles/face-02.png"),
+        @image-url("../../assets/voice-profiles/face-03.png"),
+        @image-url("../../assets/voice-profiles/face-04.png"),
+        @image-url("../../assets/voice-profiles/face-05.png"),
+        @image-url("../../assets/voice-profiles/face-06.png"),
+        @image-url("../../assets/voice-profiles/face-07.png"),
+        @image-url("../../assets/voice-profiles/face-08.png"),
+        @image-url("../../assets/voice-profiles/face-09.png"),
+        @image-url("../../assets/voice-profiles/face-10.png"),
+        @image-url("../../assets/voice-profiles/face-11.png"),
+        @image-url("../../assets/voice-profiles/face-12.png"),
+    ];
+}
+
+/// What a part of the sheet is, and whether it can be left out.
+component Label inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> needed;
+    in property <string> note;
+    spacing: 4px;
+    Text {
+        text: root.text;
+        color: Theme.fg;
+        font-size: Theme.fs;
+        font-weight: Theme.weight-title;
+    }
+    if root.needed: Text {
+        text: "*";
+        color: Theme.danger;
+        font-size: Theme.fs;
+    }
+    if root.note != "": Text {
+        text: root.note;
+        color: Theme.fg-dim;
+        font-size: Theme.fs-sm;
+        vertical-alignment: center;
+    }
+    Rectangle { horizontal-stretch: 1; }
+}
+
+/// One ready-made picture.
+component ProfileButton inherits Rectangle {
+    in property <image> picture;
+    in property <bool> chosen;
+    in property <string> name;
+    callback clicked();
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    border-width: root.chosen ? 2px : 0px;
+    border-color: Theme.accent;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        property <length> inset: root.chosen ? 4px : hit.has-hover ? 0px : 2px;
+        x: self.inset;
+        y: self.inset;
+        width: root.width - 2 * self.inset;
+        height: root.height - 2 * self.inset;
+        border-radius: self.width / 2;
+        clip: true;
+        animate inset { duration: 100ms; easing: ease-out; }
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.picture;
+            image-fit: cover;
+        }
+    }
+    if root.chosen: Rectangle {
+        x: root.width - 15px;
+        y: root.height - 15px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: Theme.accent;
+        border-width: 2px;
+        border-color: Theme.panel;
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            glyph: Glyph.check;
+            size: 9px;
+            tint: Theme.on-accent;
+        }
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// One of the two ways to give the voice.
+component SourceCard inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <string> title;
+    in property <string> note;
+    in property <bool> enabled: true;
+    callback clicked();
+    horizontal-stretch: 1;
+    min-width: 0px;
+    preferred-width: 100px;
+    height: 104px;
+    border-radius: Theme.r-lg;
+    border-width: 1px;
+    border-color: hit.has-hover ? Theme.accent : Theme.line-strong;
+    background: hit.has-hover ? Theme.field-hover : Theme.field;
+    opacity: root.enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-action-default => { root.clicked(); }
+    animate background, border-color { duration: 100ms; easing: ease-out; }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 38px;
+                height: 38px;
+                border-radius: 19px;
+                background: Theme.panel;
+                border-width: 1px;
+                border-color: Theme.line;
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    glyph: root.glyph;
+                    size: 16px;
+                    tint: hit.has-hover ? Theme.accent : Theme.fg-muted;
+                }
+            }
+        }
+        Rectangle { height: 2px; }
+        Text {
+            text: root.title;
+            color: Theme.fg;
+            font-size: Theme.fs;
+            font-weight: Theme.weight-title;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.note;
+            color: Theme.fg-muted;
+            font-size: Theme.fs-sm;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
 }
 
 export component NewVoiceDialog inherits Modal {
     in property <NewVoiceData> data;
 
     callback name-edited(name: string);
-    callback description-edited(text: string);
     callback start-changed(seconds: float);
     callback pick-picture();
+    callback pick-source();
+    callback record();
+    callback record-stop();
+    callback listen();
+    callback clear();
+    callback profile-picked(row: int);
     callback save();
 
     open: root.data.open;
-    title: I18n.t("voices.newVoice");
-    glyph: Glyph.mic;
-    surface-width: 460px;
+    title: I18n.t("voices.createVoice");
+    glyph: Glyph.sparkle;
+    surface-width: 440px;
     dismissable: !root.data.saving;
 
+    property <bool> has-source: root.data.source != "";
+    property <bool> playing: SourcePreview.playing && SourcePreview.card == "new-voice";
+    property <bool> worn: root.data.pictured || root.data.profile >= 0;
+    /// 0 the animals, 1 the faces.
+    property <int> shelf;
     // The rail's own copy, seeded the way the speech sheet's are: a Rail
     // writes to the property it is bound to, which drops the binding, so
     // it is reseeded from the data whenever that changes.
     property <float> start-v;
     changed data => { root.start-v = root.data.start; }
-    init => { root.start-v = root.data.start; }
 
-    VerticalLayout {
-        DialogSection {
-            first: true;
-            title: I18n.t("speech.voice");
+    if root.data.open: VerticalLayout {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 18px;
 
-            DialogRow {
-                label: I18n.t("common.name");
+            Text {
+                text: I18n.t("voices.createHint");
+                color: Theme.fg-muted;
+                font-size: Theme.fs;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            // ── the picture ──────────────────────────────────────────────
+            VerticalLayout {
+                spacing: 10px;
+                Label {
+                    text: I18n.t("voices.profilePicture");
+                    note: I18n.t("voices.optional");
+                }
+                HorizontalLayout {
+                    spacing: 18px;
+
+                    VerticalLayout {
+                        width: 86px;
+                        alignment: start;
+                        spacing: 6px;
+                        portrait := Rectangle {
+                            width: 86px;
+                            height: 86px;
+                            border-radius: 43px;
+                            clip: true;
+                            background: Theme.field;
+                            accessible-role: button;
+                            accessible-label: I18n.t("voices.uploadPicture");
+                            accessible-action-default => { root.pick-picture(); }
+                            if root.worn: Image {
+                                width: 100%;
+                                height: 100%;
+                                image-fit: cover;
+                                source: root.data.pictured ? root.data.picture
+                                    : VoiceProfiles.all[Math.max(0, root.data.profile)];
+                            }
+                            if !root.worn: Icon {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                glyph: Glyph.user;
+                                size: 34px;
+                                tint: Theme.fg-dim;
+                            }
+                            Rectangle {
+                                border-radius: 43px;
+                                border-width: root.worn ? 0px : 2px;
+                                border-color: Theme.line-strong;
+                                background: over.has-hover ? #00000080 : Colors.transparent;
+                                if over.has-hover: Icon {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    glyph: Glyph.image;
+                                    size: 20px;
+                                    tint: #ffffff;
+                                }
+                            }
+                            over := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.pick-picture(); }
+                            }
+                        }
+                        if root.worn: Button {
+                            label: I18n.t("common.remove");
+                            ghost: true;
+                            clicked => { root.profile-picked(-1); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: start;
+                        horizontal-stretch: 1;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            SegmentedControl {
+                                tabs: true;
+                                options: [I18n.t("voices.animals"), I18n.t("voices.faces")];
+                                current: root.shelf;
+                                changed(index) => { root.shelf = index; }
+                            }
+                            Button {
+                                label: I18n.t("voices.upload");
+                                glyph: Glyph.export;
+                                clicked => { root.pick-picture(); }
+                            }
+                        }
+                        grid := Rectangle {
+                            height: 96px;
+                            property <length> step: (self.width - 44px) / 5;
+                            for nth in VoiceProfiles.animals: ProfileButton {
+                                property <int> at: root.shelf * VoiceProfiles.animals + nth;
+                                x: Math.mod(nth, 6) * grid.step;
+                                y: Math.floor(nth / 6) * 52px;
+                                picture: VoiceProfiles.all[self.at];
+                                chosen: root.data.profile == self.at;
+                                name: I18n.t("voices.profilePicture") + " \{self.at + 1}";
+                                clicked => { root.profile-picked(self.at); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── the name ─────────────────────────────────────────────────
+            VerticalLayout {
+                spacing: 8px;
+                Label {
+                    text: I18n.t("voices.voiceName");
+                    needed: true;
+                }
                 Field {
                     value: root.data.name;
-                    placeholder: I18n.t("speech.voiceName");
+                    placeholder: I18n.t("voices.namePlaceholder");
+                    max-length: 80;
                     edited(text) => { root.name-edited(text); }
                 }
             }
 
-            // One line under the name on the shelf, so it is capped where
-            // `voices::DESCRIPTION_CHARS` caps it.
-            DialogRow {
-                label: I18n.t("voices.description");
-                Field {
-                    value: root.data.description;
-                    placeholder: I18n.t("voices.descriptionPlaceholder");
-                    max-length: 140;
-                    edited(text) => { root.description-edited(text); }
+            // ── the voice ────────────────────────────────────────────────
+            VerticalLayout {
+                spacing: 8px;
+                Label {
+                    text: I18n.t("voices.referenceAudio");
+                    needed: true;
                 }
-            }
 
-            // Without one the voice wears its initial in its colour, as
-            // the built-in voices do.
-            DialogRow {
-                label: I18n.t("voices.picture");
-                Button {
-                    label: root.data.picture != "" ? root.data.picture : I18n.t("speech.picture");
-                    glyph: Glyph.image;
-                    ghost: true;
-                    clicked => { root.pick-picture(); }
+                if !root.has-source && root.data.take == 0: HorizontalLayout {
+                    spacing: 10px;
+                    SourceCard {
+                        glyph: Glyph.export;
+                        title: I18n.t("voices.uploadAudio");
+                        note: "MP3, WAV, M4A, MP4";
+                        clicked => { root.pick-source(); }
+                    }
+                    SourceCard {
+                        glyph: Glyph.mic;
+                        title: I18n.t("voices.recordAudio");
+                        note: I18n.t("voices.recordLength");
+                        clicked => { root.record(); }
+                    }
                 }
-            }
-        }
 
-        // Where in the recording the kept seconds come from: held while
-        // the recording is being listened to, then at what was heard.
-        DialogSection {
-            title: I18n.t("speech.sample");
-
-            Text {
-                text: root.data.source;
-                color: Theme.fg-dim;
-                font-family: Theme.font-technical;
-                font-size: Theme.fs-sm;
-                overflow: elide;
-            }
-
-            DialogRow {
-                label: I18n.t("speech.voiceFrom");
-                Rail {
-                    value <=> root.start-v;
-                    minimum: 0;
-                    maximum: Math.max(0, root.data.duration - 1);
-                    step: 0.5;
-                    default-value: root.data.found;
-                    enabled: !root.data.listening;
-                    changed(v) => { root.start-changed(v); }
+                // Recording: how long so far, how loud, and the way out.
+                if root.data.take > 0: Rectangle {
+                    height: 104px;
+                    border-radius: Theme.r-lg;
+                    border-width: 1px;
+                    border-color: Theme.danger;
+                    background: Theme.field;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 10px;
+                                    height: 10px;
+                                    border-radius: 5px;
+                                    background: Theme.danger;
+                                }
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.data.take == 1 ? I18n.t("voices.openingMicrophone")
+                                    : (Speech.take-seconds < 9.95 ? "0:0" : "0:")
+                                        + "\{Math.floor(Speech.take-seconds)} / 0:30";
+                                color: Theme.fg;
+                                font-size: Theme.fs-lg;
+                                font-weight: Theme.weight-title;
+                                vertical-alignment: center;
+                            }
+                            Button {
+                                label: I18n.t("voices.stop");
+                                glyph: Glyph.stop;
+                                enabled: root.data.take == 2;
+                                clicked => { root.record-stop(); }
+                            }
+                        }
+                        Rectangle {
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Theme.well;
+                            clip: true;
+                            Rectangle {
+                                x: 0;
+                                width: parent.width * (root.data.take == 2 ? Math.clamp(Speech.take-level, 0, 1) : 0);
+                                border-radius: 3px;
+                                background: Theme.accent;
+                            }
+                        }
+                        Text {
+                            text: I18n.t("voices.recordHint");
+                            color: Theme.fg-muted;
+                            font-size: Theme.fs-sm;
+                            overflow: elide;
+                        }
+                    }
                 }
+
+                // The recording, to hear and to put away.
+                if root.has-source && root.data.take == 0: Rectangle {
+                    border-radius: Theme.r-lg;
+                    border-width: 1px;
+                    border-color: Theme.line-strong;
+                    background: Theme.field;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Rectangle {
+                                width: 36px;
+                                height: 36px;
+                                border-radius: 18px;
+                                background: hear.has-hover ? Theme.accent-hover : Theme.accent;
+                                accessible-role: button;
+                                accessible-label: I18n.t("speech.listen");
+                                accessible-action-default => { root.listen(); }
+                                Icon {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    glyph: root.playing ? Glyph.pause : Glyph.play;
+                                    size: 15px;
+                                    tint: Theme.on-accent;
+                                }
+                                hear := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.listen(); }
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: root.data.source;
+                                    color: Theme.fg;
+                                    font-size: Theme.fs;
+                                    font-weight: Theme.weight-title;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    property <int> whole: Math.round(root.data.duration);
+                                    text: root.data.listening ? I18n.t("voices.listening")
+                                        : "\{Math.floor(self.whole / 60)}:"
+                                            + (Math.mod(self.whole, 60) < 10 ? "0" : "") + "\{Math.mod(self.whole, 60)}";
+                                    color: Theme.fg-muted;
+                                    font-size: Theme.fs-sm;
+                                    overflow: elide;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    glyph: Glyph.close;
+                                    label: I18n.t("common.remove");
+                                    enabled: !root.data.saving;
+                                    clicked => { root.clear(); }
+                                }
+                            }
+                        }
+                        // Only a recording longer than what is kept has a
+                        // part of it to choose.
+                        if !root.data.listening && root.data.duration > 12.5: HorizontalLayout {
+                            spacing: 10px;
+                            Text {
+                                text: I18n.t("speech.voiceFrom");
+                                color: Theme.fg-muted;
+                                font-size: Theme.fs-sm;
+                                vertical-alignment: center;
+                            }
+                            Rail {
+                                value <=> root.start-v;
+                                minimum: 0;
+                                maximum: Math.max(0, root.data.duration - 1);
+                                step: 0.5;
+                                default-value: root.data.found;
+                                changed(v) => { root.start-changed(v); }
+                            }
+                            Text {
+                                width: 48px;
+                                text: I18n.t1("speech.sIn", "\{Fmt.round-to(root.start-v, 1)}");
+                                color: Theme.fg-muted;
+                                font-size: Theme.fs-sm;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                            }
+                        }
+                    }
+                }
+
                 Text {
-                    width: 52px;
-                    text: I18n.t1("speech.sIn", "\{Fmt.round-to(root.start-v, 1)}");
-                    color: Theme.fg-muted;
-                    font-family: Theme.font-technical;
+                    text: root.data.online ? I18n.t("voices.onlineNote") : I18n.t("voices.deviceNote");
+                    color: Theme.fg-dim;
                     font-size: Theme.fs-sm;
-                    vertical-alignment: center;
-                    horizontal-alignment: right;
+                    wrap: word-wrap;
                 }
             }
 
-            Text {
-                text: root.data.listening ? I18n.t("voices.listening")
-                    : root.data.online ? I18n.t("voices.uploadedHint") : I18n.t("voices.keptHint");
-                color: Theme.fg-muted;
-                font-size: Theme.fs-prose;
-                wrap: word-wrap;
+            if root.data.message != "": Rectangle {
+                border-radius: Theme.r;
+                background: Theme.danger-soft;
+                HorizontalLayout {
+                    padding: 8px;
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.data.message;
+                        color: Theme.danger;
+                        font-size: Theme.fs;
+                        wrap: word-wrap;
+                    }
+                    VerticalLayout {
+                        alignment: start;
+                        CopyChip { text: root.data.message; }
+                    }
+                }
             }
         }
 
@@ -156,9 +595,10 @@ export component NewVoiceDialog inherits Modal {
         ActionPair {
             padding: 14px;
             cancel-enabled: !root.data.saving;
-            action-glyph: Glyph.check;
-            action-label: I18n.t("speech.save");
-            action-enabled: root.data.name != "" && !root.data.listening && !root.data.saving;
+            action-glyph: Glyph.plus;
+            action-label: root.data.saving ? I18n.t("voices.creating") : I18n.t("voices.create");
+            action-enabled: root.data.name != "" && root.has-source && root.data.take == 0
+                && !root.data.listening && !root.data.saving;
             cancel => { root.closed(); }
             act => { root.save(); }
         }

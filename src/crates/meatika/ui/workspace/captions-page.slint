@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Meatika contributors
 
-// Captions, on one page that shows what is wanted of it: the transcript once
-// there are words, and before that, or when captions are to be made again,
-// the styles with the language and the one button that makes them. What most people never change - which sound, which model, how
-// many words a line, how a name is spelled - and a script typed instead of
-// a voice heard are behind the three dots.
+// Captions, on one page: the transcript of one track of sound, or while it
+// has none the styles to make it in. At the foot, for that track: the model
+// that listens, the language, and the one button, which makes captions or
+// makes them again. What most people never change - which sound, how many
+// words a line, how a name is spelled - and a script typed instead of a
+// voice heard are behind the three dots.
 //
 // On a desk it is the Library's Captions page; in a window too narrow for
 // the library beside the work it is a sheet, CaptionsDialog, with the same
@@ -55,10 +56,11 @@ export component CaptionsPage inherits Rectangle {
     height: root.fill-height;
 
     property <int> view: Transcript.view;
-    /// One of the two pages behind the three dots.
-    property <bool> aside: root.view >= 2;
-    /// There is somewhere to go back to.
-    property <bool> back: root.aside || (root.view == 1 && Transcript.ready);
+    /// One of the pages behind the three dots, with the way back.
+    property <bool> aside: root.view >= 1;
+
+    /// The track shown has captions, to be made again.
+    property <bool> again: Transcript.ready && root.view != 2;
 
     // The script being typed, held apart from `data.text`: a TextInput's
     // binding is dropped on the first keystroke, so it is seeded again when
@@ -79,18 +81,18 @@ export component CaptionsPage inherits Rectangle {
         // ── the head: which of the two, and the rest ─────────────────────
         head := HorizontalLayout {
             height: 48px;
-            padding-left: root.back ? 6px : 12px;
+            padding-left: root.aside ? 6px : 12px;
             padding-right: 8px;
             padding-top: 8px;
             padding-bottom: 8px;
             spacing: 6px;
 
-            if root.back: VerticalLayout {
+            if root.aside: VerticalLayout {
                 alignment: center;
                 IconButton {
                     glyph: Glyph.chevron-left;
                     label: I18n.t("captions.done");
-                    clicked => { Transcript.view-changed(Transcript.ready ? 0 : 1); }
+                    clicked => { Transcript.view-changed(0); }
                 }
             }
             Text {
@@ -142,16 +144,6 @@ export component CaptionsPage inherits Rectangle {
                         placeholder: I18n.t("captions.noVoiceOnTimeline");
                         enabled: root.data.sources.length > 0;
                         changed(index) => { root.source-changed(index); }
-                    }
-                }
-                DialogRow {
-                    label: I18n.t("common.model");
-                    Select {
-                        options: root.models;
-                        current: root.data.model;
-                        placeholder: I18n.t("common.noneInstalled");
-                        enabled: root.models.length > 0;
-                        changed(index) => { root.model-changed(index); }
                     }
                 }
                 DialogRow {
@@ -339,16 +331,8 @@ export component CaptionsPage inherits Rectangle {
                     }
                 }
 
-                // Beside the transcript, the way to make captions again.
-                if !root.data.running && root.view == 0: Button {
-                    block: true;
-                    glyph: Glyph.captions;
-                    label: I18n.t("captions.generateCaptions");
-                    clicked => { Transcript.view-changed(1); }
-                }
-
                 // Nothing hears speech yet: the way to what does.
-                if !root.data.running && (root.view == 1 || root.view == 2) && !root.data.ready: Button {
+                if !root.data.running && root.view != 3 && !root.data.ready: Button {
                     block: true;
                     primary: true;
                     glyph: Glyph.import;
@@ -356,7 +340,40 @@ export component CaptionsPage inherits Rectangle {
                     clicked => { CaptionStyles.open-settings(); }
                 }
 
-                if !root.data.running && (root.view == 1 || root.view == 2) && root.data.ready: HorizontalLayout {
+                // The model listening, to see and to change.
+                if !root.data.running && root.view != 3 && root.data.ready: HorizontalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 5px;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon { glyph: Glyph.sparkle; size: 13px; tint: Theme.fg-muted; }
+                        }
+                        Text {
+                            text: I18n.t("captions.aiModel");
+                            color: Theme.fg-muted;
+                            font-size: Theme.fs;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Select {
+                        horizontal-stretch: 1;
+                        min-width: 80px;
+                        options: root.models;
+                        current: root.data.model;
+                        changed(index) => { root.model-changed(index); }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            glyph: Glyph.import;
+                            label: I18n.t("captions.moreModels");
+                            clicked => { CaptionStyles.open-settings(); }
+                        }
+                    }
+                }
+
+                if !root.data.running && root.view != 3 && root.data.ready: HorizontalLayout {
                     spacing: 8px;
                     Select {
                         horizontal-stretch: 1;
@@ -367,13 +384,21 @@ export component CaptionsPage inherits Rectangle {
                         changed(index) => { root.language-changed(index); }
                     }
                     Button {
-                        primary: true;
-                        glyph: Glyph.captions;
-                        label: I18n.t("captions.generateCaptions");
+                        // Captions there already: made again only when asked
+                        // to, so the button steps back.
+                        primary: !Transcript.ready || root.view == 2;
+                        glyph: root.again ? Glyph.reset : Glyph.captions;
+                        label: root.again ? I18n.t("captions.regenerate") : I18n.t("captions.generateCaptions");
                         enabled: root.data.sources.length > 0;
                         clicked => {
-                            root.voice-toggled(true);
-                            root.begin();
+                            // The options name the sound; elsewhere it is the
+                            // track shown.
+                            if (root.view == 2) {
+                                root.voice-toggled(true);
+                                root.begin();
+                            } else {
+                                Transcript.make();
+                            }
                         }
                     }
                 }
