@@ -53,11 +53,11 @@ use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
 use meatika_core::motion::{Cycle, Move as MoveKind};
-use meatika_doc::{Tick, TickLen};
 use meatika_doc::model::{
-    Color, Loop, Motion, Move, TextCase, Title, VarietyOrder, WordLook, WordLooks, WordMotion, WordMotionKind,
-    WordVariety,
+    Color, Loop, Motion, Move, TextCase, Title, VarietyOrder, WordLook, WordLooks, WordMotion,
+    WordMotionKind, WordVariety,
 };
+use meatika_doc::{Tick, TickLen};
 use serde::Deserialize;
 
 use crate::captions::Layout;
@@ -127,7 +127,16 @@ const BUILTIN_SOURCES: &[&str] = &[
     include_str!("../caption-styles/meatika.khmer-bold/caption.toml"),
     include_str!("../caption-styles/meatika.khmer-clean/caption.toml"),
     include_str!("../caption-styles/meatika.khmer-moul/caption.toml"),
+    include_str!("../caption-styles/meatika.one-clean/caption.toml"),
+    include_str!("../caption-styles/meatika.one-yellow/caption.toml"),
+    include_str!("../caption-styles/meatika.one-box/caption.toml"),
+    include_str!("../caption-styles/meatika.one-red/caption.toml"),
+    include_str!("../caption-styles/meatika.one-rise/caption.toml"),
 ];
+
+/// The line a card shows a style in Khmer with: the same on every card, so
+/// only the look tells them apart.
+pub const KHMER_CARD_LINE: &str = "វីដេអូ ខ្មែរ\nស្អាត ណាស់";
 
 /// One caption style, ready to place captions in.
 #[derive(Clone, Debug, PartialEq)]
@@ -147,6 +156,8 @@ pub struct CaptionPackage {
     pub size: f64,
     /// The look, as a caption's title with no words, at a size of one.
     pub look: Title,
+    /// The face Khmer is set in for this style, and its weight.
+    pub khmer: (String, f64),
     /// How each caption comes on, goes off and moves while it is up.
     pub motion: Motion,
     /// Shown first, among the styles picked out.
@@ -203,6 +214,16 @@ impl CaptionPackage {
             font_size: font_size * self.size,
             ..self.look.clone()
         }
+    }
+
+    /// The style with its words in its Khmer face, and its card's line in
+    /// Khmer.
+    #[must_use]
+    pub fn in_khmer(mut self) -> CaptionPackage {
+        self.look.font_family.clone_from(&self.khmer.0);
+        self.look.font_weight = self.khmer.1;
+        self.samples = BTreeMap::from([("en".to_owned(), KHMER_CARD_LINE.to_owned())]);
+        self
     }
 
     /// The package `source` describes, as one of the built-ins when
@@ -265,6 +286,7 @@ impl CaptionPackage {
             ));
         }
         let layout = file.layout.unwrap_or_default().layout().map_err(&fail)?;
+        let khmer = file.look.khmer().map_err(&fail)?;
         let (look, size) = file.look.title().map_err(&fail)?;
         let word_looks = WordLooks {
             upcoming: file.words.upcoming.look("words.upcoming").map_err(&fail)?,
@@ -298,7 +320,13 @@ impl CaptionPackage {
                 word_looks: (!word_looks.is_plain()).then(|| Box::new(word_looks)),
                 ..look
             },
-            motion: file.card.map(CardTable::motion).transpose().map_err(&fail)?.unwrap_or_default(),
+            khmer,
+            motion: file
+                .card
+                .map(CardTable::motion)
+                .transpose()
+                .map_err(&fail)?
+                .unwrap_or_default(),
             featured: file.caption.featured,
             builtin,
             folder: None,
@@ -356,9 +384,10 @@ pub fn builtins() -> &'static [CaptionPackage] {
 
 /// A built-in style's `caption.toml`, as it ships.
 pub fn builtin_source(id: &str) -> Option<&'static str> {
-    BUILTIN_SOURCES.iter().copied().find(|source| {
-        CaptionPackage::parse(source, true).is_ok_and(|style| style.id == id)
-    })
+    BUILTIN_SOURCES
+        .iter()
+        .copied()
+        .find(|source| CaptionPackage::parse(source, true).is_ok_and(|style| style.id == id))
 }
 
 /// Every style installed under `dir`, a folder each, by id, and why each
@@ -507,6 +536,10 @@ impl LayoutTable {
 struct LookTable {
     font_family: Option<String>,
     font_weight: Option<f64>,
+    /// The face its words are in where they are Khmer; Bayon for a style
+    /// that names none.
+    khmer_font_family: Option<String>,
+    khmer_font_weight: Option<f64>,
     size: Option<f64>,
     color: Option<String>,
     case: Option<String>,
@@ -520,6 +553,18 @@ struct LookTable {
 }
 
 impl LookTable {
+    /// The face for Khmer, and its weight.
+    fn khmer(&self) -> Result<(String, f64), String> {
+        let weight = self.khmer_font_weight.unwrap_or(400.0);
+        within("look.khmer_font_weight", weight, 100.0, 900.0)?;
+        let family = self
+            .khmer_font_family
+            .as_deref()
+            .filter(|family| !family.trim().is_empty())
+            .unwrap_or(meatika_text::KHMER_CAPTION_FAMILY);
+        Ok((family.to_owned(), weight))
+    }
+
     /// The look as a title at a size of one, and the size.
     fn title(self) -> Result<(Title, f64), String> {
         let base = Title::default();
@@ -766,7 +811,16 @@ mod tests {
     #[test]
     fn every_built_in_loads_and_classic_is_first_and_plain() {
         let builtins = builtins();
-        assert_eq!(builtins.len(), 50);
+        assert_eq!(builtins.len(), 55);
+        for package in builtins {
+            assert!(
+                meatika_text::KHMER_FONTS
+                    .iter()
+                    .any(|(family, _)| *family == package.khmer.0),
+                "{} names a Khmer face the app carries",
+                package.id
+            );
+        }
         assert_eq!(builtins[0].id, CLASSIC);
         assert!(builtins[0].look.word_looks.is_none(), "classic is plain");
         for package in builtins {

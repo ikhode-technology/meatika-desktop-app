@@ -96,6 +96,17 @@ export global Curves {
     pure callback parse(text: string, fallback: Bezier) -> Bezier;
 }
 
+/// Files let go over the window from outside it. Rust says where and bumps
+/// the token; the timeline under that place answers with the moment and
+/// the height of its stack it is, and one that hears nothing takes the
+/// files to the bin.
+export global FileDrops {
+    in property <length> x;
+    in property <length> y;
+    in-out property <int> token;
+    callback landed(seconds: float, y: length);
+}
+
 // The drag payloads the library panels hand the timeline.
 //
 // A `data-transfer` is opaque in Slint — it is the platform's clipboard/drag

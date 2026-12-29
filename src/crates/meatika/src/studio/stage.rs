@@ -45,6 +45,17 @@ pub const CROP_SHAPES: [CropShape; 7] = [
     CropShape::Seen(4.0 / 3.0),
 ];
 
+/// How many times its own width and height `clip` is drawn at.
+fn drawn_at(clip: Option<&Item>) -> (f64, f64) {
+    clip.map_or((1.0, 1.0), |clip| {
+        let scale = clip.picture.scale.value;
+        (
+            (scale * clip.picture.stretch_x.value).max(0.01),
+            (scale * clip.picture.stretch_y.value).max(0.01),
+        )
+    })
+}
+
 impl Studio {
     // ── the stage ──
     //
@@ -835,7 +846,7 @@ impl Studio {
                 centre,
                 rotation,
             }
-        } else if (grip == 5 || grip == 7) && kind == Kind::Text {
+        } else if (grip == 5 || grip == 7) && kind == Kind::Text && !self.caption_lane(clip.lane) {
             // And the top and bottom grips size its box, never its glyphs.
             // upstream #119
             Gesture::TextHeight {
@@ -843,7 +854,7 @@ impl Studio {
                 centre,
                 rotation,
             }
-        } else if grip >= 5 {
+        } else if grip >= 5 && kind != Kind::Text {
             // 5 top, 6 right, 7 bottom, 8 left: the pointer's offset from
             // the centre, turned back into the box's own frame.
             let across = grip == 6 || grip == 8;
@@ -1101,13 +1112,23 @@ impl Studio {
                 let along = (dx * cos + dy * sin).abs();
                 // Twice the reach, as a fraction of the frame; no narrower
                 // than a few percent, or every word stands alone.
-                let mut next = (2.0 * along / f64::from(width)).clamp(0.03, 2.0);
+                // The title's own width, before it is drawn at its scale.
+                let next = 2.0 * along / f64::from(width) / drawn_at(self.clip(clip)).0;
+                let mut next = next.clamp(0.03, 2.0);
                 if snap {
                     next = (next * 20.0).round() / 20.0;
                 }
+                let caption = self
+                    .clip(clip)
+                    .is_some_and(|clip| self.caption_lane(clip.lane));
                 self.echo_edit(clip, |clip| {
                     if let Some(text) = doc_view::title_mut(clip) {
                         text.max_width = next;
+                        // A caption's lines break where its width has them,
+                        // and nowhere it was broken before.
+                        if caption && text.content.contains('\n') {
+                            text.content = text.content.replace('\n', " ");
+                        }
                     }
                 });
             }
@@ -1165,7 +1186,8 @@ impl Studio {
                 let (sin, cos) = rotation.to_radians().sin_cos();
                 // The pointer's reach across the box's own axis.
                 let across = (-dx * sin + dy * cos).abs();
-                let mut next = (2.0 * across / f64::from(height)).clamp(0.03, 2.0);
+                let next = 2.0 * across / f64::from(height) / drawn_at(self.clip(clip)).1;
+                let mut next = next.clamp(0.03, 2.0);
                 if snap {
                     next = (next * 20.0).round() / 20.0;
                 }
@@ -1259,6 +1281,10 @@ impl Studio {
             Gesture::StageScale { clip, .. } => Some(clip.clone()),
             _ => None,
         };
+        let widened = match &gesture {
+            Gesture::TextWidth { clip, .. } => Some(clip.clone()),
+            _ => None,
+        };
         let touched: Vec<String> = match gesture {
             Gesture::StageMove { origins, .. } => {
                 origins.into_iter().map(|origin| origin.clip).collect()
@@ -1307,6 +1333,25 @@ impl Studio {
         let Some(echo) = self.echo.take() else {
             return;
         };
+        // A caption made wider or narrower: all of them are, as they are
+        // styled, with their words set out in the new width.
+        if let Some(id) = &widened
+            && !self.captions.selected_only
+            && let Some(after) = doc_view::item_by(&echo, id)
+            && self.caption_lane(after.lane)
+        {
+            let width = doc_view::title(after).map_or(0.0, |title| title.max_width);
+            let was = self
+                .clip(id)
+                .and_then(doc_view::title)
+                .map_or(0.0, |title| title.max_width);
+            if width == was {
+                self.request_preview();
+            } else {
+                crate::panes::captions::set_width(self, after.lane, width);
+            }
+            return;
+        }
         let mut commands = Vec::new();
         // Every caption of a lane dragged together: the lane's place
         // follows, so captions laid on it later land where these now sit.
@@ -1431,9 +1476,19 @@ impl Studio {
                     });
                 }
             }
+            // Grown past the frame's sides, they take fewer words at once.
+            if !self.captions.selected_only && self.caption_lane(after.lane) {
+                commands.extend(crate::panes::caption_layout::refit(
+                    self,
+                    after.lane,
+                    after.picture.scale.value,
+                    crate::panes::captions::caption_layout(self),
+                ));
+            }
         }
         // After the moves it follows, and only when something moved.
-        if !commands.is_empty() {
+        let looked = |command: &Command| matches!(command, Command::SetCaptionLook { .. });
+        if !commands.is_empty() && !commands.iter().any(looked) {
             commands.extend(lane_look);
         }
         match commands.len() {

@@ -4,11 +4,6 @@
 
 use super::*;
 
-/// How many titles a change in flight paints on the window's thread: the
-/// one being changed, or the few a batch edit touches. More than that are
-/// a timeline not painted yet, and wait for the painter's thread.
-const LIVE_AT_ONCE: usize = 4;
-
 impl Studio {
     // ── the monitor ──
 
@@ -63,23 +58,26 @@ impl Studio {
             // one painting - where each quality, and each change in flight,
             // painted every caption again at its own size. Held in memory
             // as its words alone, and handed to the monitor once each.
-            let (titles, complete) = if self.echo.is_some() {
-                // A change in flight: the title being changed is painted
-                // on the spot, the rest are the paintings already held. A
-                // timeline not painted yet is left to the painter below.
-                self.host
-                    .titles
-                    .clips_live_within(self.doc(), width, height, LIVE_AT_ONCE)
-            } else {
-                // The titles painted already; the rest are painted on a
-                // thread of their own and the frame asked for again when
-                // they are in. A transcribed interview is hundreds of
-                // captions, and painting them here held the window.
-                self.host.titles.ready_live(self.doc(), width, height)
-            };
+            // What shows at the playhead is painted on the spot, so a change
+            // - a drag in flight too - is on the picture at once. The rest
+            // are painted on a thread of their own and the frame asked for
+            // again when they are in: a transcribed interview is hundreds
+            // of captions, and painting them here held the window.
+            let now = f64::from(self.preview_time());
+            let (titles, complete) = self
+                .host
+                .titles
+                .ready_live_at(self.doc(), width, height, now);
             for title in titles {
-                self.title_blocks
-                    .insert(title.clip_id.to_string(), (title.block, title.offset));
+                // A caption is a picture a word, and while it is changed
+                // only the word being said is painted anew: its size is the
+                // caption's, not that of a word still to be painted.
+                let shows = title.clip.start <= now + 0.02
+                    && now < title.clip.start + title.clip.duration + 0.02;
+                let id = title.clip_id.to_string();
+                if complete || shows || !self.title_blocks.contains_key(&id) {
+                    self.title_blocks.insert(id, (title.block, title.offset));
+                }
                 if let Some(held) = title.held {
                     self.host
                         .monitor
@@ -141,7 +139,9 @@ impl Studio {
         }
         let clips = own.map(std::sync::Arc::new).unwrap_or(clips);
         let settings = session.frame();
-        if !painted_all {
+        // A change in flight is not the document yet: only what shows of it
+        // is painted.
+        if !painted_all && self.echo.is_none() {
             self.paint_titles(width, height);
         }
         Some((clips, settings))
@@ -156,16 +156,28 @@ impl Studio {
         // stays missing, and must not send the painter round again for
         // every frame after.
         let attempt = (self.revision, width, height);
-        if self.titles_painting || self.titles_tried == Some(attempt) {
+        if self.titles_painting {
+            // A run for a document since changed is painting looks nobody
+            // will see: it stops, and the frame asked for after it starts
+            // the one wanted.
+            if self.titles_tried != Some(attempt) {
+                self.titles_stop
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            return;
+        }
+        if self.titles_tried == Some(attempt) {
             return;
         }
         self.titles_painting = true;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.titles_stop = std::sync::Arc::clone(&stop);
         self.titles_tried = Some(attempt);
         let titles = std::sync::Arc::clone(&self.host.titles);
         let project = Doc::clone(self.doc());
         crate::host::spawn_in_project_publishing(
             move || {
-                titles.paint_live_all(&project, width, height);
+                titles.paint_live_all(&project, width, height, &stop);
             },
             |studio, _, _, ()| {
                 studio.titles_painting = false;

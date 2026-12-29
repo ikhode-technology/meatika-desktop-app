@@ -15,6 +15,7 @@
 //! export sheet is the first, and the shape the rest follow.
 
 pub mod account;
+pub mod caption_layout;
 pub mod captions;
 pub mod transcript;
 pub mod export;

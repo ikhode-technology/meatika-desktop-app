@@ -1113,7 +1113,7 @@ pub struct Studio {
     pub echo: Option<Doc>,
     /// The session's document as of its last change, taken once per change
     /// so every reader has it by reference; empty when nothing is open.
-    document: Document<Doc>,
+    pub(crate) document: Document<Doc>,
     /// Unsaved changes, and the timer that writes them.
     dirty: bool,
     autosave: slint::Timer,
@@ -1291,6 +1291,8 @@ pub struct Studio {
     /// A run painting the titles the monitor is missing is under way; see
     /// `Studio::paint_titles`.
     titles_painting: bool,
+    /// Set to stop the run painting them.
+    titles_stop: Arc<std::sync::atomic::AtomicBool>,
     /// The revision and size the painter last ran for.
     titles_tried: Option<(u64, u32, u32)>,
     /// An inspector commit waiting to land: a knob being dragged commits
@@ -3142,6 +3144,7 @@ impl Studio {
             revision: 0,
             flat: None,
             titles_painting: false,
+            titles_stop: Arc::default(),
             titles_tried: None,
             commit_pending: false,
             commit_targets: Vec::new(),

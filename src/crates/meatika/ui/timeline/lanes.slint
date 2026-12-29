@@ -4,7 +4,7 @@
 import { WordsEditor, WordsInPlace } from "../primitives/words-editor.slint";
 import { Wave } from "../primitives/wave.slint";
 import { Theme } from "../theme/theme.slint";
-import { Fmt, Payload } from "../util.slint";
+import { FileDrops, Fmt, Payload } from "../util.slint";
 import { Glyph, Icon } from "../icons.slint";
 import { ClipData, ClipKind, DropData, TimelineTool, TrackData } from "model.slint";
 import { ContextMenu, MenuItemData } from "../primitives/context-menu.slint";
@@ -1782,6 +1782,15 @@ export component Lanes inherits Rectangle {
         // not the ruler: a drop is a placement on a track, and the ruler is
         // where time is scrubbed.
         landing := DropArea {
+            // Files from outside the window, let go over the lanes.
+            property <int> files: FileDrops.token;
+            changed files => {
+                let x = FileDrops.x - self.absolute-position.x;
+                let y = FileDrops.y - self.absolute-position.y;
+                if (x >= 0 && y >= 0 && x < self.width && y < self.height) {
+                    FileDrops.landed(root.seconds-at(x), root.stack-y(y));
+                }
+            }
             x: 0;
             y: root.ruler-height;
             width: parent.width;

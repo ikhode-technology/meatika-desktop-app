@@ -20,7 +20,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use meatika_core::frame::Frame;
 use meatika_core::shader::RevealMap;
@@ -122,7 +122,7 @@ pub struct Titles {
     /// Where the caption styles' sample cards are kept.
     previews: PathBuf,
     /// The system's faces plus the project's files, loaded once each.
-    fonts: Mutex<Option<Fonts>>,
+    fonts: RwLock<Option<Fonts>>,
     loaded_files: Mutex<HashSet<String>>,
     /// What is known to be on disk, by key.
     memo: Mutex<HashMap<u64, Art>>,
@@ -266,7 +266,7 @@ impl Titles {
         Titles {
             dir,
             previews: dirs.data.join("caption-previews"),
-            fonts: Mutex::new(None),
+            fonts: RwLock::new(None),
             loaded_files: Mutex::new(HashSet::new()),
             memo: Mutex::new(HashMap::new()),
             live: Mutex::new(LivePaintings::new(
@@ -331,66 +331,76 @@ impl Titles {
             .unwrap_or_default()
     }
 
-    /// For a change in flight: [`Titles::clips_live`] when `most` titles or
-    /// fewer are not painted in memory yet - the one being changed, and so
-    /// painted on the spot - and [`Titles::ready_live`] otherwise, leaving
-    /// a timeline of captions not yet painted to [`Titles::paint_live_all`]
-    /// rather than holding the window while it paints them all.
-    pub fn clips_live_within(
+    /// For the monitor at `now` seconds: every title showing then is
+    /// painted on the spot when it is not painted yet, so a change is on
+    /// the picture at once; the rest are as [`Titles::ready_live`] has
+    /// them, left to [`Titles::paint_live_all`]. A caption whose words are
+    /// lit in turn is a painting or two a word, and only the word being
+    /// said is painted here.
+    pub fn ready_live_at(
         &self,
         project: &Model,
         width: u32,
         height: u32,
-        most: usize,
+        now: f64,
     ) -> (Vec<TitleClip>, bool) {
-        let missing = {
-            let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
-            let mut seen = HashSet::new();
-            keys_of(project, width, height)
-                .into_iter()
-                .flatten()
-                .filter(|(key, _)| seen.insert(*key) && !live.has(*key))
-                .count()
-        };
-        if missing <= most {
-            (self.clips_live(project, width, height), true)
-        } else {
-            self.ready_live(project, width, height)
-        }
+        let showing: Vec<Option<(u64, Painting<'_>)>> = placed(project)
+            .into_iter()
+            .zip(keys_of(project, width, height))
+            .filter(|(placed, _)| placed.visible && placed.shows_at(now))
+            .map(|(_, key)| key)
+            .collect();
+        self.paint_missing(project, width, height, &showing, &|| false);
+        self.ready_live(project, width, height)
     }
 
     /// Paints in memory every title on the timeline not painted there yet,
-    /// on every core: the work [`Titles::ready_live`] leaves.
-    pub fn paint_live_all(&self, project: &Model, width: u32, height: u32) {
+    /// on every core: the work [`Titles::ready_live`] leaves. Stops at the
+    /// next title once `cancel` is set.
+    pub fn paint_live_all(&self, project: &Model, width: u32, height: u32, cancel: &AtomicBool) {
         let keys = keys_of(project, width, height);
-        self.paint_ahead(project, width, height, true, &keys, &|| false);
+        self.paint_missing(project, width, height, &keys, &|| {
+            cancel.load(Ordering::Relaxed)
+        });
+    }
+
+    /// Paints in memory those of `keys` not painted there yet.
+    fn paint_missing(
+        &self,
+        project: &Model,
+        width: u32,
+        height: u32,
+        keys: &[Option<(u64, Painting<'_>)>],
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) {
+        self.paint_ahead(project, width, height, true, keys, stopped);
         // One alone is left to the pass by paint_ahead; paint it here.
-        for (key, painting) in keys.into_iter().flatten() {
-            if !self.live.lock().unwrap_or_else(|e| e.into_inner()).has(key) {
-                let mut fonts = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
-                let fonts = self.fonts_for(project, &mut fonts);
-                if let Err(error) = self.paint_live(fonts, key, painting, width, height) {
-                    log::warn!("title: {error}");
-                }
+        for &(key, painting) in keys.iter().flatten() {
+            if stopped() {
+                return;
+            }
+            let has = self.live.lock().unwrap_or_else(|e| e.into_inner()).has(key);
+            if !has
+                && let Err(error) = self.with_fonts(Some(project), |fonts| {
+                    self.paint_live(fonts, key, painting, width, height)
+                })
+            {
+                log::warn!("title: {error}");
             }
         }
     }
 
-    /// The titles as image clips, and whether every one is there: `paint`
-    /// paints those that are not, and without it they are left out. None
-    /// once `cancel` is set.
-    /// A card showing caption style `package` with `line` on it: the line
-    /// as two lines, one word said, on a dark neutral ground, as the PNG's
-    /// path. Painted once, then kept under the data directory by
-    /// everything that is drawn.
-    pub fn caption_preview(
+    /// The still of caption style `package`'s card: `page`, the first
+    /// caption its line makes, one word of it said, on a dark neutral
+    /// ground, `grow` times its size, as the PNG's path. Painted once, then
+    /// kept under the data directory by everything that is drawn.
+    fn caption_still(
         &self,
         package: &crate::caption_styles::CaptionPackage,
-        line: &str,
+        page: &str,
+        grow: impl FnOnce() -> Result<f64, String>,
     ) -> Result<PathBuf, String> {
-        // Two lines, whatever the style's layout: the card shows the
-        // look, not the timing.
-        let title = card_title(package, line);
+        let title = card_title(package, page);
         let moment = Moment {
             word: 1.min(title.words.len().saturating_sub(1)),
             layer: Layer::Whole,
@@ -400,22 +410,21 @@ impl Titles {
         let mut bytes = format!("preview:{style:?}").into_bytes();
         bytes.extend_from_slice(&PREVIEW.0.to_le_bytes());
         bytes.extend_from_slice(&PREVIEW.1.to_le_bytes());
-        // 2: the line is sized to fill the card.
-        bytes.extend_from_slice(&2u32.to_le_bytes());
+        // 2: the line is sized to fill the card. 3: every card's words are
+        // one size, set out as the style sets them.
+        bytes.extend_from_slice(&3u32.to_le_bytes());
         let path = self
             .previews
             .join(format!("{:016x}.png", crate::media::fnv1a(&bytes)));
         if path.is_file() {
             return Ok(path);
         }
-        let png = {
-            let mut fonts = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
-            let fonts = fonts.get_or_insert_with(Fonts::new);
-            let grow = card_grow(fonts, &style)?;
-            grown(&mut style, grow);
-            meatika_text::render_over(fonts, &style, PREVIEW.0, PREVIEW.1, PREVIEW_GROUND)
-                .map_err(|error| error.to_string())?
-        };
+        grown(&mut style, grow()?);
+        let png = self
+            .with_fonts(None, |fonts| {
+                meatika_text::render_over(fonts, &style, PREVIEW.0, PREVIEW.1, PREVIEW_GROUND)
+            })
+            .map_err(|error| error.to_string())?;
         std::fs::create_dir_all(&self.previews).map_err(|error| error.to_string())?;
         std::fs::write(&path, png).map_err(|error| error.to_string())?;
         Ok(path)
@@ -432,7 +441,6 @@ impl Titles {
         package: &crate::caption_styles::CaptionPackage,
         line: &str,
     ) -> Result<CaptionCard, String> {
-        let still = self.caption_preview(package, line)?;
         let moves = package
             .look
             .word_looks
@@ -440,6 +448,32 @@ impl Titles {
             .and_then(|looks| looks.motion.as_ref())
             .is_some_and(|motion| !matches!(motion.kind, WordMotionKind::Unknown(_)));
         let pages = card_pages(line, package.layout);
+        let titles: Vec<Title> = pages.iter().map(|page| card_title(package, page)).collect();
+        // One size for every caption the line makes, and for every style's
+        // card: the size all of them are shown at, or the largest at which
+        // each fits, so a word does not change size between them.
+        let sized = || {
+            self.with_fonts(None, |fonts| {
+                let mut grow = PREVIEW_EM
+                    * if package.layout.words_per_line == Some(1) {
+                        1.4
+                    } else {
+                        1.0
+                    }
+                    / package.title(PREVIEW_SIZE).font_size.max(1e-3);
+                for (at, title) in titles.iter().enumerate() {
+                    let moment = Moment {
+                        word: 0,
+                        layer: Layer::Whole,
+                        tint: card_tint(title, at),
+                    };
+                    grow = grow.min(card_grow(fonts, &spoken_style(title, moment).0)?);
+                }
+                Ok::<f64, String>(grow)
+            })
+        };
+        let still =
+            self.caption_still(package, pages.first().map_or(line, String::as_str), sized)?;
         let mut bytes = format!(
             "card:{:?}:{:?}:{pages:?}:{moves}",
             package.title(PREVIEW_SIZE),
@@ -448,8 +482,8 @@ impl Titles {
         .into_bytes();
         bytes.extend_from_slice(&PREVIEW.0.to_le_bytes());
         bytes.extend_from_slice(&PREVIEW.1.to_le_bytes());
-        // 1: the first frames.
-        bytes.extend_from_slice(&1u32.to_le_bytes());
+        // 1: the first frames. 2: every card's words are one size.
+        bytes.extend_from_slice(&2u32.to_le_bytes());
         let folder = self
             .previews
             .join(format!("card-{:016x}", crate::media::fnv1a(&bytes)));
@@ -466,72 +500,67 @@ impl Titles {
                 return Ok(CaptionCard { still, frames });
             }
         }
-        let titles: Vec<Title> = pages.iter().map(|page| card_title(package, page)).collect();
-        let mut fonts = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
-        let fonts = fonts.get_or_insert_with(Fonts::new);
-        // One size for every caption the line makes, the largest at which
-        // each fits, so a word does not change size between them.
-        let mut grow = f64::INFINITY;
-        for (at, title) in titles.iter().enumerate() {
-            let moment = Moment {
-                word: 0,
-                layer: Layer::Whole,
-                tint: card_tint(title, at),
-            };
-            grow = grow.min(card_grow(fonts, &spoken_style(title, moment).0)?);
-        }
+        let grow = sized()?;
         std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
         let mut written = Vec::new();
-        for (at, title) in titles.iter().enumerate() {
-            let tint = card_tint(title, at);
-            for word in 0..title.words.len() {
-                let name = format!("{:02}", written.len());
-                let layer = if moves { Layer::Without } else { Layer::Whole };
-                let (mut style, _) = spoken_style(title, Moment { word, layer, tint });
-                grown(&mut style, grow);
-                let base =
-                    meatika_text::render_over(fonts, &style, PREVIEW.0, PREVIEW.1, PREVIEW_GROUND)
-                        .map_err(|error| error.to_string())?;
-                std::fs::write(folder.join(format!("{name}-base.png")), base)
+        self.with_fonts(None, |fonts| -> Result<(), String> {
+            for (at, title) in titles.iter().enumerate() {
+                let tint = card_tint(title, at);
+                for word in 0..title.words.len() {
+                    let name = format!("{:02}", written.len());
+                    let layer = if moves { Layer::Without } else { Layer::Whole };
+                    let (mut style, _) = spoken_style(title, Moment { word, layer, tint });
+                    grown(&mut style, grow);
+                    let base = meatika_text::render_over(
+                        fonts,
+                        &style,
+                        PREVIEW.0,
+                        PREVIEW.1,
+                        PREVIEW_GROUND,
+                    )
                     .map_err(|error| error.to_string())?;
-                let mut entry = CardIndex {
-                    base: format!("{name}-base.png"),
-                    word: None,
-                    focus: None,
-                };
-                if moves {
-                    let (mut alone, spoken) = spoken_style(
-                        title,
-                        Moment {
-                            word,
-                            layer: Layer::Alone,
-                            tint,
-                        },
-                    );
-                    grown(&mut alone, grow);
-                    let painted = meatika_text::render(fonts, &alone, PREVIEW.0, PREVIEW.1)
+                    std::fs::write(folder.join(format!("{name}-base.png")), base)
                         .map_err(|error| error.to_string())?;
-                    let (wide, tall) = (
-                        f64::from(painted.width.max(1)),
-                        f64::from(painted.height.max(1)),
-                    );
-                    entry.focus = spoken
-                        .and_then(|run| painted.runs.get(run).copied().flatten())
-                        .map(|rect| {
-                            [
-                                f64::from(rect.x) / wide,
-                                f64::from(rect.y) / tall,
-                                f64::from(rect.width) / wide,
-                                f64::from(rect.height) / tall,
-                            ]
-                        });
-                    std::fs::write(folder.join(format!("{name}-word.png")), painted.png)
-                        .map_err(|error| error.to_string())?;
-                    entry.word = Some(format!("{name}-word.png"));
+                    let mut entry = CardIndex {
+                        base: format!("{name}-base.png"),
+                        word: None,
+                        focus: None,
+                    };
+                    if moves {
+                        let (mut alone, spoken) = spoken_style(
+                            title,
+                            Moment {
+                                word,
+                                layer: Layer::Alone,
+                                tint,
+                            },
+                        );
+                        grown(&mut alone, grow);
+                        let painted = meatika_text::render(fonts, &alone, PREVIEW.0, PREVIEW.1)
+                            .map_err(|error| error.to_string())?;
+                        let (wide, tall) = (
+                            f64::from(painted.width.max(1)),
+                            f64::from(painted.height.max(1)),
+                        );
+                        entry.focus = spoken
+                            .and_then(|run| painted.runs.get(run).copied().flatten())
+                            .map(|rect| {
+                                [
+                                    f64::from(rect.x) / wide,
+                                    f64::from(rect.y) / tall,
+                                    f64::from(rect.width) / wide,
+                                    f64::from(rect.height) / tall,
+                                ]
+                            });
+                        std::fs::write(folder.join(format!("{name}-word.png")), painted.png)
+                            .map_err(|error| error.to_string())?;
+                        entry.word = Some(format!("{name}-word.png"));
+                    }
+                    written.push(entry);
                 }
-                written.push(entry);
             }
-        }
+            Ok(())
+        })?;
         let json = serde_json::to_vec(&written).map_err(|error| error.to_string())?;
         std::fs::write(&index, json).map_err(|error| error.to_string())?;
         Ok(CaptionCard {
@@ -755,9 +784,9 @@ impl Titles {
         if let Some(found) = self.live_painting(key) {
             return Ok(found);
         }
-        let mut fonts = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
-        let fonts = self.fonts_for(project, &mut fonts);
-        self.paint_live(fonts, key, painting, width, height)
+        self.with_fonts(Some(project), |fonts| {
+            self.paint_live(fonts, key, painting, width, height)
+        })
     }
 
     /// The live painting kept under `key`, if there is one.
@@ -832,9 +861,9 @@ impl Titles {
         if let Some(found) = self.kept_painting(key, width, height) {
             return Ok(found);
         }
-        let mut fonts = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
-        let fonts = self.fonts_for(project, &mut fonts);
-        self.paint_kept(fonts, key, painting, width, height)
+        self.with_fonts(Some(project), |fonts| {
+            self.paint_kept(fonts, key, painting, width, height)
+        })
     }
 
     /// The PNG kept under `key` and the block it holds, if it is on disk.
@@ -973,46 +1002,89 @@ impl Titles {
         let threads = std::thread::available_parallelism()
             .map_or(1, std::num::NonZero::get)
             .min(todo.len());
-        let mut held = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
-        let fonts: &Fonts = self.fonts_for(project, &mut held);
         let next = std::sync::atomic::AtomicUsize::new(0);
-        std::thread::scope(|scope| {
-            for _ in 0..threads {
-                scope.spawn(|| {
-                    loop {
-                        if stopped() {
-                            return;
+        self.with_fonts(Some(project), |fonts| {
+            std::thread::scope(|scope| {
+                for _ in 0..threads {
+                    scope.spawn(|| {
+                        loop {
+                            if stopped() {
+                                return;
+                            }
+                            let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(&(key, painting)) = todo.get(at) else {
+                                return;
+                            };
+                            // A failure is said by the pass, which paints that
+                            // one again and logs why.
+                            let _ = if live {
+                                self.paint_live(fonts, key, painting, width, height)
+                                    .map(|_| ())
+                            } else {
+                                self.paint_kept(fonts, key, painting, width, height)
+                                    .map(|_| ())
+                            };
                         }
-                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&(key, painting)) = todo.get(at) else {
-                            return;
-                        };
-                        // A failure is said by the pass, which paints that
-                        // one again and logs why.
-                        let _ = if live {
-                            self.paint_live(fonts, key, painting, width, height)
-                                .map(|_| ())
-                        } else {
-                            self.paint_kept(fonts, key, painting, width, height)
-                                .map(|_| ())
-                        };
-                    }
-                });
-            }
+                    });
+                }
+            })
         });
     }
 
-    /// The faces, loaded once, with the project's own files added - each
-    /// loaded once for the process.
-    fn fonts_for<'a>(&self, project: &Model, held: &'a mut Option<Fonts>) -> &'a Fonts {
-        let fonts = held.get_or_insert_with(Fonts::new);
-        let mut loaded = self.loaded_files.lock().unwrap_or_else(|e| e.into_inner());
-        for font in &project.fonts {
-            if !font.path.is_empty() && loaded.insert(font.path.clone()) {
-                fonts.add_file(Path::new(&font.path));
+    /// `paint` with the faces, loaded once, and the project's own files
+    /// added - each loaded once for the process. Read by any number at a
+    /// time: a title painted for the monitor does not wait for the hundreds
+    /// painting behind it.
+    fn with_fonts<R>(&self, project: Option<&Model>, paint: impl FnOnce(&Fonts) -> R) -> R {
+        let missing = {
+            let loaded = self.loaded_files.lock().unwrap_or_else(|e| e.into_inner());
+            project
+                .into_iter()
+                .flat_map(|project| project.fonts.iter())
+                .any(|font| !font.path.is_empty() && !loaded.contains(&font.path))
+        };
+        if missing
+            || self
+                .fonts
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none()
+        {
+            let mut held = self.fonts.write().unwrap_or_else(|e| e.into_inner());
+            let fonts = held.get_or_insert_with(Fonts::new);
+            let mut loaded = self.loaded_files.lock().unwrap_or_else(|e| e.into_inner());
+            for font in project.into_iter().flat_map(|project| project.fonts.iter()) {
+                if !font.path.is_empty() && loaded.insert(font.path.clone()) {
+                    fonts.add_file(Path::new(&font.path));
+                }
             }
         }
-        fonts
+        let held = self.fonts.read().unwrap_or_else(|e| e.into_inner());
+        paint(held.as_ref().expect("loaded above"))
+    }
+
+    /// How wide each of `words` is set in `title`'s look, and the space
+    /// between two last, as fractions of the frame's height. None when it
+    /// cannot be told.
+    pub fn word_widths(&self, project: &Model, title: &Title, words: &[&str]) -> Option<Vec<f32>> {
+        let cased: Vec<String> = words
+            .iter()
+            .map(|word| {
+                Title {
+                    content: (*word).to_owned(),
+                    case: title.case.clone(),
+                    ..Title::default()
+                }
+                .display()
+                .0
+            })
+            .collect();
+        let cased: Vec<&str> = cased.iter().map(String::as_str).collect();
+        let style = title_style(title);
+        self.with_fonts(Some(project), |fonts| {
+            meatika_text::word_widths(fonts, &style, &cased)
+        })
+        .ok()
     }
 
     fn remember(&self, key: u64, art: Art) {
@@ -1065,6 +1137,19 @@ struct Placed<'a> {
     visible: bool,
     /// The word said in this share of the title, or none for the whole.
     word: Option<WordPart>,
+}
+
+impl Placed<'_> {
+    /// Whether it is on the picture at `now` seconds, or a moment either
+    /// side of it.
+    fn shows_at(&self, now: f64) -> bool {
+        /// Half a frame, about.
+        const NEAR: f64 = 0.02;
+        let start = self.item.start.display_seconds();
+        let length = meatika_doc::TickDur::from(self.item.len).display_seconds();
+        let (from, to) = self.word.map_or((0.0, 1.0), |word| (word.from, word.to));
+        now >= start + from * length - NEAR && now < start + to * length + NEAR
+    }
 }
 
 /// One timed word's share of a title drawn a word at a time: which word,
@@ -1283,6 +1368,10 @@ const PREVIEW: (u32, u32) = (320, 180);
 /// The line on the card of a caption style that wrote none of its own.
 pub const CARD_LINE: &str = "Make every\nword count";
 const PREVIEW_SIZE: f64 = 0.05;
+/// The em every card's words are shown at, as a fraction of the card's
+/// height, where they fit: styles are told apart by their look, and not by
+/// how large each happens to be.
+const PREVIEW_EM: f64 = 0.2;
 /// How much of the card's width and height the sample fills at most.
 const PREVIEW_FILL: (f64, f64) = (0.8, 0.7);
 const PREVIEW_GROUND: &str = "#1c1c1e";
@@ -2627,7 +2716,10 @@ fn card_pages(line: &str, layout: crate::captions::Layout) -> Vec<String> {
         for word in phrase.split_whitespace() {
             let longer = current.chars().count() + 1 + word.chars().count();
             let full = layout.words_per_line.is_some_and(|most| count >= most);
-            if !current.is_empty() && (full || longer > layout.chars_per_line as usize) {
+            // Khmer's letters stack: a line holds more of them.
+            let holds =
+                layout.chars_per_line as usize * if meatika_text::is_khmer(line) { 2 } else { 1 };
+            if !current.is_empty() && (full || longer > holds) {
                 lines.push(std::mem::take(&mut current));
                 count = 0;
             }

@@ -44,7 +44,9 @@ max_seconds = 2.6
 [look]
 font_family = "Google Sans Code"
 font_weight = 500
-size = 0.9
+khmer_font_family = "Khmer OS Classic"
+khmer_font_weight = 400
+size = 0.96
 color = "#f5f5f4"
 plate = "#111111d9"
 plate_radius = 0.05

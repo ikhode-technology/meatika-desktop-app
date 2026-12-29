@@ -45,7 +45,9 @@ max_seconds = 1.8
 [look]
 font_family = "Bebas Neue"
 font_weight = 400
-size = 1.6
+khmer_font_family = "Koulen"
+khmer_font_weight = 400
+size = 1.21
 color = "#9c928a"
 
 [words.spoken]

@@ -6,6 +6,48 @@ use meatika_doc::model::{CutIn, MediaKind};
 
 use super::*;
 
+/// How long a caption added by dropping a style is, in seconds, where
+/// there is room for it.
+const CAPTION_DURATION: f32 = 2.0;
+
+/// Where a style held at `at` goes among captions at `spans`: the caption
+/// it is held over, or the room there from `start`, `long` at the most.
+/// Room too short to read a word in is the next caption's.
+fn caption_room(spans: &[(f64, f64)], at: f64, start: f64, long: f64) -> (f64, f64) {
+    if let Some((from, to)) = spans.iter().find(|(from, to)| *from <= at && at < *to) {
+        return (*from, to - from);
+    }
+    let start = spans
+        .iter()
+        .filter(|(from, _)| *from <= at)
+        .map(|(_, to)| *to)
+        .fold(start, f64::max);
+    let next = spans
+        .iter()
+        .filter(|(from, _)| *from > at)
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    match next {
+        Some((from, to)) if from - start < 0.3 => (*from, to - from),
+        Some((from, _)) => (start, long.min(from - start)),
+        None => (start, long),
+    }
+}
+
+#[cfg(test)]
+mod caption_drop_tests {
+    use super::caption_room;
+
+    #[test]
+    fn a_style_goes_on_the_caption_under_it_or_in_the_room_beside_it() {
+        let spans = [(1.0, 2.0), (3.0, 4.0), (4.1, 5.0)];
+        assert_eq!(caption_room(&spans, 1.5, 1.5, 2.0), (1.0, 1.0));
+        assert_eq!(caption_room(&spans, 2.5, 2.5, 2.0), (2.5, 0.5));
+        assert_eq!(caption_room(&spans, 2.1, 1.9, 2.0), (2.0, 1.0));
+        assert_eq!(caption_room(&spans, 4.05, 4.05, 2.0), (4.1, 5.0 - 4.1));
+        assert_eq!(caption_room(&spans, 9.0, 9.0, 2.0), (9.0, 2.0));
+    }
+}
+
 impl Studio {
     // ── placing things ──
 
@@ -50,6 +92,17 @@ impl Studio {
                 media: id.to_owned(),
                 start: 0.0,
                 duration: LAYER_DURATION,
+                row: 0,
+                beyond: None,
+            }),
+            // A caption style's card: its captions there take it, or one is
+            // added; see `plan_caption`.
+            "caption" => Some(DropPlan {
+                kind: ClipKind::Text,
+                label: label.to_owned(),
+                media: format!("caption:{id}"),
+                start: 0.0,
+                duration: CAPTION_DURATION,
                 row: 0,
                 beyond: None,
             }),
@@ -119,6 +172,34 @@ impl Studio {
         }
     }
 
+    /// A caption style's card held over the lanes: it goes to the caption
+    /// track wherever it is held - on the caption there, or in the room
+    /// between two - or on a track made for it over the rest.
+    fn plan_caption(&self, mut plan: DropPlan, seconds: f32, row: i32) -> Option<DropPlan> {
+        let lanes = doc_view::lanes(self.doc());
+        plan.start = self
+            .snapped(seconds.max(0.0), 8.0 * self.lanes.seconds_per_pixel, "")
+            .max(0.0);
+        let own = |lane: &LaneId| self.caption_lane(*lane) && !self.lane_locked(*lane);
+        let lane = self
+            .row_track(row)
+            .filter(own)
+            .or_else(|| lanes.iter().copied().find(own));
+        let Some(lane) = lane else {
+            plan.row = self.row_of_lane(*lanes.last()?);
+            plan.beyond = Some(false);
+            return Some(plan);
+        };
+        plan.row = self.row_of_lane(lane);
+        let at = f64::from(seconds.max(0.0));
+        let spans: Vec<(f64, f64)> = doc_view::on_lane(self.doc(), lane)
+            .map(|(_, item)| (doc_view::start_s(item), doc_view::secs(doc_view::end(item))))
+            .collect();
+        let room = caption_room(&spans, at, f64::from(plan.start), f64::from(plan.duration));
+        (plan.start, plan.duration) = (room.0 as f32, room.1 as f32);
+        Some(plan)
+    }
+
     /// A drag over the lanes: the pointer names the moment and the lane.
     pub fn plan(&self, payload: &str, seconds: f32, row: i32) -> Option<DropPlan> {
         let mut plan = self.incoming(payload)?;
@@ -127,6 +208,10 @@ impl Studio {
             return None;
         }
         plan.row = row.clamp(0, lanes - 1);
+        if plan.media.starts_with("caption:") {
+            let row = plan.row;
+            return self.plan_caption(plan, seconds, row);
+        }
         if self
             .row_track(plan.row)
             .is_none_or(|lane| self.lane_locked(lane))
@@ -177,6 +262,9 @@ impl Studio {
         let doc = self.doc();
         let lanes = doc_view::lanes(doc);
         let empty = |lane: &LaneId| doc_view::on_lane(doc, *lane).next().is_none();
+        if plan.media.starts_with("caption:") {
+            return Some(plan);
+        }
         let own = !plan.media.starts_with("transition:")
             && !plan.media.starts_with("sound:")
             && plan.kind != ClipKind::SoundLayer
@@ -235,7 +323,13 @@ impl Studio {
                 commands.extend(font);
                 commands.push(add);
             }
-            ClipKind::Shape => commands.push(shape_command(Some(lane), start, len, &plan.media, &plan.label)),
+            ClipKind::Shape => commands.push(shape_command(
+                Some(lane),
+                start,
+                len,
+                &plan.media,
+                &plan.label,
+            )),
             ClipKind::Filter | ClipKind::Effect | ClipKind::Adjustment => {
                 commands.push(Command::AddLayerClip {
                     start,
@@ -261,7 +355,9 @@ impl Studio {
                 });
             }
         }
-        let trial = Command::Batch { commands: commands.clone() };
+        let trial = Command::Batch {
+            commands: commands.clone(),
+        };
         let Some(after) = doc_view::preview(&self.document, &trial) else {
             return;
         };
@@ -274,7 +370,11 @@ impl Studio {
             commands.push(Command::MoveClipsToNewTrack {
                 moves: new
                     .iter()
-                    .map(|(id, start)| ClipMove { item: *id, start: *start, lane: None })
+                    .map(|(id, start)| ClipMove {
+                        item: *id,
+                        start: *start,
+                        lane: None,
+                    })
                     .collect(),
                 bottom: true,
             });
@@ -286,6 +386,62 @@ impl Studio {
             .map(|(id, _)| id.to_string())
             .filter(|id| self.clip(id).is_some())
             .collect();
+    }
+
+    /// Files from outside the window let go on the timeline: into the bin,
+    /// and on the timeline where they were dropped, one after another.
+    pub fn import_onto(&mut self, paths: Vec<std::path::PathBuf>, seconds: f32, y: f32) {
+        if paths.is_empty() || self.session.is_none() {
+            return;
+        }
+        crate::host::spawn_in_project(
+            move || {
+                paths
+                    .iter()
+                    .map(|path| meatika_host::media::probe(&path.to_string_lossy()))
+                    .collect::<Vec<_>>()
+            },
+            move |studio, _, _, results| {
+                let files: Vec<String> = results
+                    .iter()
+                    .flatten()
+                    .map(|summary| summary.to_new_media().path)
+                    .collect();
+                studio.handle(crate::panes::Msg::Media(
+                    crate::panes::media_bin::MediaMsg::Imported(results),
+                ));
+                studio.place_files(&files, seconds, y);
+            },
+        );
+    }
+
+    /// The bin's files at these paths on the timeline, as if their cards
+    /// had been dragged there from it.
+    fn place_files(&mut self, files: &[String], seconds: f32, y: f32) {
+        let ids: Vec<String> = files
+            .iter()
+            .filter_map(|path| {
+                doc_view::bin(self.doc())
+                    .find(|(_, media)| media.path == *path)
+                    .map(|(id, _)| id.to_string())
+            })
+            .collect();
+        let Some(first) = ids.first().cloned() else {
+            return;
+        };
+        let mut bin = std::mem::take(&mut self.media);
+        bin.assign_rows(self.doc());
+        bin.selected = ids.into_iter().collect();
+        let row = bin.row_of(&first);
+        self.media = bin;
+        let Some(plan) = row.and_then(|row| self.plan_at(&format!("media:{row}"), seconds, y))
+        else {
+            return;
+        };
+        // The timeline is what is looked at now, not a file of the bin.
+        self.close_source();
+        self.place(&plan);
+        self.notify(&t("mediaBin.addedToTimeline"), false);
     }
 
     /// The bin's selection, in the bin's order, when `media_id` is one card
@@ -320,6 +476,16 @@ impl Studio {
 
     /// Commits a plan that has a lane, and selects what it made.
     pub fn place(&mut self, plan: &DropPlan) {
+        if let Some(style) = plan.media.strip_prefix("caption:") {
+            self.handle(crate::panes::Msg::Captions(
+                crate::panes::captions::CaptionsMsg::StyleDropped {
+                    id: style.to_owned(),
+                    start: f64::from(plan.start),
+                    seconds: f64::from(plan.duration),
+                },
+            ));
+            return;
+        }
         if let Some(bottom) = plan.beyond {
             self.place_beyond(plan, bottom);
             return;
@@ -347,7 +513,9 @@ impl Studio {
         // Pictures dropped on an empty timeline's sound track go over it.
         let lane = self
             .first_picture_lane()
-            .filter(|_| plan.kind != ClipKind::Audio && doc_view::lanes(self.doc()).first() == Some(&lane))
+            .filter(|_| {
+                plan.kind != ClipKind::Audio && doc_view::lanes(self.doc()).first() == Some(&lane)
+            })
             .unwrap_or(lane);
         let start = doc_view::tick(f64::from(plan.start));
         let len = doc_view::len(f64::from(plan.duration));
@@ -398,6 +566,12 @@ impl Studio {
         let Some(plan) = self.incoming(payload) else {
             return;
         };
+        if plan.media.starts_with("caption:") {
+            if let Some(plan) = self.plan(payload, self.playhead, 0) {
+                self.place(&plan);
+            }
+            return;
+        }
         let seconds = f64::from(self.playhead.max(0.0));
         if let Some(card) = plan.media.strip_prefix("sound:") {
             self.place_card(card, None, seconds);
@@ -464,7 +638,8 @@ impl Studio {
             return;
         };
         let start = doc_view::tick(f64::from(self.playhead.max(0.0)));
-        if let Some(created) = self.apply_making(meatika_host::graphics::command(&template, start)) {
+        if let Some(created) = self.apply_making(meatika_host::graphics::command(&template, start))
+        {
             self.selection = vec![created];
         }
     }
@@ -517,7 +692,10 @@ impl Studio {
             offset_y,
             title: Some(title),
         };
-        (font.map(|(family, path)| Command::AddFont { family, path }), add)
+        (
+            font.map(|(family, path)| Command::AddFont { family, path }),
+            add,
+        )
     }
 
     /// A shape from the Stickers page, placed the way a title is: over
@@ -989,7 +1167,13 @@ impl Studio {
 }
 
 /// A shape, over the picture, in the figure `shape` names.
-fn shape_command(lane: Option<LaneId>, start: Tick, len: TickLen, shape: &str, name: &str) -> Command {
+fn shape_command(
+    lane: Option<LaneId>,
+    start: Tick,
+    len: TickLen,
+    shape: &str,
+    name: &str,
+) -> Command {
     Command::AddShapeClip {
         start,
         len: Some(len),

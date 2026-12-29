@@ -123,9 +123,16 @@ fn reapply_ui_scale(delay: std::time::Duration) {
 /// matching arrow while it is there.
 struct DropHandler {
     pending: Vec<PathBuf>,
-    on_dropped: Box<dyn Fn(Vec<PathBuf>)>,
-    /// Paths a Wayland drop delivered, from the listener's thread.
-    arrived: std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>,
+    /// Where on the window they were let go, in its logical pixels, where
+    /// the platform says.
+    dropped_at: Option<(f32, f32)>,
+    on_dropped: OnDropped,
+    /// Paths a Wayland drop delivered, from the listener's thread, and
+    /// where on the surface.
+    arrived: Arrived,
+    /// The display's pixels to one of a Wayland surface's units, and to one
+    /// of the window's logical pixels: they differ by the interface scale.
+    scales: (f64, f64),
     /// The Wayland listener, once the window is up and is a Wayland one;
     /// `wayland_tried` says the question has been asked, whatever the
     /// answer, so it is asked once.
@@ -151,7 +158,57 @@ struct DropHandler {
     edge: Option<ResizeDirection>,
 }
 
+/// Told of the files let go over the window, and where on it.
+type OnDropped = Box<dyn Fn(Vec<PathBuf>, Option<(f32, f32)>)>;
+
+/// What a Wayland drop left for the event loop: its paths, and where.
+type Arrived = std::sync::Arc<std::sync::Mutex<(Vec<PathBuf>, (f64, f64))>>;
+
 use slint::winit_030::winit::window::{CursorIcon, ResizeDirection};
+
+/// Where the pointer is on `window`, in its physical pixels: asked as a
+/// file is dropped, since winit says what was dropped and not where, and
+/// hears nothing of the pointer while another program's drag has it.
+#[cfg(target_os = "linux")]
+fn pointer_on(window: &WinitWindow) -> Option<(f64, f64)> {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::protocol::xproto::ConnectionExt;
+    let id = match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok()?,
+        RawWindowHandle::Xcb(handle) => handle.window.get(),
+        _ => return None,
+    };
+    let (display, _) = x11rb::connect(None).ok()?;
+    let found = display.query_pointer(id).ok()?.reply().ok()?;
+    found
+        .same_screen
+        .then(|| (f64::from(found.win_x), f64::from(found.win_y)))
+}
+
+/// See the Linux one.
+#[cfg(windows)]
+fn pointer_on(window: &WinitWindow) -> Option<(f64, f64)> {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
+        return None;
+    };
+    let mut at = POINT { x: 0, y: 0 };
+    // SAFETY: `at` outlives both calls, and the window is alive: winit has
+    // just handed it over.
+    let found = unsafe {
+        GetCursorPos(&mut at) != 0 && ScreenToClient(handle.hwnd.get() as *mut _, &mut at) != 0
+    };
+    found.then(|| (f64::from(at.x), f64::from(at.y)))
+}
+
+/// Not asked elsewhere: a drop there goes to the bin.
+#[cfg(not(any(target_os = "linux", windows)))]
+fn pointer_on(_window: &WinitWindow) -> Option<(f64, f64)> {
+    None
+}
 
 /// How far in from the frame a press still resizes, in logical pixels.
 /// Wide enough to find without aiming, narrow enough to leave the strip's
@@ -192,13 +249,15 @@ fn edge_cursor(edge: ResizeDirection) -> CursorIcon {
 
 impl DropHandler {
     fn new(
-        on_dropped: impl Fn(Vec<PathBuf>) + 'static,
+        on_dropped: impl Fn(Vec<PathBuf>, Option<(f32, f32)>) + 'static,
         on_pressed_away: impl Fn() + 'static,
         on_focused: impl Fn() + 'static,
         on_exiting: impl Fn() + 'static,
     ) -> Self {
         Self {
             pending: Vec::new(),
+            dropped_at: None,
+            scales: (1.0, 1.0),
             on_dropped: Box::new(on_dropped),
             arrived: Default::default(),
             wayland: None,
@@ -261,6 +320,11 @@ impl CustomApplicationHandler for DropHandler {
             self.wayland_tried = true;
             self.wayland = listen_for_wayland_drops(window, &self.arrived);
         }
+        if let Some(window) = winit_window {
+            let own = window.scale_factor();
+            let shown = slint_window.map_or(own, |window| f64::from(window.scale_factor()));
+            self.scales = (own, shown);
+        }
         // Safe start's two signs that the launch got its window: Slint
         // draws the frame as it handles this redraw, and a person presses
         // only what they can see. Before the match, whose arms may return.
@@ -280,7 +344,15 @@ impl CustomApplicationHandler for DropHandler {
         }
         match event {
             WindowEvent::ScaleFactorChanged { .. } => reapply_ui_scale(std::time::Duration::ZERO),
-            WindowEvent::DroppedFile(path) => self.pending.push(path.clone()),
+            WindowEvent::DroppedFile(path) => {
+                if self.pending.is_empty() {
+                    let shown = self.scales.1;
+                    self.dropped_at = winit_window
+                        .and_then(pointer_on)
+                        .map(|(x, y)| ((x / shown) as f32, (y / shown) as f32));
+                }
+                self.pending.push(path.clone());
+            }
             // Back at the front, after Explorer or the file manager: what a
             // dropped file is to an import, a return is to a look for one
             // that went away while the window was open.
@@ -345,10 +417,15 @@ impl CustomApplicationHandler for DropHandler {
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) -> EventResult {
         if let Ok(mut arrived) = self.arrived.lock() {
-            self.pending.append(&mut arrived);
+            if !arrived.0.is_empty() {
+                let by = self.scales.0 / self.scales.1;
+                let (x, y) = arrived.1;
+                self.dropped_at = Some(((x * by) as f32, (y * by) as f32));
+            }
+            self.pending.append(&mut arrived.0);
         }
         if !self.pending.is_empty() {
-            (self.on_dropped)(std::mem::take(&mut self.pending));
+            (self.on_dropped)(std::mem::take(&mut self.pending), self.dropped_at.take());
         }
         EventResult::Propagate
     }
@@ -366,7 +443,7 @@ impl CustomApplicationHandler for DropHandler {
 /// whose next `about_to_wait` hands them over. None on any other display.
 fn listen_for_wayland_drops(
     window: &WinitWindow,
-    arrived: &std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>,
+    arrived: &Arrived,
 ) -> Option<crate::wayland_drop::Listener> {
     use slint::winit_030::winit::raw_window_handle::{
         HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
@@ -379,9 +456,10 @@ fn listen_for_wayland_drops(
         return None;
     };
     let arrived = std::sync::Arc::clone(arrived);
-    let sink = move |paths: Vec<PathBuf>| {
+    let sink = move |paths: Vec<PathBuf>, at: (f64, f64)| {
         if let Ok(mut held) = arrived.lock() {
-            held.extend(paths);
+            held.0.extend(paths);
+            held.1 = at;
         }
         // An empty errand, run on the loop's thread: what wakes it.
         let _ = slint::invoke_from_event_loop(|| {});
@@ -414,13 +492,14 @@ pub fn no_graphics_driver() -> bool {
 ///
 /// `on_files_dropped` fires on the event-loop thread with the paths of a
 /// file (or several) dragged in from outside the window - Finder, Explorer,
-/// a file manager - batched into one call per drag. It is taken here,
+/// a file manager - batched into one call per drag, and where on the window
+/// they were let go, in its logical pixels. It is taken here,
 /// before the window exists, because the backend - and the hook into its
 /// event loop that OS drops arrive through - has to be selected before
 /// anything is built on top of it; see [`DropHandler`]. `on_focused` fires
 /// the same way each time the window is brought back to the front.
 pub fn select_backend(
-    on_files_dropped: impl Fn(Vec<PathBuf>) + 'static,
+    on_files_dropped: impl Fn(Vec<PathBuf>, Option<(f32, f32)>) + 'static,
     on_pressed_away: impl Fn() + 'static,
     on_focused: impl Fn() + 'static,
     on_exiting: impl Fn() + 'static,

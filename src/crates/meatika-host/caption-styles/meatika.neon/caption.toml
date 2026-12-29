@@ -45,7 +45,9 @@ max_seconds = 1.8
 [look]
 font_family = "Space Grotesk"
 font_weight = 700
-size = 0.95
+khmer_font_family = "Kdam Thmor Pro"
+khmer_font_weight = 400
+size = 0.98
 case = "upper"
 color = "#eafbff"
 shadow = true

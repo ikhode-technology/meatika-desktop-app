@@ -44,6 +44,8 @@ max_seconds = 3.0
 [look]
 font_family = "Inter"
 font_weight = 700
+khmer_font_family = "Content"
+khmer_font_weight = 700
 color = "#ffffff"
 outline = "#000000"
 outline_width = 0.01

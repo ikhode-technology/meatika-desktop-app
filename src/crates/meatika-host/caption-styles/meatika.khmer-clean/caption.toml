@@ -19,6 +19,8 @@ max_seconds = 3.5
 [look]
 font_family = "Kantumruy Pro"
 font_weight = 600
+khmer_font_family = "Kantumruy Pro"
+khmer_font_weight = 600
 color = "#ffffff"
 outline = "#000000"
 outline_width = 0.004

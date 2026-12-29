@@ -62,6 +62,8 @@ impl Studio {
         let Some(clip) = self.clip(id).cloned() else {
             return;
         };
+        // The transcript follows what is clicked, on a locked track too.
+        self.captions.transcript.clip_pressed(self, id);
         if self.lane_locked(clip.lane) {
             return;
         }

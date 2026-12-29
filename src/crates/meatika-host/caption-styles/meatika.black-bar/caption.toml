@@ -45,7 +45,9 @@ max_seconds = 3.5
 [look]
 font_family = "Hanken Grotesk"
 font_weight = 700
-size = 0.95
+khmer_font_family = "Kantumruy Pro"
+khmer_font_weight = 700
+size = 0.98
 color = "#ffffff"
 plate = "#000000c9"
 plate_radius = 0.12

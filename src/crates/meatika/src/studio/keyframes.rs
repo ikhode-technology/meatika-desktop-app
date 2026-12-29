@@ -2050,9 +2050,13 @@ impl Studio {
             if list.get_upper() != upper {
                 list.set_upper(upper);
             }
-            let words = self.prefs.caption_words_per_line.unwrap_or(0).min(8) as i32;
+            let layout = crate::panes::captions::caption_layout(self);
+            let words = layout.words_per_line.unwrap_or(0).min(8) as i32;
             if list.get_words_per_line() != words {
                 list.set_words_per_line(words);
+            }
+            if list.get_lines() != layout.lines as i32 {
+                list.set_lines(layout.lines as i32);
             }
         }
         // The captions' look: the caption styles as cards, built-in and
@@ -2061,16 +2065,41 @@ impl Studio {
         let language = crate::i18n::current();
         let cards: Vec<crate::ui::CaptionStyleCard> = {
             let mut painted = self.captions.cards.borrow_mut();
-            styles
+            let latin = self.prefs.caption_latin;
+            // A few at a time where they were never drawn before, so the
+            // window answers while the rest come in.
+            let begun = std::time::Instant::now();
+            let mut waiting = false;
+            let cards = styles
                 .iter()
                 .filter(|style| crate::panes::captions::in_group(style, self.captions.group))
                 .map(|style| {
-                    painted
-                        .entry(format!("{}|{language}", style.id))
-                        .or_insert_with(|| caption_style_card(self, style, &language))
-                        .clone()
+                    let key = format!("{}|{language}|{latin}", style.id);
+                    if let Some(card) = painted.get(&key) {
+                        return card.clone();
+                    }
+                    if begun.elapsed().as_millis() > 40 {
+                        waiting = true;
+                        return crate::ui::CaptionStyleCard {
+                            id: style.id.as_str().into(),
+                            name: caption_style_name(style).into(),
+                            ..Default::default()
+                        };
+                    }
+                    let shown = if latin {
+                        style.clone()
+                    } else {
+                        style.clone().in_khmer()
+                    };
+                    let card = caption_style_card(self, &shown, &language);
+                    painted.insert(key, card.clone());
+                    card
                 })
-                .collect()
+                .collect();
+            if waiting && !self.captions.cards_coming.replace(true) {
+                crate::host::on_ui(|studio, _, _| studio.captions.cards_coming.set(false));
+            }
+            cards
         };
         sync(&models.caption_cards, cards);
         let picked = crate::panes::captions::caption_style_id(self);
@@ -2080,6 +2109,9 @@ impl Studio {
         }
         if styles_global.get_spelling().as_str() != self.captions.spelling {
             styles_global.set_spelling(self.captions.spelling.as_str().into());
+        }
+        if styles_global.get_latin() != self.prefs.caption_latin {
+            styles_global.set_latin(self.prefs.caption_latin);
         }
         if styles_global.get_group() != self.captions.group {
             styles_global.set_group(self.captions.group);
@@ -2156,7 +2188,12 @@ impl Studio {
         let lane = crate::panes::captions::highlight_lane(self);
         highlight.set_shown(lane.is_some());
         if let Some((_, look)) = lane {
-            let looks = look.title.word_looks.as_deref().cloned().unwrap_or_default();
+            let looks = look
+                .title
+                .word_looks
+                .as_deref()
+                .cloned()
+                .unwrap_or_default();
             highlight.set_color_on(looks.spoken.color.is_some());
             if let Some(color) = looks.spoken.color {
                 highlight.set_color(doc_view::to_slint(color));
@@ -2202,7 +2239,10 @@ impl Studio {
             self.speech.model_detail_rows(self),
         );
         sync(&models.speakers, self.speech.speaker_rows());
-        sync(&models.speaker_details, self.speech.speaker_detail_rows(self));
+        sync(
+            &models.speaker_details,
+            self.speech.speaker_detail_rows(self),
+        );
         sync(&models.speaker_mine, self.speech.speaker_mine_rows(self));
         sync(&models.speaker_cards, self.speech.speaker_card_rows());
         sync(&models.speech_languages, self.speech.language_rows());
@@ -2805,7 +2845,13 @@ impl Studio {
                 ),
                 row("ai", t("studio.connectAi"), Glyph::Sparkle, "", true),
                 row("speech", t("studio.textToSpeech"), Glyph::Volume, "", true),
-                row("import-srt", t("studio.importSubtitles"), Glyph::Captions, "", true),
+                row(
+                    "import-srt",
+                    t("studio.importSubtitles"),
+                    Glyph::Captions,
+                    "",
+                    true,
+                ),
                 row(
                     "export-srt",
                     t("studio.exportSubtitles"),
@@ -3013,11 +3059,7 @@ impl Studio {
                 let Some((name, email)) = self.account.names() else {
                     return Vec::new();
                 };
-                let who = if name.trim().is_empty() {
-                    email
-                } else {
-                    name
-                };
+                let who = if name.trim().is_empty() { email } else { name };
                 let mut rows = vec![MenuItemData {
                     label: who.into(),
                     shortcut: email.into(),
@@ -3278,9 +3320,14 @@ fn caption_style_card(
     language: &str,
 ) -> crate::ui::CaptionStyleCard {
     let load = |path: &std::path::Path| slint::Image::load_from_path(path).unwrap_or_default();
-    let line = style
-        .sample(language)
-        .unwrap_or(meatika_host::titles::CARD_LINE);
+    // One line on every card, so they are told apart by their look alone.
+    let line = if studio.prefs.caption_latin && language.starts_with("en") {
+        meatika_host::titles::CARD_LINE
+    } else {
+        style
+            .sample(language)
+            .unwrap_or(meatika_host::titles::CARD_LINE)
+    };
     let card = studio.host.titles.caption_card(style, line).ok();
     let motion = style
         .look

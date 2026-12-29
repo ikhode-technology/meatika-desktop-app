@@ -18,7 +18,7 @@ import {
     ClipField, ClipTextField, SelectedClipData, TextAlignment,
 } from "../timeline/model.slint";
 import { CaptionHighlight, CaptionHighlightSection } from "caption-panel.slint";
-import { WordsPerLine } from "../workspace/captions-page.slint";
+import { CaptionLines, WordsPerLine } from "../workspace/captions-page.slint";
 
 // The Text tab.
 //
@@ -393,6 +393,11 @@ export component TextPanel inherits VerticalLayout {
                 label: I18n.t("captions.wordsPerLine");
                 label-width: 110px;
                 WordsPerLine {}
+            }
+            Row {
+                label: I18n.t("captions.lines");
+                label-width: 110px;
+                CaptionLines {}
             }
             Param {
                 label: I18n.t("textPanel.wordSpacing");

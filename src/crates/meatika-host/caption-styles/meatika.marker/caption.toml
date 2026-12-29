@@ -45,7 +45,9 @@ max_seconds = 1.8
 [look]
 font_family = "Permanent Marker"
 font_weight = 400
-size = 1.2
+khmer_font_family = "Fasthand"
+khmer_font_weight = 400
+size = 1.07
 color = "#ff8a3d"
 outline = "#1a0b00"
 outline_width = 0.006

@@ -7,6 +7,8 @@ import { Glyph, Icon } from "../icons.slint";
 import { Button, Field } from "../primitives/modal.slint";
 import { SwitchRow } from "../inspector/controls.slint";
 import { IconButton } from "../primitives/panel.slint";
+import { SegmentedControl } from "../primitives/segmented-control.slint";
+import { Payload } from "../util.slint";
 
 /// One word said on a caption style's card, painted by the engine.
 export struct CaptionCardFrame {
@@ -46,8 +48,11 @@ export global CaptionStyles {
     /// The id of the style picked.
     in property <string> picked-id;
     /// Which of them the grid shows: 0 all, 1 featured, 2 plain, 3
-    /// animated.
+    /// animated, 4 the person's own, 5 a word at a time, 6 one line, 7 two.
     in property <int> group;
+    /// They are shown and set in their English faces, not the Khmer ones.
+    in property <bool> latin;
+    callback latin-changed(on: bool);
     /// A style picked restyles every caption on the timeline; off, only
     /// the captions selected.
     in property <bool> apply-all: true;
@@ -166,9 +171,23 @@ component CaptionStyleTile inherits Rectangle {
         overflow: elide;
     }
 
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+    // Clicked it is the captions' style; dragged onto the timeline it goes
+    // to the caption track by itself.
+    drag := DragArea {
+        data: Payload.of("caption:\{root.card.id}:\{root.card.name}");
+        drag-image: Payload.preview("caption:\{root.card.id}:\{root.card.name}");
+        drag-image-offset-x: -8;
+        drag-image-offset-y: -4;
+        allow-copy: true;
+
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            accessible-role: button;
+            accessible-label: root.card.name;
+            accessible-description: I18n.t("captions.dragHint");
+            accessible-action-default => { root.clicked(); }
+            clicked => { root.clicked(); }
+        }
     }
 }
 
@@ -201,20 +220,30 @@ export component CaptionStylePicker inherits VerticalLayout {
     in property <bool> with-reach: true;
     spacing: 10px;
 
+    // The letters the styles are in, each named in its own.
+    script := SegmentedControl {
+        options: ["ខ្មែរ", "English"];
+        property <int> now: CaptionStyles.latin ? 1 : 0;
+        current: self.now;
+        changed now => { self.current = self.now; }
+        changed(index) => { CaptionStyles.latin-changed(index == 1); }
+    }
+
     // Each as wide as its word, on a second line where they do not fit.
     FlexboxLayout {
         flex-direction: row;
         flex-wrap: wrap;
         spacing: 4px;
-        for name[index] in [I18n.t("captions.groupAll"), I18n.t("captions.groupFeatured"), I18n.t("captions.groupPlain"), I18n.t("captions.groupAnimated")]: chip := Rectangle {
-            property <bool> on: CaptionStyles.group == index;
+        for name[at] in [I18n.t("captions.groupAll"), I18n.t("captions.groupFeatured"), I18n.t("captions.groupOneWord"), I18n.t("captions.groupOneLine"), I18n.t("captions.groupTwoLines"), I18n.t("captions.groupPlain"), I18n.t("captions.groupAnimated")]: chip := Rectangle {
+            property <int> index: [0, 1, 5, 6, 7, 2, 3][at];
+            property <bool> on: CaptionStyles.group == self.index;
             width: word.preferred-width + 16px;
             height: 24px;
             border-radius: Theme.r-sm;
             background: chip.on ? Theme.field : chip-hit.has-hover ? Theme.field-hover : transparent;
             accessible-role: tab;
             accessible-label: name;
-            accessible-action-default => { CaptionStyles.group-changed(index); }
+            accessible-action-default => { CaptionStyles.group-changed(chip.index); }
             word := Text {
                 text: name;
                 color: chip.on ? Theme.fg : Theme.fg-muted;
@@ -223,7 +252,7 @@ export component CaptionStylePicker inherits VerticalLayout {
             }
             chip-hit := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { CaptionStyles.group-changed(index); }
+                clicked => { CaptionStyles.group-changed(chip.index); }
             }
         }
     }
@@ -355,9 +384,12 @@ export global CaptionList {
     callback keyword(row: int, caret: int);
     /// Every caption cut again: 0 auto, 1 a phrase, 2 a word each.
     callback segment(mode: int);
-    /// The words a line of every caption holds: 0 as the style lays them.
+    /// The words a line of every caption holds: 0 as many as fit.
     in property <int> words-per-line;
     callback words-per-line-changed(words: int);
+    /// How many lines a caption has at once, 1 to 3.
+    in property <int> lines: 1;
+    callback lines-changed(lines: int);
     /// A space put between the words of a language written without.
     callback space-words();
     /// Every caption's punctuation taken out.

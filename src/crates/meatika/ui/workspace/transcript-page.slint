@@ -45,6 +45,10 @@ export global Transcript {
     /// The tracks with sound, and the one read.
     in property <[string]> tracks;
     in property <int> track;
+    /// The recording read of that track, by name; empty for all of it.
+    in property <string> sound;
+    /// Counted up to open the card that takes the gaps out.
+    in-out property <int> gaps-asked;
     in property <bool> by-caption;
     /// The words chosen, first and last; -1 for none.
     in-out property <int> from: -1;
@@ -92,12 +96,13 @@ export global Transcript {
 }
 
 /// A word in the toolbar that opens a list or a card under it.
-component ToolWord inherits Rectangle {
+export component ToolWord inherits Rectangle {
     in property <Glyph> glyph: Glyph.none;
     in property <string> text;
     in property <bool> opens: true;
     callback clicked();
     height: 24px;
+    horizontal-stretch: 0;
     border-radius: Theme.r-sm;
     background: hit.has-hover ? Theme.field-hover : Theme.field;
     HorizontalLayout {
@@ -114,6 +119,7 @@ component ToolWord inherits Rectangle {
             font-size: Theme.fs;
             font-weight: 500;
             vertical-alignment: center;
+            overflow: elide;
         }
         if root.opens: VerticalLayout {
             alignment: center;
@@ -162,32 +168,42 @@ export component Card inherits Rectangle {
     border-radius: Theme.r;
 }
 
-/// A silence: how long it is, and a bin that cuts it out.
+/// A silence: a small mark at the right of the text with how long it is,
+/// and a press on it cuts it out.
 component GapBox inherits Rectangle {
     in property <string> label;
     /// Between words chosen, so it goes with them.
     in property <bool> chosen;
     callback closed();
-    height: 32px;
-    border-radius: Theme.r;
-    border-width: 1px;
-    border-color: Theme.line-strong;
-    background: root.chosen ? Theme.accent-soft : Theme.field;
-    Text {
-        text: root.label;
-        color: Theme.fg-muted;
-        font-size: Theme.fs-sm;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    IconButton {
-        x: parent.width - self.width - 4px;
-        height: parent.height;
-        glyph: Glyph.trash;
-        icon-size: 12px;
-        danger: true;
-        label: I18n.t("transcript.closeGap");
-        clicked => { root.closed(); }
+    height: 20px;
+    chip := Rectangle {
+        x: parent.width - self.width;
+        width: inside.preferred-width;
+        height: 20px;
+        border-radius: 10px;
+        background: hit.has-hover ? Theme.danger-soft : root.chosen ? Theme.accent-soft : Theme.field;
+        accessible-role: button;
+        accessible-label: I18n.t("transcript.closeGap");
+        accessible-action-default => { root.closed(); }
+        inside := HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 7px;
+            spacing: 5px;
+            Text {
+                text: root.label;
+                color: hit.has-hover ? Theme.danger : Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                Icon { glyph: Glyph.trash; size: 11px; tint: hit.has-hover ? Theme.danger : Theme.fg-dim; }
+            }
+        }
+        hit := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.closed(); }
+        }
     }
 }
 
@@ -338,7 +354,9 @@ component WordsField inherits Rectangle {
         Transcript.editing = false;
         root.done();
     }
-    height: Math.max(36px, input.preferred-height + 16px);
+    // Tall enough for several lines, and for its two buttons, one over the
+    // other.
+    height: Math.max(104px, input.preferred-height + 20px);
     border-radius: Theme.r;
     border-width: 1px;
     border-color: Theme.accent;
@@ -351,14 +369,14 @@ component WordsField inherits Rectangle {
         clicked => { input.focus(); }
     }
     input := TextInput {
-        x: 10px;
-        y: 8px;
-        width: parent.width - 74px;
-        height: parent.height - 16px;
+        x: 12px;
+        y: 10px;
+        width: parent.width - 60px;
+        height: parent.height - 20px;
         text: Transcript.edit-text;
         color: Theme.fg;
         font-size: Theme.fs-prose;
-        vertical-alignment: center;
+        vertical-alignment: top;
         single-line: false;
         wrap: word-wrap;
         selection-background-color: Theme.accent;
@@ -376,20 +394,20 @@ component WordsField inherits Rectangle {
         }
     }
     IconButton {
-        x: parent.width - 60px;
-        y: 4px;
-        width: 28px;
-        height: 28px;
+        x: parent.width - 38px;
+        y: 8px;
+        width: 30px;
+        height: 30px;
         glyph: Glyph.check;
         idle: Theme.accent;
         label: I18n.t("transcript.keepEdit");
         clicked => { root.keep(); }
     }
     IconButton {
-        x: parent.width - 32px;
-        y: 4px;
-        width: 28px;
-        height: 28px;
+        x: parent.width - 38px;
+        y: 44px;
+        width: 30px;
+        height: 30px;
         glyph: Glyph.close;
         icon-size: 12px;
         label: I18n.t("common.cancel");
@@ -413,6 +431,8 @@ export component TranscriptPage inherits Rectangle {
     property <float> over: 0.5;
     property <float> down-to: 0.2;
     property <bool> choosing: Transcript.from >= 0 && !Transcript.brushing;
+    property <int> gaps-asked: Transcript.gaps-asked;
+    changed gaps-asked => { pauses-card.show(); }
     /// Counted up to end the edit under way.
     property <int> finish;
     property <length> text-height: Math.max(0px, root.fill-height - 38px);
@@ -467,7 +487,9 @@ export component TranscriptPage inherits Rectangle {
             spacing: 6px;
             track := ToolWord {
                 glyph: Glyph.waveform;
-                text: Transcript.track >= 0 ? Transcript.tracks[Transcript.track] : "–";
+                max-width: 170px;
+                text: Transcript.track < 0 ? "–"
+                    : Transcript.tracks[Transcript.track] + (Transcript.sound != "" ? " · " + Transcript.sound : "");
                 clicked => { track-list.show(); }
             }
             view := ToolWord {
@@ -476,13 +498,6 @@ export component TranscriptPage inherits Rectangle {
                 clicked => { view-list.show(); }
             }
             Rectangle { horizontal-stretch: 1; }
-            pauses := ToolWord {
-                visible: Transcript.ready;
-                glyph: Glyph.clock;
-                text: root.width < 285px ? "" : I18n.t("transcript.pauses");
-                opens: false;
-                clicked => { pauses-card.show(); }
-            }
         }
 
         // No words on this track yet: said, over the styles they can be
@@ -508,7 +523,7 @@ export component TranscriptPage inherits Rectangle {
                             spacing: 2px;
                             Text {
                                 text: Transcript.track >= 0
-                                    ? I18n.t1("transcript.noneOn", Transcript.tracks[Transcript.track])
+                                    ? I18n.t1("transcript.noneOn", Transcript.sound != "" ? Transcript.sound : Transcript.tracks[Transcript.track])
                                     : I18n.t("transcript.none");
                                 color: Theme.fg;
                                 font-size: Theme.fs;
@@ -650,9 +665,9 @@ export component TranscriptPage inherits Rectangle {
                 if root.choosing && Transcript.editing: WordsField {
                     property <int> finish: root.finish;
                     changed finish => { self.keep(); }
-                    x: 8px;
+                    x: (text.width - self.width) / 2;
                     y: Math.clamp(Transcript.bar-y - 6px, 0px, Math.max(0px, text.height - self.height));
-                    width: text.width - 20px;
+                    width: Math.min(text.width - 20px, 260px);
                     done => { keys.focus(); }
                 }
             }
@@ -702,7 +717,7 @@ export component TranscriptPage inherits Rectangle {
 
     pauses-card := PopupWindow {
         x: Math.max(8px, root.width - 252px);
-        y: 30px;
+        y: 0px;
         width: 240px;
         height: 124px;
         close-policy: close-on-click-outside;
@@ -751,7 +766,7 @@ export component TranscriptPage inherits Rectangle {
                     }
                 }
                 Button {
-                    label: I18n.t("transcript.shortenPauses");
+                    label: I18n.t("transcript.removeGaps");
                     primary: true;
                     block: true;
                     clicked => {

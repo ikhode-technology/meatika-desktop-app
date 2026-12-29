@@ -45,7 +45,9 @@ max_seconds = 1.8
 [look]
 font_family = "Pacifico"
 font_weight = 400
-size = 1.3
+khmer_font_family = "Fasthand"
+khmer_font_weight = 400
+size = 1.1
 color = "#ffffff"
 shadow = true
 

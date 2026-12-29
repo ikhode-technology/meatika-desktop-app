@@ -363,6 +363,12 @@ pub struct Preferences {
     /// How many words a line of a caption holds; `None` is as its style
     /// lays them.
     pub caption_words_per_line: Option<u32>,
+    /// How many lines a caption has at once; `None` is as its style lays
+    /// them.
+    pub caption_lines: Option<u32>,
+    /// The caption styles are shown and set in their English faces, not
+    /// their Khmer ones.
+    pub caption_latin: bool,
     /// The chosen speech model id.
     pub tts_model: Option<String>,
     /// The chosen voice id.

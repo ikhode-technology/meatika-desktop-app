@@ -45,7 +45,9 @@ max_seconds = 1.8
 [look]
 font_family = "DM Serif Display"
 font_weight = 400
-size = 1.2
+khmer_font_family = "Suwannaphum"
+khmer_font_weight = 400
+size = 1.07
 color = "#0f0f0f"
 plate = "#f6c239"
 plate_radius = 0.08

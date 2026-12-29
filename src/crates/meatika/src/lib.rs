@@ -81,7 +81,7 @@ mod wayland_drop {
         pub unsafe fn start(
             _display: std::ptr::NonNull<std::ffi::c_void>,
             _surface: std::ptr::NonNull<std::ffi::c_void>,
-            _sink: impl Fn(Vec<std::path::PathBuf>) + Send + 'static,
+            _sink: impl Fn(Vec<std::path::PathBuf>, (f64, f64)) + Send + 'static,
         ) -> Option<Listener> {
             None
         }
@@ -320,6 +320,66 @@ fn watch_window_thread() -> slint::Timer {
     tick
 }
 
+std::thread_local! {
+    /// The files just let go over the window, until the timeline or the bin
+    /// has them.
+    static FILES_LET_GO: std::cell::RefCell<Vec<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether every one of these files is a subtitle file.
+fn all_subtitles(paths: &[std::path::PathBuf]) -> bool {
+    !paths.is_empty()
+        && paths.iter().all(|path| {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    meatika_host::srt::EXTENSIONS
+                        .iter()
+                        .any(|known| ext.eq_ignore_ascii_case(known))
+                })
+        })
+}
+
+/// Files dropped on the window and not on the timeline.
+fn files_dropped(paths: Vec<std::path::PathBuf>) {
+    Shell::with(|shell, app| {
+        {
+            let mut studio = shell.studio.borrow_mut();
+            // Sound files dropped while the library shows its
+            // Audio page go into the user's own sounds, as its
+            // Import would take them; anything else, or the page
+            // not up, into the project's bin.
+            let to_library = studio.sounds.shown
+                && !paths.is_empty()
+                && paths
+                    .iter()
+                    .all(|path| meatika_host::sounds::is_sound(path));
+            // A subtitle file dropped in becomes captions, as
+            // ChatCut's "Import as Captions" makes it.
+            let subtitles = all_subtitles(&paths);
+            if studio.on_start {
+                // On the launch screen there is no project to
+                // import into: a dropped project opens, and media
+                // starts one.
+                studio.handle(Msg::Start(StartMsg::Dropped(paths)));
+            } else if subtitles {
+                for path in paths {
+                    studio.handle(Msg::Captions(
+                        crate::panes::captions::CaptionsMsg::ImportSrtFrom(path),
+                    ));
+                }
+            } else if to_library {
+                studio.handle(Msg::Sounds(SoundsMsg::Import(paths)));
+            } else {
+                studio.handle(Msg::Media(MediaMsg::Import(paths)));
+            }
+        }
+        shell.studio.borrow_mut().refresh_art();
+        shell.studio.borrow().publish(&app, &shell.models);
+    });
+}
+
 fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint::PlatformError> {
     // The interface scale: a percent of the display's own, applied once
     // the window is up and kept through moves between monitors; see
@@ -346,51 +406,27 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // dropped file gets the same probe, the same failure notice, and the
     // same "no project open yet" no-op that a picked one does.
     let gpu = platform::select_backend(
-        |paths| {
-            Shell::with(|shell, app| {
-                {
-                    let mut studio = shell.studio.borrow_mut();
-                    // Sound files dropped while the library shows its
-                    // Audio page go into the user's own sounds, as its
-                    // Import would take them; anything else, or the page
-                    // not up, into the project's bin.
-                    let to_library = studio.sounds.shown
-                        && !paths.is_empty()
-                        && paths
-                            .iter()
-                            .all(|path| meatika_host::sounds::is_sound(path));
-                    // A subtitle file dropped in becomes captions, as
-                    // ChatCut's "Import as Captions" makes it.
-                    let subtitles = !paths.is_empty()
-                        && paths.iter().all(|path| {
-                            path.extension()
-                                .and_then(|ext| ext.to_str())
-                                .is_some_and(|ext| {
-                                    meatika_host::srt::EXTENSIONS
-                                        .iter()
-                                        .any(|known| ext.eq_ignore_ascii_case(known))
-                                })
-                        });
-                    if studio.on_start {
-                        // On the launch screen there is no project to
-                        // import into: a dropped project opens, and media
-                        // starts one.
-                        studio.handle(Msg::Start(StartMsg::Dropped(paths)));
-                    } else if subtitles {
-                        for path in paths {
-                            studio.handle(Msg::Captions(
-                                crate::panes::captions::CaptionsMsg::ImportSrtFrom(path),
-                            ));
-                        }
-                    } else if to_library {
-                        studio.handle(Msg::Sounds(SoundsMsg::Import(paths)));
-                    } else {
-                        studio.handle(Msg::Media(MediaMsg::Import(paths)));
+        // A drop on the timeline goes on it where it was let go, and into
+        // the bin; the timeline is asked first, since only it knows what
+        // moment and track a place of the window is.
+        |paths, at| match at {
+            Some((x, y)) if !all_subtitles(&paths) => {
+                FILES_LET_GO.with(|held| held.borrow_mut().extend(paths));
+                Shell::with(|_, app| {
+                    let ground = app.global::<crate::ui::FileDrops>();
+                    ground.set_x(x);
+                    ground.set_y(y);
+                    ground.set_token(ground.get_token() + 1);
+                });
+                // No timeline under it has answered by then.
+                slint::Timer::single_shot(std::time::Duration::from_millis(120), || {
+                    let paths = FILES_LET_GO.with(std::cell::RefCell::take);
+                    if !paths.is_empty() {
+                        files_dropped(paths);
                     }
-                }
-                shell.studio.borrow_mut().refresh_art();
-                shell.studio.borrow().publish(&app, &shell.models);
-            });
+                });
+            }
+            _ => files_dropped(paths),
         },
         // A press anywhere but the field being typed into takes the focus
         // back, the way a browser does; the field commits on the way out.
@@ -1479,6 +1515,13 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                                       y: f32| {
         state.drop = state.plan_at(payload.as_str(), seconds, y);
     }));
+    app.global::<crate::ui::FileDrops>()
+        .on_landed(on_window!(|state, seconds: f32, y: f32| {
+            let paths = FILES_LET_GO.with(std::cell::RefCell::take);
+            if !paths.is_empty() {
+                state.import_onto(paths, seconds, y);
+            }
+        }));
     editor.on_dropped(on_window!(|state,
                                   payload: SharedString,
                                   seconds: f32,
@@ -1897,6 +1940,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         list.on_words_per_line_changed(on_window!(|state, words: i32| {
             state.handle(Msg::Captions(M::WordsPerLine(words)));
         }));
+        list.on_lines_changed(on_window!(|state, lines: i32| {
+            state.handle(Msg::Captions(M::Lines(lines)));
+        }));
         list.on_space_words(on_window!(|state| {
             state.handle(Msg::Captions(M::SpaceWords));
         }));
@@ -1995,6 +2041,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         }));
         styles.on_group_changed(on_window!(|state, group: i32| {
             state.handle(Msg::Captions(M::GroupChanged(group)));
+        }));
+        styles.on_latin_changed(on_window!(|state, on: bool| {
+            state.handle(Msg::Captions(M::LatinToggled(on)));
         }));
         styles.on_shown_toggled(on_window!(|state| {
             state.handle(Msg::Captions(M::ToggleShown));

@@ -1673,5 +1673,13 @@
   "captions.regenerate": "Regenerate",
   "transcript.noneOn": "No transcript for {0} yet",
   "transcript.makeHint": "Pick a style, then press Generate captions.",
-  "transcript.addSound": "Add a video or audio with speech to the timeline first."
+  "transcript.addSound": "Add a video or audio with speech to the timeline first.",
+  "transcript.removeGaps": "Remove gaps",
+  "captions.groupOneWord": "One word",
+  "captions.groupOneLine": "One line",
+  "captions.groupTwoLines": "Two lines",
+  "captions.lines": "Lines on screen",
+  "captions.newCaption": "New caption",
+  "captions.dragHint": "Click to use it, or drag it onto the timeline",
+  "mediaBin.addedToTimeline": "Added to the timeline and the library"
 }

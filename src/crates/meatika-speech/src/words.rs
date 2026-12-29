@@ -135,7 +135,7 @@ fn ends_clause(word: &str) -> bool {
 /// bracket after it.
 fn ends_sentence(word: &str) -> bool {
     let trimmed = word.trim_end_matches(['"', '\'', '”', '’', ')', ']', '»', '」', '』']);
-    trimmed.ends_with(['.', '!', '?', '…', '。', '！', '？'])
+    trimmed.ends_with(['.', '!', '?', '…', '。', '！', '？', '។', '៕'])
 }
 
 /// Characters of a line, as a reader counts them.
@@ -151,6 +151,17 @@ fn chars(text: &str) -> usize {
 /// to the next caption's start when that is less than a [`PAUSE`] later,
 /// so the screen does not blink empty between them.
 pub fn captions(words: &[Word], layout: Layout) -> Vec<Segment> {
+    captions_measured(words, layout, &chars)
+}
+
+/// [`captions`], with how long each word is told by `length`, in the
+/// layout's characters: a script whose letters stack, as Khmer's do, takes
+/// less of a line than its characters count.
+pub fn captions_measured(
+    words: &[Word],
+    layout: Layout,
+    length: &dyn Fn(&str) -> usize,
+) -> Vec<Segment> {
     let words: Vec<&Word> = words
         .iter()
         .filter(|word| !word.text.trim().is_empty())
@@ -163,7 +174,7 @@ pub fn captions(words: &[Word], layout: Layout) -> Vec<Segment> {
         let next = words.get(index + 1);
         let pause = next.is_some_and(|next| next.start - word.end >= PAUSE);
         if next.is_none() || pause || ends_sentence(word.text.trim()) {
-            lay(&phrase, layout, &mut out);
+            lay(&phrase, layout, length, &mut out);
             phrase.clear();
         }
     }
@@ -236,13 +247,13 @@ impl Room {
 /// sum of each screen's length squared - least when they are even - less
 /// [`CLAUSE_WORTH`] for each cut at a comma, and [`LEAN_COST`] more for
 /// each after a leaning word. Each screen's lines are broken as evenly.
-fn lay(phrase: &[&Word], layout: Layout, out: &mut Vec<Segment>) {
+fn lay(phrase: &[&Word], layout: Layout, length: &dyn Fn(&str) -> usize, out: &mut Vec<Segment>) {
     let n = phrase.len();
     if n == 0 {
         return;
     }
     let room = Room::of(layout);
-    let lengths: Vec<usize> = phrase.iter().map(|word| chars(word.text.trim())).collect();
+    let lengths: Vec<usize> = phrase.iter().map(|word| length(word.text.trim())).collect();
     // best[j]: the fewest screens and least cost for the first j words,
     // and where the last of them starts. Of two as good, the one whose
     // last screen starts later: the earlier ones fuller.

@@ -46,7 +46,9 @@ max_seconds = 1.0
 [look]
 font_family = "Bangers"
 font_weight = 400
-size = 2.2
+khmer_font_family = "Konkhmer Sleokchher"
+khmer_font_weight = 400
+size = 1.42
 case = "upper"
 color = "#ffffff"
 outline = "#0a0a0a"

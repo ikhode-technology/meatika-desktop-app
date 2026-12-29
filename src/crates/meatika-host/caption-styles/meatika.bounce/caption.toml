@@ -45,6 +45,8 @@ max_seconds = 1.6
 [look]
 font_family = "Montserrat"
 font_weight = 900
+khmer_font_family = "Kdam Thmor Pro"
+khmer_font_weight = 400
 size = 1.0
 case = "upper"
 color = "#ffffff"

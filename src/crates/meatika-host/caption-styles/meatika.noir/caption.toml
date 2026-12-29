@@ -45,6 +45,8 @@ max_seconds = 2.2
 [look]
 font_family = "DM Serif Display"
 font_weight = 400
+khmer_font_family = "Moulpali"
+khmer_font_weight = 400
 size = 1.0
 color = "#f5efe3"
 shadow = true

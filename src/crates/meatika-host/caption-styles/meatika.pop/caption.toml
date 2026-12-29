@@ -45,7 +45,9 @@ max_seconds = 1.5
 [look]
 font_family = "Hanken Grotesk"
 font_weight = 800
-size = 1.15
+khmer_font_family = "Bayon"
+khmer_font_weight = 400
+size = 1.05
 color = "#ffffff"
 outline = "#000000"
 outline_width = 0.008

@@ -45,7 +45,9 @@ max_seconds = 1.4
 [look]
 font_family = "Bangers"
 font_weight = 400
-size = 1.5
+khmer_font_family = "Konkhmer Sleokchher"
+khmer_font_weight = 400
+size = 1.18
 color = "#000000"
 plate = "#ffffff"
 plate_radius = 0.05

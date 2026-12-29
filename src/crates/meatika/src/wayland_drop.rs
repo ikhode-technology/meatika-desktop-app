@@ -58,7 +58,8 @@ pub struct Listener {
 impl Listener {
     /// Starts listening on `display`, the `*mut wl_display` winit opened,
     /// for drops on the surface at `surface`, winit's `*mut wl_surface`;
-    /// the paths of each drop go to `sink`. None when the thread could not
+    /// the paths of each drop go to `sink`, with where on the surface it
+    /// was, in the surface's own units. None when the thread could not
     /// be spawned.
     ///
     /// # Safety
@@ -69,7 +70,7 @@ impl Listener {
     pub unsafe fn start(
         display: NonNull<c_void>,
         surface: NonNull<c_void>,
-        sink: impl Fn(Vec<PathBuf>) + Send + 'static,
+        sink: impl Fn(Vec<PathBuf>, (f64, f64)) + Send + 'static,
     ) -> Option<Listener> {
         // Which of this client's surfaces is the window: a drag over a
         // popup is not a drop on the editor. Unknowable means any.
@@ -111,6 +112,9 @@ impl Drop for Listener {
 #[derive(Default)]
 struct OfferData(Mutex<Vec<String>>);
 
+/// What is told of a drop: its paths, and where it was.
+type Sink = Box<dyn Fn(Vec<PathBuf>, (f64, f64)) + Send>;
+
 /// What the thread knows: the globals, the device, and the offer of the
 /// drag in progress.
 struct State {
@@ -121,13 +125,15 @@ struct State {
     surface: Option<u32>,
     /// The offer the pointer is dragging over the window, once accepted.
     current: Option<WlDataOffer>,
-    sink: Box<dyn Fn(Vec<PathBuf>) + Send>,
+    /// Where on the surface the drag last was.
+    at: (f64, f64),
+    sink: Sink,
 }
 
 fn listen(
     display: usize,
     surface: Option<u32>,
-    sink: Box<dyn Fn(Vec<PathBuf>) + Send>,
+    sink: Sink,
     stop: Arc<AtomicBool>,
 ) {
     // SAFETY: `display` is winit's live wl_display, which `Listener::start`'s
@@ -144,6 +150,7 @@ fn listen(
         device: None,
         surface,
         current: None,
+        at: (0.0, 0.0),
         sink,
     };
     if queue.roundtrip(&mut state).is_err() {
@@ -284,9 +291,11 @@ impl Dispatch<WlDataDevice, ()> for State {
             wl_data_device::Event::Enter {
                 serial,
                 surface,
+                x,
+                y,
                 id: Some(offer),
-                ..
             } => {
+                state.at = (x, y);
                 let on_window = state
                     .surface
                     .is_none_or(|wanted| surface.id().protocol_id() == wanted);
@@ -305,6 +314,7 @@ impl Dispatch<WlDataDevice, ()> for State {
                     offer.destroy();
                 }
             }
+            wl_data_device::Event::Motion { x, y, .. } => state.at = (x, y),
             wl_data_device::Event::Leave => {
                 if let Some(offer) = state.current.take() {
                     offer.destroy();
@@ -320,14 +330,14 @@ impl Dispatch<WlDataDevice, ()> for State {
                 }
                 offer.destroy();
                 if !paths.is_empty() {
-                    (state.sink)(paths);
+                    (state.sink)(paths, state.at);
                 }
             }
             // The clipboard is not this device's business; the offer is
             // let go so the compositor need not keep it for us.
             wl_data_device::Event::Selection { id: Some(offer) } => offer.destroy(),
             // An offer's mime types arrive on the offer itself before the
-            // drag enters, and the pointer's motion changes nothing here.
+            // drag enters.
             _ => {}
         }
     }

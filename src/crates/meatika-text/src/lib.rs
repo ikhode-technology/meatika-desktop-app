@@ -1708,6 +1708,70 @@ impl Ink {
     }
 }
 
+/// How wide each of `words` is set in `style`, and the space between two
+/// of them last, as fractions of the frame's height: what a line of them
+/// needs. The style's own words, runs and box are not looked at.
+pub fn word_widths(fonts: &Fonts, style: &TitleStyle, words: &[&str]) -> Result<Vec<f32>, Error> {
+    /// The frame measured on: tall enough that rounding is lost in it.
+    const TALL: f32 = 1000.0;
+    // A word a line, and last the two that tell how wide a space is.
+    let mut content = String::new();
+    for word in words.iter().copied().chain(["n n", "nn"]) {
+        content.extend(word.chars().filter(|c| !c.is_control()));
+        content.push('\n');
+    }
+    let style = TitleStyle {
+        content,
+        runs: Vec::new(),
+        ..style.clone()
+    };
+    let em = style.font_size.clamp(0.005, 1.0) as f32 * TALL;
+    let (looks, look_of) = looks_of(&style);
+    let casting = fonts.cast_looks(&style, &looks, &look_of)?;
+    let own = {
+        let (data, index) = &casting.faces[0];
+        rustybuzz::Face::from_slice((**data).as_ref(), *index).ok_or(Error::BadFont)?
+    };
+    let (faces, keys): (Vec<rustybuzz::Face<'_>>, Vec<FaceKey>) = casting
+        .faces
+        .iter()
+        .map(|(data, index)| {
+            let bytes = (**data).as_ref();
+            let face = rustybuzz::Face::from_slice(bytes, *index).unwrap_or_else(|| own.clone());
+            (face, FaceKey::of(bytes, *index))
+        })
+        .unzip();
+    let setter = Setter {
+        faces: &faces,
+        keys: &keys,
+        pictures: &fonts.pictures,
+        em,
+        tracking: style.tracking as f32 * TALL,
+        word_spacing: style.word_spacing as f32 * TALL,
+        looks: &looks,
+        metrics: &vec![(0.0, 0.0); looks.len()],
+    };
+    let mut widths: Vec<f32> = style
+        .content
+        .lines()
+        .zip(&casting.paragraphs)
+        .map(|(text, face_of)| {
+            let at = text.as_ptr() as usize - style.content.as_ptr() as usize;
+            let para = Paragraph {
+                text,
+                bidi: ParagraphBidiInfo::new(text, None),
+                face_of,
+                look_of: look_of.get(at..at + text.len()).unwrap_or(&[]),
+            };
+            setter.set(&para, 0..text.len(), false).width / TALL
+        })
+        .collect();
+    let without = widths.pop().unwrap_or_default();
+    let with = widths.pop().unwrap_or_default();
+    widths.push((with - without).max(0.0));
+    Ok(widths)
+}
+
 /// What [`paint`] hands back.
 type Painted = (Pixmap, Block, Vec<WordRect>, Vec<Option<WordRect>>);
 
@@ -2733,6 +2797,17 @@ mod tests {
 
     /// A limit narrower than the words wraps them: the block comes out no
     /// wider than the limit and taller than the one-line block.
+    #[test]
+    fn words_are_as_wide_as_they_are_painted() {
+        let fonts = Fonts::bundled();
+        let line = style("Khmer words");
+        let widths = word_widths(&fonts, &line, &["Khmer", "words"]).unwrap();
+        assert_eq!(widths.len(), 3, "a width a word, and the space");
+        let whole = widths.iter().sum::<f32>() * 1000.0;
+        let painted = render_frame(&fonts, &line, 1000, 1000).unwrap().block_width as f32;
+        assert!((whole - painted).abs() < 3.0, "{whole} against {painted}");
+    }
+
     #[test]
     fn a_width_limit_wraps_words_onto_more_lines() {
         let fonts = Fonts::new();

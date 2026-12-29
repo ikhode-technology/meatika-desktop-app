@@ -41,11 +41,22 @@ path = "src/main.rs"
 # pipe the drop is read through and the poll that waits on it.
 [target.'cfg(target_os = "linux")'.dependencies]
 wayland-client = "0.31"
+# Where the pointer is as a file is dropped on X11, which winit does not
+# say; the crate winit itself draws with there.
+x11rb = "0.13"
 wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
 libc = "0.2"
 
 # `_exit`, the way out past the C++ libraries' static destructors; see
 # `leave` in lib.rs.
+# Where the pointer is as a file is dropped on Windows; see platform.rs.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 

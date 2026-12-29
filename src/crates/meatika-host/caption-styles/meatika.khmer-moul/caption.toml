@@ -19,6 +19,8 @@ max_seconds = 3.5
 [look]
 font_family = "Moul"
 font_weight = 400
+khmer_font_family = "Moul"
+khmer_font_weight = 400
 color = "#ffe9a8"
 plate = "#000000b0"
 plate_radius = 0.15

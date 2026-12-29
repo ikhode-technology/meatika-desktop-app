@@ -45,7 +45,9 @@ max_seconds = 1.2
 [look]
 font_family = "Archivo Black"
 font_weight = 400
-size = 1.4
+khmer_font_family = "Koulen"
+khmer_font_weight = 400
+size = 1.14
 case = "upper"
 color = "#ffffff"
 shadow = true
