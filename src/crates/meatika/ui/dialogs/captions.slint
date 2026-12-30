@@ -50,9 +50,8 @@ export global CaptionStyles {
     /// Which of them the grid shows: 0 all, 1 featured, 2 plain, 3
     /// animated, 4 the person's own, 5 a word at a time, 6 one line, 7 two.
     in property <int> group;
-    /// They are shown and set in their English faces, not the Khmer ones.
-    in property <bool> latin;
-    callback latin-changed(on: bool);
+    /// A card pointed at: the frames that play it are wanted.
+    callback pointed(id: string);
     /// A style picked restyles every caption on the timeline; off, only
     /// the captions selected.
     in property <bool> apply-all: true;
@@ -187,6 +186,9 @@ component CaptionStyleTile inherits Rectangle {
             accessible-description: I18n.t("captions.dragHint");
             accessible-action-default => { root.clicked(); }
             clicked => { root.clicked(); }
+            changed has-hover => {
+                if (self.has-hover) { CaptionStyles.pointed(root.card.id); }
+            }
         }
     }
 }
@@ -219,15 +221,6 @@ export component CaptionStylePicker inherits VerticalLayout {
     /// The switch between every caption and those selected is shown.
     in property <bool> with-reach: true;
     spacing: 10px;
-
-    // The letters the styles are in, each named in its own.
-    script := SegmentedControl {
-        options: ["ខ្មែរ", "English"];
-        property <int> now: CaptionStyles.latin ? 1 : 0;
-        current: self.now;
-        changed now => { self.current = self.now; }
-        changed(index) => { CaptionStyles.latin-changed(index == 1); }
-    }
 
     // Each as wide as its word, on a second line where they do not fit.
     FlexboxLayout {

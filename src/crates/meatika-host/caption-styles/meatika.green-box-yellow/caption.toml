@@ -1,0 +1,37 @@
+# Two words over two, the spoken one on a block.
+format = 1
+
+[caption]
+id = "meatika.green-box-yellow"
+[caption.names]
+en = "Yellow Stack"
+
+# Khmer in every language: that is what it is for.
+[caption.samples]
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
+
+[layout]
+chars_per_line = 16
+lines = 2
+words_per_line = 2
+max_seconds = 1.8
+
+[look]
+font_family = "Koh Santepheap"
+font_weight = 900
+khmer_font_family = "Koh Santepheap"
+khmer_font_weight = 900
+size = 1.15
+color = "#ffffff"
+outline = "#000000"
+outline_width = 0.008
+line_height = 1.5
+
+[words.spoken]
+plate = "#ffe600"
+color = "#0a0a0a"
+outline = "#ffe600"
+
+[motion]
+kind = "pop"
+seconds = 0.12

@@ -17,6 +17,9 @@ export global WordsInPlace {
     callback opened(id: string);
     callback committed(id: string, text: string);
     callback cancelled();
+    /// Closed from the keyboard: the keys are the editor's again, so an
+    /// undo or an arrow right after is heard.
+    callback closed();
 }
 
 /// The box the words are typed in. Enter or a click elsewhere keeps them,
@@ -65,11 +68,14 @@ export component WordsEditor inherits Rectangle {
         key-pressed(event) => {
             if (event.text == Key.Escape) {
                 root.done = true;
+                WordsInPlace.closed();
                 WordsInPlace.cancelled();
                 return accept;
             }
             if (event.text == Key.Return && !event.modifiers.shift) {
-                root.keep();
+                root.done = true;
+                WordsInPlace.closed();
+                WordsInPlace.committed(WordsInPlace.id, words.text);
                 return accept;
             }
             return reject;

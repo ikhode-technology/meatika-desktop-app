@@ -317,6 +317,12 @@ export global Editor {
     /// a press there would take: one that is selected, since off the frame
     /// only a selected picture's outline is there to be seen.
     pure callback stage-hit(x: float, y: float) -> bool;
+    /// What a press there would take, by id, for its outline and the
+    /// pointer; empty over nothing and over a picture that is the ground.
+    pure callback stage-over(x: float, y: float) -> string;
+    /// A button by a title's box: "words", "smaller", "larger", "centre",
+    /// "upright", "together" or "delete".
+    callback stage-tool(id: string, tool: string);
     /// A title was double-clicked on the stage: the inspector turns to its
     /// words and the field takes the caret, so the next key types into the
     /// title. The token changes with every such double-click.

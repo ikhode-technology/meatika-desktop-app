@@ -1,0 +1,38 @@
+# Big words that appear as they are said.
+format = 1
+
+[caption]
+id = "meatika.reveal-blue"
+[caption.names]
+en = "Reveal Blue"
+
+# Khmer in every language: that is what it is for.
+[caption.samples]
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
+
+[layout]
+chars_per_line = 22
+lines = 1
+words_per_line = 3
+max_seconds = 1.8
+
+[look]
+font_family = "Dangrek"
+font_weight = 400
+khmer_font_family = "Dangrek"
+khmer_font_weight = 400
+size = 1.28
+color = "#ffffff"
+outline = "#000000"
+outline_width = 0.008
+shadow = true
+
+[words.upcoming]
+opacity = 0.0
+
+[words.spoken]
+color = "#38bdf8"
+
+[motion]
+kind = "fade"
+seconds = 0.12

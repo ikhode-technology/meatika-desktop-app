@@ -479,7 +479,7 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "captions_styles",
             "List caption styles",
-            "Every caption style - built in (48: plain, animated word by word, cards that slide or pop, Khmer) and the user's or made ones - with its id, name, layout, look, word motion, card motion (`cardIn`, `cardOut`, `cardLoop`) and whether it is `featured`. Pass a style's id to `captions_place` or `caption_look_set`.",
+            "Every caption style - built in (112, most of them Khmer, one word to two lines, in several colours each; the English ones are `meatika.en-...`) and the user's or made ones - with its id, name, layout, look, word motion, card motion (`cardIn`, `cardOut`, `cardLoop`) and whether it is `featured`. Pass a style's id to `captions_place` or `caption_look_set`.",
             "captions.styles",
             Raw,
         )

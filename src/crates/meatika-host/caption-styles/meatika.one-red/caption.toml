@@ -1,41 +1,14 @@
-# One word at a time, white on a red box.
+# One word at a time.
 format = 1
 
 [caption]
 id = "meatika.one-red"
-featured = false
 [caption.names]
 en = "Red Word Box"
 
-# The line its card shows, saying what the style does, by language.
+# Khmer in every language: that is what it is for.
 [caption.samples]
-ar = "كلمة واحدة\nفي كل مرة"
-az = "Hər dəfə\nbir söz"
-bn = "একবারে\nএকটি শব্দ"
-de = "Ein Wort\nnach dem anderen"
-en = "One word\nat a time"
-es = "Una palabra\ncada vez"
-fa = "هر بار\nیک کلمه"
-fr = "Un mot\nà la fois"
-he = "מילה אחת\nבכל פעם"
-hi = "एक बार में\nएक शब्द"
-hr = "Jedna riječ\nodjednom"
-hu = "Egyszerre\negy szó"
-id = "Satu kata\nsetiap kali"
-it = "Una parola\nalla volta"
-ja = "一語ずつ\n大きく"
-ko = "한 번에\n한 단어씩"
-nl = "Eén woord\ntegelijk"
-pl = "Jedno słowo\nnaraz"
-"pt-BR" = "Uma palavra\npor vez"
-ru = "По одному\nслову"
-th = "ทีละ\nคำ"
-tr = "Her seferinde\ntek kelime"
-uk = "По одному\nслову"
-ur = "ایک وقت میں\nایک لفظ"
-vi = "Từng chữ\nmột"
-"zh-Hans" = "一次\n一个词"
-"zh-TW" = "一次\n一個詞"
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
 
 [layout]
 chars_per_line = 24
@@ -44,15 +17,15 @@ words_per_line = 1
 max_seconds = 2.0
 
 [look]
-font_family = "Archivo Black"
+font_family = "Koulen"
 font_weight = 400
 khmer_font_family = "Koulen"
 khmer_font_weight = 400
-size = 1.3
+size = 1.6
 color = "#ffffff"
 plate = "#e11d48"
-plate_radius = 0.12
+plate_radius = 0.03
 
 [card]
 in = "zoom-in"
-seconds = 0.12
+seconds = 0.14

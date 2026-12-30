@@ -75,68 +75,123 @@ pub const BUILTIN_AUTHOR: &str = "meatika";
 /// The style a caption is placed in when none is asked for.
 pub const CLASSIC: &str = "meatika.classic";
 
-/// The built-in styles' files, plain first.
+/// The built-in styles' files, as the picker lists them: the big Khmer
+/// ones first, each beside the others of its kind, a few English ones
+/// among them, and the rest of those last.
 const BUILTIN_SOURCES: &[&str] = &[
-    include_str!("../caption-styles/meatika.classic/caption.toml"),
     include_str!("../caption-styles/meatika.highlight/caption.toml"),
-    include_str!("../caption-styles/meatika.karaoke/caption.toml"),
-    include_str!("../caption-styles/meatika.pop/caption.toml"),
-    include_str!("../caption-styles/meatika.flash/caption.toml"),
-    include_str!("../caption-styles/meatika.box/caption.toml"),
-    include_str!("../caption-styles/meatika.subtle/caption.toml"),
-    include_str!("../caption-styles/meatika.cinema/caption.toml"),
-    include_str!("../caption-styles/meatika.yellow/caption.toml"),
-    include_str!("../caption-styles/meatika.black-bar/caption.toml"),
-    include_str!("../caption-styles/meatika.white-card/caption.toml"),
-    include_str!("../caption-styles/meatika.noir/caption.toml"),
-    include_str!("../caption-styles/meatika.atelier/caption.toml"),
-    include_str!("../caption-styles/meatika.heavy/caption.toml"),
-    include_str!("../caption-styles/meatika.serif/caption.toml"),
-    include_str!("../caption-styles/meatika.typewriter/caption.toml"),
-    include_str!("../caption-styles/meatika.marker/caption.toml"),
-    include_str!("../caption-styles/meatika.comic/caption.toml"),
-    include_str!("../caption-styles/meatika.script/caption.toml"),
+    include_str!("../caption-styles/meatika.highlight-blue/caption.toml"),
+    include_str!("../caption-styles/meatika.highlight-yellow/caption.toml"),
+    include_str!("../caption-styles/meatika.highlight-green/caption.toml"),
     include_str!("../caption-styles/meatika.poster/caption.toml"),
-    include_str!("../caption-styles/meatika.tall/caption.toml"),
-    include_str!("../caption-styles/meatika.documentary/caption.toml"),
-    include_str!("../caption-styles/meatika.neon/caption.toml"),
-    include_str!("../caption-styles/meatika.pixel/caption.toml"),
-    include_str!("../caption-styles/meatika.sunny/caption.toml"),
-    include_str!("../caption-styles/meatika.gold/caption.toml"),
-    include_str!("../caption-styles/meatika.stencil/caption.toml"),
-    include_str!("../caption-styles/meatika.bounce/caption.toml"),
-    include_str!("../caption-styles/meatika.glow/caption.toml"),
-    include_str!("../caption-styles/meatika.green-box/caption.toml"),
+    include_str!("../caption-styles/meatika.poster-white/caption.toml"),
+    include_str!("../caption-styles/meatika.poster-red/caption.toml"),
+    include_str!("../caption-styles/meatika.poster-green/caption.toml"),
+    include_str!("../caption-styles/meatika.en-highlight/caption.toml"),
+    include_str!("../caption-styles/meatika.en-poster/caption.toml"),
+    include_str!("../caption-styles/meatika.karaoke/caption.toml"),
+    include_str!("../caption-styles/meatika.karaoke-pink/caption.toml"),
+    include_str!("../caption-styles/meatika.karaoke-blue/caption.toml"),
+    include_str!("../caption-styles/meatika.karaoke-green/caption.toml"),
+    include_str!("../caption-styles/meatika.en-karaoke/caption.toml"),
+    include_str!("../caption-styles/meatika.en-big-word/caption.toml"),
+    include_str!("../caption-styles/meatika.box/caption.toml"),
+    include_str!("../caption-styles/meatika.box-orange/caption.toml"),
+    include_str!("../caption-styles/meatika.box-blue/caption.toml"),
+    include_str!("../caption-styles/meatika.box-pink/caption.toml"),
     include_str!("../caption-styles/meatika.red-box/caption.toml"),
-    include_str!("../caption-styles/meatika.reveal/caption.toml"),
-    include_str!("../caption-styles/meatika.rise/caption.toml"),
-    include_str!("../caption-styles/meatika.type-on/caption.toml"),
-    include_str!("../caption-styles/meatika.big-word/caption.toml"),
-    include_str!("../caption-styles/meatika.rainbow/caption.toml"),
-    include_str!("../caption-styles/meatika.impact/caption.toml"),
-    include_str!("../caption-styles/meatika.keywords/caption.toml"),
-    include_str!("../caption-styles/meatika.ocean/caption.toml"),
-    include_str!("../caption-styles/meatika.slide-up/caption.toml"),
-    include_str!("../caption-styles/meatika.zoom/caption.toml"),
-    include_str!("../caption-styles/meatika.drop/caption.toml"),
-    include_str!("../caption-styles/meatika.float/caption.toml"),
-    include_str!("../caption-styles/meatika.pulse/caption.toml"),
-    include_str!("../caption-styles/meatika.swing/caption.toml"),
-    include_str!("../caption-styles/meatika.squash/caption.toml"),
-    include_str!("../caption-styles/meatika.wiggle/caption.toml"),
-    include_str!("../caption-styles/meatika.khmer-bold/caption.toml"),
-    include_str!("../caption-styles/meatika.khmer-clean/caption.toml"),
-    include_str!("../caption-styles/meatika.khmer-moul/caption.toml"),
-    include_str!("../caption-styles/meatika.one-clean/caption.toml"),
+    include_str!("../caption-styles/meatika.red-box-blue/caption.toml"),
+    include_str!("../caption-styles/meatika.red-box-black/caption.toml"),
+    include_str!("../caption-styles/meatika.red-box-white/caption.toml"),
+    include_str!("../caption-styles/meatika.bounce/caption.toml"),
+    include_str!("../caption-styles/meatika.bounce-yellow/caption.toml"),
+    include_str!("../caption-styles/meatika.bounce-pink/caption.toml"),
+    include_str!("../caption-styles/meatika.bounce-green/caption.toml"),
     include_str!("../caption-styles/meatika.one-yellow/caption.toml"),
     include_str!("../caption-styles/meatika.one-box/caption.toml"),
     include_str!("../caption-styles/meatika.one-red/caption.toml"),
+    include_str!("../caption-styles/meatika.one-blue/caption.toml"),
     include_str!("../caption-styles/meatika.one-rise/caption.toml"),
+    include_str!("../caption-styles/meatika.one-clean/caption.toml"),
+    include_str!("../caption-styles/meatika.documentary/caption.toml"),
+    include_str!("../caption-styles/meatika.documentary-black/caption.toml"),
+    include_str!("../caption-styles/meatika.documentary-red/caption.toml"),
+    include_str!("../caption-styles/meatika.documentary-blue/caption.toml"),
+    include_str!("../caption-styles/meatika.tall/caption.toml"),
+    include_str!("../caption-styles/meatika.tall-mint/caption.toml"),
+    include_str!("../caption-styles/meatika.tall-blush/caption.toml"),
+    include_str!("../caption-styles/meatika.tall-night/caption.toml"),
+    include_str!("../caption-styles/meatika.neon/caption.toml"),
+    include_str!("../caption-styles/meatika.neon-lime/caption.toml"),
+    include_str!("../caption-styles/meatika.neon-pink/caption.toml"),
+    include_str!("../caption-styles/meatika.neon-orange/caption.toml"),
+    include_str!("../caption-styles/meatika.green-box/caption.toml"),
+    include_str!("../caption-styles/meatika.green-box-yellow/caption.toml"),
+    include_str!("../caption-styles/meatika.green-box-blue/caption.toml"),
+    include_str!("../caption-styles/meatika.green-box-pink/caption.toml"),
+    include_str!("../caption-styles/meatika.big-word/caption.toml"),
+    include_str!("../caption-styles/meatika.big-word-fire/caption.toml"),
+    include_str!("../caption-styles/meatika.big-word-candy/caption.toml"),
+    include_str!("../caption-styles/meatika.big-word-ink/caption.toml"),
+    include_str!("../caption-styles/meatika.reveal/caption.toml"),
+    include_str!("../caption-styles/meatika.reveal-yellow/caption.toml"),
+    include_str!("../caption-styles/meatika.reveal-blue/caption.toml"),
+    include_str!("../caption-styles/meatika.reveal-red/caption.toml"),
+    include_str!("../caption-styles/meatika.rise/caption.toml"),
+    include_str!("../caption-styles/meatika.rise-orange/caption.toml"),
+    include_str!("../caption-styles/meatika.rise-green/caption.toml"),
+    include_str!("../caption-styles/meatika.rise-purple/caption.toml"),
+    include_str!("../caption-styles/meatika.slide-up/caption.toml"),
+    include_str!("../caption-styles/meatika.slide-up-yellow/caption.toml"),
+    include_str!("../caption-styles/meatika.slide-up-pink/caption.toml"),
+    include_str!("../caption-styles/meatika.slide-up-bar/caption.toml"),
+    include_str!("../caption-styles/meatika.glow/caption.toml"),
+    include_str!("../caption-styles/meatika.glow-pink/caption.toml"),
+    include_str!("../caption-styles/meatika.glow-blue/caption.toml"),
+    include_str!("../caption-styles/meatika.glow-lime/caption.toml"),
+    include_str!("../caption-styles/meatika.sunny/caption.toml"),
+    include_str!("../caption-styles/meatika.sunny-yellow/caption.toml"),
+    include_str!("../caption-styles/meatika.sunny-sky/caption.toml"),
+    include_str!("../caption-styles/meatika.sunny-coral/caption.toml"),
+    include_str!("../caption-styles/meatika.noir/caption.toml"),
+    include_str!("../caption-styles/meatika.noir-blue/caption.toml"),
+    include_str!("../caption-styles/meatika.noir-green/caption.toml"),
+    include_str!("../caption-styles/meatika.noir-dark/caption.toml"),
+    include_str!("../caption-styles/meatika.gold/caption.toml"),
+    include_str!("../caption-styles/meatika.gold-gold/caption.toml"),
+    include_str!("../caption-styles/meatika.gold-red/caption.toml"),
+    include_str!("../caption-styles/meatika.gold-green/caption.toml"),
+    include_str!("../caption-styles/meatika.stencil/caption.toml"),
+    include_str!("../caption-styles/meatika.stencil-yellow/caption.toml"),
+    include_str!("../caption-styles/meatika.stencil-black/caption.toml"),
+    include_str!("../caption-styles/meatika.stencil-red/caption.toml"),
+    include_str!("../caption-styles/meatika.script/caption.toml"),
+    include_str!("../caption-styles/meatika.script-yellow/caption.toml"),
+    include_str!("../caption-styles/meatika.script-pink/caption.toml"),
+    include_str!("../caption-styles/meatika.script-sky/caption.toml"),
+    include_str!("../caption-styles/meatika.pop/caption.toml"),
+    include_str!("../caption-styles/meatika.pop-red/caption.toml"),
+    include_str!("../caption-styles/meatika.drop/caption.toml"),
+    include_str!("../caption-styles/meatika.drop-blue/caption.toml"),
+    include_str!("../caption-styles/meatika.zoom/caption.toml"),
+    include_str!("../caption-styles/meatika.zoom-red/caption.toml"),
+    include_str!("../caption-styles/meatika.rainbow/caption.toml"),
+    include_str!("../caption-styles/meatika.rainbow-pastel/caption.toml"),
+    include_str!("../caption-styles/meatika.rainbow-neon/caption.toml"),
+    include_str!("../caption-styles/meatika.khmer-bold/caption.toml"),
+    include_str!("../caption-styles/meatika.khmer-moul/caption.toml"),
+    include_str!("../caption-styles/meatika.en-box/caption.toml"),
+    include_str!("../caption-styles/meatika.en-tall/caption.toml"),
+    include_str!("../caption-styles/meatika.en-red-box/caption.toml"),
+    include_str!("../caption-styles/meatika.en-green-box/caption.toml"),
+    include_str!("../caption-styles/meatika.en-rainbow/caption.toml"),
+    include_str!("../caption-styles/meatika.en-gold/caption.toml"),
+    include_str!("../caption-styles/meatika.en-script/caption.toml"),
+    include_str!("../caption-styles/meatika.en-slide-up/caption.toml"),
+    include_str!("../caption-styles/meatika.en-neon/caption.toml"),
+    include_str!("../caption-styles/meatika.en-stencil/caption.toml"),
+    include_str!("../caption-styles/meatika.classic/caption.toml"),
 ];
-
-/// The line a card shows a style in Khmer with: the same on every card, so
-/// only the look tells them apart.
-pub const KHMER_CARD_LINE: &str = "វីដេអូ ខ្មែរ\nស្អាត ណាស់";
 
 /// One caption style, ready to place captions in.
 #[derive(Clone, Debug, PartialEq)]
@@ -216,13 +271,11 @@ impl CaptionPackage {
         }
     }
 
-    /// The style with its words in its Khmer face, and its card's line in
-    /// Khmer.
+    /// The style with its words in its Khmer face.
     #[must_use]
     pub fn in_khmer(mut self) -> CaptionPackage {
         self.look.font_family.clone_from(&self.khmer.0);
         self.look.font_weight = self.khmer.1;
-        self.samples = BTreeMap::from([("en".to_owned(), KHMER_CARD_LINE.to_owned())]);
         self
     }
 
@@ -369,7 +422,7 @@ impl std::fmt::Display for PackageError {
 
 impl std::error::Error for PackageError {}
 
-/// The styles that ship with the app, plain first.
+/// The styles that ship with the app, as the picker lists them.
 pub fn builtins() -> &'static [CaptionPackage] {
     static BUILTINS: OnceLock<Vec<CaptionPackage>> = OnceLock::new();
     BUILTINS.get_or_init(|| {
@@ -809,9 +862,9 @@ mod tests {
     use meatika_doc::model::WordTime;
 
     #[test]
-    fn every_built_in_loads_and_classic_is_first_and_plain() {
+    fn every_built_in_loads_khmer_first_and_classic_is_plain() {
         let builtins = builtins();
-        assert_eq!(builtins.len(), 55);
+        assert_eq!(builtins.len(), 112);
         for package in builtins {
             assert!(
                 meatika_text::KHMER_FONTS
@@ -821,8 +874,11 @@ mod tests {
                 package.id
             );
         }
-        assert_eq!(builtins[0].id, CLASSIC);
-        assert!(builtins[0].look.word_looks.is_none(), "classic is plain");
+        assert!(classic().look.word_looks.is_none(), "classic is plain");
+        // The list opens on Khmer, and is mostly that.
+        let khmer = |package: &CaptionPackage| package.look.font_family == package.khmer.0;
+        assert!(builtins[..8].iter().all(khmer));
+        assert!(builtins.iter().filter(|p| khmer(p)).count() * 4 > builtins.len() * 3);
         for package in builtins {
             assert!(package.builtin);
             // A style named in English everywhere, as ChatCut names its
@@ -839,7 +895,7 @@ mod tests {
             karaoke.upcoming.opacity.is_some_and(|o| o < 1.0),
             "upcoming dims"
         );
-        assert!(karaoke.said.is_empty(), "said stays as the caption");
+        assert_eq!(karaoke.said.color, karaoke.spoken.color, "said stays lit");
         let pop = find("meatika.pop").look.word_looks.clone().unwrap();
         assert_eq!(pop.motion.map(|m| m.kind), Some(WordMotionKind::Pop));
         assert!(builtins.iter().any(|p| {
@@ -976,7 +1032,7 @@ order = "shuffle"
         assert_eq!(errors.len(), 1, "{errors:?}");
         let every = all(&dirs);
         assert_eq!(every.len(), builtins().len() + 1);
-        assert_eq!(every[0].id, CLASSIC);
+        assert_eq!(every[0].id, builtins()[0].id);
         assert_eq!(every[builtins().len()].id, "someone.bold");
         assert!(find(&dirs, "someone.bold").is_some());
         assert!(find(&dirs, "meatika.pop").is_some());

@@ -41,6 +41,16 @@ impl Studio {
             // C: the picture selected is cropped on the monitor, or let go.
             "crop" => self.toggle_crop(),
             "select-all" => self.select_all(),
+            // Alt and an arrow: what is selected on the picture moves by a
+            // pixel of it, or by ten with Shift.
+            "nudge-left" => self.nudge(-1.0, 0.0),
+            "nudge-right" => self.nudge(1.0, 0.0),
+            "nudge-up" => self.nudge(0.0, -1.0),
+            "nudge-down" => self.nudge(0.0, 1.0),
+            "nudge-left-10" => self.nudge(-10.0, 0.0),
+            "nudge-right-10" => self.nudge(10.0, 0.0),
+            "nudge-up-10" => self.nudge(0.0, -10.0),
+            "nudge-down-10" => self.nudge(0.0, 10.0),
             // The phone's way out of the clip tools: nothing selected, the
             // way a press on an empty lane leaves it.
             "deselect" => {

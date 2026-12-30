@@ -1,0 +1,33 @@
+# A beam of colour behind the word being said.
+format = 1
+
+[caption]
+id = "meatika.sunny-yellow"
+[caption.names]
+en = "Product Beam Yellow"
+
+# Khmer in every language: that is what it is for.
+[caption.samples]
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
+
+[layout]
+chars_per_line = 24
+lines = 2
+words_per_line = 4
+max_seconds = 2.4
+
+[look]
+font_family = "Odor Mean Chey"
+font_weight = 400
+khmer_font_family = "Odor Mean Chey"
+khmer_font_weight = 400
+size = 1.2
+color = "#f7fff9"
+outline = "#000000"
+outline_width = 0.008
+line_height = 1.5
+
+[words.spoken]
+plate = "#fde047"
+color = "#1a1400"
+outline = "#fde047"

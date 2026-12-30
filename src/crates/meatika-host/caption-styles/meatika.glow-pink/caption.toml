@@ -1,0 +1,41 @@
+# The spoken word warms up and grows.
+format = 1
+
+[caption]
+id = "meatika.glow-pink"
+[caption.names]
+en = "Bloom Pink"
+
+# Khmer in every language: that is what it is for.
+[caption.samples]
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
+
+[layout]
+chars_per_line = 22
+lines = 1
+words_per_line = 3
+max_seconds = 1.8
+
+[look]
+font_family = "Khmer Khao I Dang"
+font_weight = 400
+khmer_font_family = "Khmer Khao I Dang"
+khmer_font_weight = 400
+size = 1.25
+color = "#fff7ed"
+outline = "#1c0a00"
+outline_width = 0.006
+shadow = true
+
+[words.spoken]
+scale = 1.12
+color = "#f472b6"
+
+[motion]
+kind = "fade"
+seconds = 0.22
+
+[card]
+loop = "breathe"
+lap = 1.6
+amount = 0.5

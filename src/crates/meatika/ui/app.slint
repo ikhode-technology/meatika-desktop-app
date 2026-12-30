@@ -537,7 +537,8 @@ export component App inherits Window {
     callback new-voice-listen();
     callback new-voice-clear();
     callback new-voice-profile(row: int);
-    callback new-voice-start-changed(seconds: float);
+    callback new-voice-trimmed(which: int, seconds: float);
+    callback new-voice-looked(seconds: float);
     callback new-voice-pick-picture();
     callback new-voice-save();
 
@@ -1224,7 +1225,8 @@ export component App inherits Window {
         listen => { root.new-voice-listen(); }
         clear => { root.new-voice-clear(); }
         profile-picked(row) => { root.new-voice-profile(row); }
-        start-changed(seconds) => { root.new-voice-start-changed(seconds); }
+        trimmed(which, seconds) => { root.new-voice-trimmed(which, seconds); }
+        looked(seconds) => { root.new-voice-looked(seconds); }
         pick-picture => { root.new-voice-pick-picture(); }
         save => { root.new-voice-save(); }
     }

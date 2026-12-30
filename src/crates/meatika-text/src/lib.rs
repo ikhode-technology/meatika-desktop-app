@@ -206,6 +206,8 @@ pub struct RenderedFrame {
     pub block_dx: i32,
     /// See [`Rendered::block_dy`].
     pub block_dy: i32,
+    /// See [`Rendered::seen`].
+    pub seen: Block,
     /// See [`Rendered::words`].
     pub words: Vec<WordRect>,
     /// See [`Rendered::runs`].
@@ -242,6 +244,11 @@ pub struct Rendered {
     /// The vertical half of `block_dx`, y down. Always zero for now: the
     /// block is centred vertically whatever the alignment.
     pub block_dy: i32,
+    /// The block as it is seen: as tall as what is drawn of the words and
+    /// a little air, where a line's own height holds room above and below
+    /// for marks these words do not have - a good half of it, in Khmer
+    /// faces. A block with a plate or a height of its own is seen whole.
+    pub seen: Block,
     /// Every word's box on the canvas, in reading order - a byproduct of
     /// layout this crate already does, kept for a caller that wants to
     /// reveal a title one word at a time without knowing what a word is.
@@ -1583,7 +1590,7 @@ pub fn render(
     width: u32,
     height: u32,
 ) -> Result<Rendered, Error> {
-    let (canvas, block, words, runs) = paint(fonts, style, width, height)?;
+    let (canvas, (block, seen), words, runs) = paint(fonts, style, width, height)?;
     let png = encode_png(&canvas)?;
     Ok(Rendered {
         png,
@@ -1594,6 +1601,7 @@ pub fn render(
         block_height: block.1,
         block_dx: block.2,
         block_dy: block.3,
+        seen,
         words,
         runs,
     })
@@ -1634,7 +1642,7 @@ pub fn render_frame(
     width: u32,
     height: u32,
 ) -> Result<RenderedFrame, Error> {
-    let (canvas, block, words, runs) = paint(fonts, style, width, height)?;
+    let (canvas, (block, seen), words, runs) = paint(fonts, style, width, height)?;
     Ok(RenderedFrame {
         rgba: straight_rgba(&canvas),
         width: canvas.width(),
@@ -1644,13 +1652,14 @@ pub fn render_frame(
         block_height: block.1,
         block_dx: block.2,
         block_dy: block.3,
+        seen,
         words,
         runs,
     })
 }
 
 /// A painted block: (width, height, dx, dy), on [`Rendered`]'s terms.
-type Block = (u32, u32, i32, i32);
+pub type Block = (u32, u32, i32, i32);
 
 /// The longest side a canvas may grow to: the largest texture every GPU
 /// takes, `meatika_core::frame::MAX_SIDE`. Ink past it is cut as all ink
@@ -1773,7 +1782,7 @@ pub fn word_widths(fonts: &Fonts, style: &TitleStyle, words: &[&str]) -> Result<
 }
 
 /// What [`paint`] hands back.
-type Painted = (Pixmap, Block, Vec<WordRect>, Vec<Option<WordRect>>);
+type Painted = (Pixmap, (Block, Block), Vec<WordRect>, Vec<Option<WordRect>>);
 
 /// The canvas with the title on it, the block, and every word's box on the
 /// canvas in reading order.
@@ -1896,7 +1905,7 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
         // Nothing to paint: an empty, valid canvas.
         return Ok((
             empty,
-            (0, 0, 0, 0),
+            ((0, 0, 0, 0), (0, 0, 0, 0)),
             Vec::new(),
             vec![None; style.runs.len()],
         ));
@@ -2103,11 +2112,14 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
         .and_then(|_| Rect::from_xywh(outer_left, (frame_h - outer_h) / 2.0, outer_w, outer_h));
     // A pixel more than the edges, for the anti-aliasing either side.
     let mut ink = Ink(None);
+    // The words alone, without the shadow they cast: what is outlined.
+    let mut drawn = Ink(None);
     if let Some(rect) = plate_rect {
         ink.add(rect, (0.0, 0.0), 1.0);
     }
     for (_, rect, _) in &run_plates {
         ink.add(*rect, (0.0, 0.0), 1.0);
+        drawn.add(*rect, (0.0, 0.0), 0.0);
     }
     for (look, path) in &words {
         let edge = if stroke_w > 0.0 && looks[*look].edge.is_some() {
@@ -2116,6 +2128,7 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
             0.0
         };
         ink.add(path.bounds(), (0.0, 0.0), edge + 1.0);
+        drawn.add(path.bounds(), (0.0, 0.0), edge);
         if style.shadow {
             // The blur is a box run twice, so it spreads twice its radius.
             ink.add(path.bounds(), shadow_offset, 2.0 * shadow_blur as f32 + 1.0);
@@ -2134,11 +2147,13 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
                 } => {
                     if let Some(rect) = Rect::from_xywh(*x, *y, *width, *height) {
                         ink.add(rect, at, 1.0);
+                        drawn.add(rect, at, 0.0);
                     }
                 }
                 Mark::Layers(layers) => {
                     for (path, _) in layers {
                         ink.add(path.bounds(), at, 1.0);
+                        drawn.add(path.bounds(), at, 0.0);
                     }
                 }
             }
@@ -2303,12 +2318,22 @@ fn paint(fonts: &Fonts, style: &TitleStyle, width: u32, height: u32) -> Result<P
         colour_glyphs::lay(&mut canvas, &line.marks, origin);
     }
 
-    Ok((
-        canvas,
-        (outer_w.round() as u32, outer_h.round() as u32, block_dx, 0),
-        word_rects,
-        run_rects,
-    ))
+    let block = (outer_w.round() as u32, outer_h.round() as u32, block_dx, 0);
+    // An axis the words size hugs them; one the style sizes, or a plate
+    // fills, is the box itself.
+    let air = 0.14 * em;
+    let mut seen = block;
+    if plate.is_none()
+        && max_h <= 0.0
+        && let Some([_, top, _, bottom]) = drawn.0
+    {
+        seen.1 = (bottom - top + 2.0 * air).round() as u32;
+        seen.3 = ((top + bottom - frame_h) / 2.0).round() as i32;
+    }
+    if plate.is_none() && max_w <= 0.0 {
+        seen.0 = (outer_w + 2.0 * air).round() as u32;
+    }
+    Ok((canvas, (block, seen), word_rects, run_rects))
 }
 
 /// A rectangle with rounded corners, radius clamped to half the short side.
@@ -3297,6 +3322,27 @@ mod tests {
     /// centre is still the frame's. Scaled down, moved or turned, such a
     /// title showed the cut as a straight edge through its plate or its
     /// letters.
+    /// What is outlined hugs the words: no taller than the line's own
+    /// height, round the ink itself, and the box where a plate fills it.
+    #[test]
+    fn the_seen_block_hugs_the_words() {
+        let fonts = Fonts::new();
+        let mut style = style("acorns");
+        style.max_width = 0.6;
+        style.max_height = 0.0;
+        style.background = String::new();
+        let out = render_frame(&fonts, &style, 640, 360).unwrap();
+        assert_eq!(out.seen.0, out.block_width, "the width is the box's");
+        assert!(out.seen.1 > 0 && out.seen.1 < out.block_height);
+        style.max_height = 0.5;
+        let sized = render_frame(&fonts, &style, 640, 360).unwrap();
+        assert_eq!(sized.seen.1, sized.block_height);
+        style.max_height = 0.0;
+        style.background = "#000000".to_owned();
+        let plated = render_frame(&fonts, &style, 640, 360).unwrap();
+        assert_eq!(plated.seen.1, plated.block_height);
+    }
+
     #[test]
     fn ink_past_the_frame_grows_the_canvas_rather_than_being_cut() {
         let fonts = Fonts::new();

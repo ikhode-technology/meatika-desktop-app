@@ -3778,18 +3778,8 @@ mod tests {
         let styles = serde_json::to_value(ok(api.dispatch(request))).expect("serialises");
         let styles = styles.as_array().expect("a list");
         let ids: Vec<&str> = styles.iter().filter_map(|s| s["id"].as_str()).collect();
-        assert_eq!(
-            ids[..7],
-            [
-                "meatika.classic",
-                "meatika.highlight",
-                "meatika.karaoke",
-                "meatika.pop",
-                "meatika.flash",
-                "meatika.box",
-                "meatika.subtle"
-            ]
-        );
+        // As the picker lists them, each colour of a style beside it.
+        assert_eq!(ids[..2], ["meatika.highlight", "meatika.highlight-blue"]);
         assert_eq!(ids.len(), meatika_host::caption_styles::builtins().len());
         let slide = styles
             .iter()
@@ -3798,17 +3788,23 @@ mod tests {
         assert_eq!(slide["cardIn"], "slide-up");
         assert_eq!(slide["cardOut"], "slide-up");
         assert_eq!(slide["featured"], true);
-        assert_eq!(styles[1]["name"], "TikTok Pop");
-        assert!(styles[1].get("nameKey").is_none_or(serde_json::Value::is_null));
-        assert_eq!(styles[1]["look"]["wordLooks"]["spoken"]["plate"], "#ff2e63");
-        assert!(styles[0]["look"].get("wordLooks").is_none());
-        assert_eq!(styles[3]["look"]["wordLooks"]["motion"]["kind"], "pop");
-        assert_eq!(styles[3]["layout"]["wordsPerLine"], 3);
-        assert_eq!(styles[3]["motion"], "pop");
-        assert_eq!(styles[4]["layout"]["wordsPerLine"], 3);
-        assert_eq!(styles[6]["layout"]["linesPerScreen"], 2);
-        assert_eq!(styles[0]["look"]["content"], "");
-        assert_eq!(styles[3]["sample"], "Every word\npops in");
+        let named = |id: &str| styles.iter().find(|s| s["id"] == id).expect("listed");
+        let first = &styles[0];
+        assert_eq!(first["name"], "TikTok Pop");
+        assert!(first.get("nameKey").is_none_or(serde_json::Value::is_null));
+        assert_eq!(first["look"]["wordLooks"]["spoken"]["plate"], "#ff2e63");
+        assert_eq!(first["layout"]["linesPerScreen"], 2);
+        let classic = named("meatika.classic");
+        assert!(classic["look"].get("wordLooks").is_none());
+        assert_eq!(classic["look"]["content"], "");
+        let pop = named("meatika.pop");
+        assert_eq!(pop["look"]["wordLooks"]["motion"]["kind"], "pop");
+        assert_eq!(pop["layout"]["wordsPerLine"], 3);
+        assert_eq!(pop["motion"], "pop");
+        assert_eq!(
+            named("meatika.en-highlight")["sample"],
+            "The spoken word\nlights up"
+        );
         for style in styles {
             let preview = style["preview"].as_str().expect("a card");
             assert!(std::path::Path::new(preview).is_file(), "{preview}");
@@ -3825,13 +3821,18 @@ mod tests {
             serde_json::from_value(json!({ "method": "captions.styles", "language": "fr-CA" }))
                 .expect("parses");
         let french = serde_json::to_value(ok(api.dispatch(request))).expect("serialises");
-        assert_eq!(french[3]["sample"], "Chaque mot\njaillit");
+        let line = |list: &serde_json::Value| {
+            let list = list.as_array().expect("a list");
+            let style = list.iter().find(|s| s["id"] == "meatika.en-highlight");
+            style.expect("listed")["sample"].clone()
+        };
+        assert_eq!(line(&french), "Le mot prononcé\ns'allume");
         let request: Request = serde_json::from_value(
             json!({ "method": "captions.styles", "language": "zh-Hant-TW" }),
         )
         .expect("parses");
         let chinese = serde_json::to_value(ok(api.dispatch(request))).expect("serialises");
-        assert_eq!(chinese[3]["sample"], "每個詞\n跳出來");
+        assert_eq!(line(&chinese), "正在說的詞\n亮起來");
     }
 
     /// Freeze splits a picture and holds it in one undo step; reverse and

@@ -459,7 +459,7 @@ impl Studio {
         Vec<VoiceCardData>,
         bool,
     ) {
-        use crate::panes::speech::{STYLES, letter_avatar, voice_names};
+        use crate::panes::speech::{STYLES, letter_avatar, speaker_avatar, speaker_names};
         let saved = self
             .speech
             .saved
@@ -489,7 +489,7 @@ impl Studio {
             .filter(|speaker| {
                 families.contains(&speaker.family) && !meatika_speech::tts::is_clone(speaker.id)
             })
-            .map(|speaker| (speaker, voice_names(&speaker.name)))
+            .map(|speaker| (speaker, speaker_names(speaker)))
             // One card a reader: the quick voice reads each of its four in
             // every language it has, and the studio voice the same four again. The
             // first is the quick voice's, in English.
@@ -499,7 +499,7 @@ impl Studio {
             })
             .map(|(speaker, (name, detail))| VoiceCardData {
                 id: format!("builtin-{}", speaker.id).into(),
-                avatar: letter_avatar(&name),
+                avatar: speaker_avatar(speaker),
                 name: name.into(),
                 detail: detail.into(),
                 removable: false,

@@ -45,16 +45,14 @@ pub const CROP_SHAPES: [CropShape; 7] = [
     CropShape::Seen(4.0 / 3.0),
 ];
 
-/// How many times its own width and height `clip` is drawn at.
-fn drawn_at(clip: Option<&Item>) -> (f64, f64) {
-    clip.map_or((1.0, 1.0), |clip| {
-        let scale = clip.picture.scale.value;
-        (
-            (scale * clip.picture.stretch_x.value).max(0.01),
-            (scale * clip.picture.stretch_y.value).max(0.01),
-        )
-    })
-}
+/// How far in from the frame's edges words are safe on every screen: the
+/// lines a title or a caption pulls to besides the frame's own.
+const SAFE: f64 = 0.05;
+/// Words are taken by a press this near them, as a share of the frame's
+/// long side.
+const NEAR: f64 = 0.006;
+/// One press of the smaller and larger buttons over a title.
+const SIZE_STEP: f64 = 1.1;
 
 impl Studio {
     // ── the stage ──
@@ -205,8 +203,15 @@ impl Studio {
             .map(|(id, clip)| {
                 let footprint = self.footprint(clip);
                 let selected = self.selection.contains(&id);
+                let words = self.kind(clip) == Kind::Text;
                 let mut item = StageItemData {
                     id: id.as_str().into(),
+                    words,
+                    caption: words && self.caption_lane(clip.lane),
+                    tools: words
+                        && selected
+                        && self.selection.len() == 1
+                        && !self.lane_locked(clip.lane),
                     kind: kind_of(self.doc(), clip),
                     selected,
                     cx: footprint.cx as f32,
@@ -215,6 +220,9 @@ impl Studio {
                     h: footprint.h as f32,
                     rotation: footprint.rotation as f32,
                     scale: clip.picture.scale.value as f32,
+                    letter: doc_view::title(clip)
+                        .map_or(0.0, |title| title.font_size * clip.picture.scale.value)
+                        as f32,
                     mask: -1,
                     ..Default::default()
                 };
@@ -485,13 +493,41 @@ impl Studio {
     fn stage_hit(&self, x: f64, y: f64) -> Option<String> {
         let frame = self.output_size();
         let off = !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y);
+        let near = NEAR * f64::from(frame.0.max(frame.1));
         self.stage_clips()
             .into_iter()
             .rev()
             .filter(|(_, clip)| !self.lane_locked(clip.lane))
             .filter(|(id, _)| !off || self.selection.contains(id))
-            .find(|(_, clip)| self.footprint(clip).contains(x, y, frame))
+            .find(|(_, clip)| {
+                let footprint = self.footprint(clip);
+                if self.kind(clip) == Kind::Text {
+                    footprint.grown(near, frame).contains(x, y, frame)
+                } else {
+                    footprint.contains(x, y, frame)
+                }
+            })
             .map(|(id, _)| id)
+    }
+
+    /// What the pointer is over on the picture, for its outline and the
+    /// pointer's shape: a press there would take it. Nothing over a picture
+    /// that fills the frame, which is the ground and not a thing on it.
+    pub fn stage_over(&self, x: f32, y: f32) -> String {
+        if self.picking.is_some() || self.paint_target().is_some() {
+            return String::new();
+        }
+        self.stage_hit(f64::from(x), f64::from(y))
+            .filter(|id| {
+                self.clip(id).is_some_and(|clip| {
+                    let footprint = self.footprint(clip);
+                    self.kind(clip) == Kind::Text
+                        || self.selection.contains(id)
+                        || footprint.w < 0.98
+                        || footprint.h < 0.98
+                })
+            })
+            .unwrap_or_default()
     }
 
     /// Whether a press at a frame point, which may lie off the frame, would
@@ -610,17 +646,9 @@ impl Studio {
         // One caption dragged places them all: they are a set on their
         // lane, unless the styles are set to touch the selected ones only.
         if !additive {
-            for other in self.captions_with(&id) {
-                if !origins.iter().any(|origin| origin.clip == other)
-                    && let Some(clip) = self.clip(&other)
-                {
-                    let (offset_x, offset_y) =
-                        (clip.picture.offset_x.value, clip.picture.offset_y.value);
-                    origins.push(StageOrigin {
-                        clip: other,
-                        offset_x,
-                        offset_y,
-                    });
+            for other in self.origins_with(&id) {
+                if !origins.iter().any(|origin| origin.clip == other.clip) {
+                    origins.push(other);
                 }
             }
         }
@@ -631,6 +659,135 @@ impl Studio {
             origins,
             from: (x, y),
         };
+    }
+
+    /// Where the other captions placed with `id` are; see `captions_with`.
+    fn origins_with(&self, id: &str) -> Vec<StageOrigin> {
+        self.captions_with(id)
+            .into_iter()
+            .filter_map(|other| {
+                let clip = self.clip(&other)?;
+                Some(StageOrigin {
+                    offset_x: clip.picture.offset_x.value,
+                    offset_y: clip.picture.offset_y.value,
+                    clip: other,
+                })
+            })
+            .collect()
+    }
+
+    /// One of the buttons over a title or a caption on the picture. Each
+    /// goes the way a drag of the same thing does: one undo step, and all
+    /// the captions together where they are styled together.
+    pub fn stage_tool(&mut self, id: &str, tool: &str) {
+        self.flush_commit();
+        let Some(clip) = self.clip(id).cloned() else {
+            return;
+        };
+        if self.lane_locked(clip.lane) {
+            return;
+        }
+        let at = at_playhead(&clip, self.playhead);
+        match tool {
+            "words" => self.open_words(id, 1),
+            "smaller" | "larger" => {
+                let scale = shown_at(&clip, KeyProperty::Scale, at);
+                let next = if tool == "larger" {
+                    scale * SIZE_STEP
+                } else {
+                    scale / SIZE_STEP
+                };
+                self.begin_echo();
+                self.gesture = Gesture::StageScale {
+                    clip: id.to_owned(),
+                    scale,
+                    centre: (0.0, 0.0),
+                    from: 1.0,
+                    along: (1.0, 0.0),
+                    reach: [0.0; 4],
+                };
+                self.echo_edit(id, |clip| {
+                    write_number(clip, KeyProperty::Scale, next.clamp(0.05, 8.0), at);
+                });
+                self.stage_released();
+            }
+            "centre" => {
+                let by = 0.5 - self.footprint(&clip).cx;
+                self.shift(id, by, 0.0);
+            }
+            "upright" => {
+                self.begin_echo();
+                self.gesture = Gesture::StageRotate {
+                    clip: id.to_owned(),
+                    rotation: 0.0,
+                    centre: (0.0, 0.0),
+                    from: 0.0,
+                };
+                self.echo_edit(id, |clip| {
+                    write_number(clip, KeyProperty::Rotation, 0.0, at)
+                });
+                self.stage_released();
+            }
+            "together" => self.captions.selected_only = !self.captions.selected_only,
+            "delete" => {
+                self.selection = vec![id.to_owned()];
+                self.transition_selected = None;
+                self.delete_selected();
+            }
+            _ => {}
+        }
+    }
+
+    /// The arrow keys on what is selected on the picture: so many of the
+    /// frame's pixels right and down.
+    pub fn nudge(&mut self, right: f64, down: f64) {
+        self.flush_commit();
+        let Some(id) = self
+            .stage_clips()
+            .into_iter()
+            .rev()
+            .find(|(id, clip)| self.selection.contains(id) && !self.lane_locked(clip.lane))
+            .map(|(id, _)| id)
+        else {
+            return;
+        };
+        let (width, height) = self.output_size();
+        self.shift(
+            &id,
+            right / f64::from(width.max(1)),
+            down / f64::from(height.max(1)),
+        );
+    }
+
+    /// `id`, and the captions placed with it, moved by a share of the
+    /// frame, as a step of its own.
+    fn shift(&mut self, id: &str, by_x: f64, by_y: f64) {
+        let Some(clip) = self.clip(id) else {
+            return;
+        };
+        let playhead = self.playhead;
+        let at = at_playhead(clip, playhead);
+        let mut origins = vec![StageOrigin {
+            clip: id.to_owned(),
+            offset_x: shown_at(clip, KeyProperty::OffsetX, at),
+            offset_y: shown_at(clip, KeyProperty::OffsetY, at),
+        }];
+        origins.extend(self.origins_with(id));
+        self.begin_echo();
+        for origin in &origins {
+            let to = (origin.offset_x + by_x, origin.offset_y + by_y);
+            self.echo_edit(&origin.clip, |clip| {
+                let at = at_playhead(clip, playhead);
+                write_number(clip, KeyProperty::OffsetX, to.0.clamp(-1.0, 1.0), at);
+                write_number(clip, KeyProperty::OffsetY, to.1.clamp(-1.0, 1.0), at);
+            });
+        }
+        self.gesture = Gesture::StageMove {
+            primary: id.to_owned(),
+            origins,
+            from: (0.0, 0.0),
+        };
+        self.stage_released();
     }
 
     /// A double-click on the stage floor. The click before it selected
@@ -711,6 +868,25 @@ impl Studio {
             self.clip_set_words(text, -1);
             self.flush_commit();
         }
+    }
+
+    /// How wide the longest word of a title is before it is drawn at its
+    /// scale, as a share of the frame's width: its lines are no narrower.
+    fn longest_word(&self, clip: &Item) -> f64 {
+        let Some(title) = doc_view::title(clip) else {
+            return 0.0;
+        };
+        let words: Vec<&str> = title.content.split_whitespace().collect();
+        let (width, height) = self.output_size();
+        let widths = self.host.titles.word_widths(self.doc(), title, &words);
+        // The last is a space's, not a word's.
+        widths
+            .unwrap_or_default()
+            .iter()
+            .take(words.len())
+            .fold(0.0, |longest, wide| f64::from(*wide).max(longest))
+            * f64::from(height)
+            / f64::from(width.max(1))
     }
 
     /// Whether a lane holds captions.
@@ -820,15 +996,39 @@ impl Studio {
             return;
         }
         let footprint = self.footprint(&clip);
-        let centre = (
+        let at = at_playhead(&clip, self.playhead);
+        let mut centre = (
             footprint.cx * f64::from(width),
             footprint.cy * f64::from(height),
         );
+        // Words set about the clip's own place scale and turn about it, and
+        // their box is round what is seen of them, a little off it.
+        let titled = doc_view::title(&clip).cloned();
+        let about_centre = titled
+            .as_ref()
+            .is_none_or(|title| title.align == model::TextAlign::Center);
+        if titled.is_some() && about_centre && (grip <= 4) {
+            centre = (
+                (0.5 + shown_at(&clip, KeyProperty::OffsetX, at)) * f64::from(width),
+                (0.5 + shown_at(&clip, KeyProperty::OffsetY, at)) * f64::from(height),
+            );
+        }
         let dx = f64::from(x) * f64::from(width) - centre.0;
         let dy = f64::from(y) * f64::from(height) - centre.1;
         let half = footprint.half_bounds((width, height));
-        let at = at_playhead(&clip, self.playhead);
-        let rotation = clip.picture.rotation.value;
+        let (off_x, off_y) = (
+            footprint.cx - centre.0 / f64::from(width),
+            footprint.cy - centre.1 / f64::from(height),
+        );
+        let reach = [
+            half.0 - off_x,
+            half.1 - off_y,
+            half.0 + off_x,
+            half.1 + off_y,
+        ];
+        let rotation = footprint.rotation;
+        let (sin, cos) = rotation.to_radians().sin_cos();
+        let scale = shown_at(&clip, KeyProperty::Scale, at).max(0.01);
         self.flush_commit();
         self.begin_echo();
         self.gesture = if grip == 4 {
@@ -845,6 +1045,13 @@ impl Studio {
                 clip: id.to_owned(),
                 centre,
                 rotation,
+                pull: BoxPull {
+                    out: if grip == 6 { 1.0 } else { -1.0 },
+                    from: dx * cos + dy * sin,
+                    length: footprint.w * f64::from(width),
+                    each: if about_centre { 2.0 } else { 1.0 },
+                    scale,
+                },
             }
         } else if (grip == 5 || grip == 7) && kind == Kind::Text && !self.caption_lane(clip.lane) {
             // And the top and bottom grips size its box, never its glyphs.
@@ -853,12 +1060,18 @@ impl Studio {
                 clip: id.to_owned(),
                 centre,
                 rotation,
+                pull: BoxPull {
+                    out: if grip == 7 { 1.0 } else { -1.0 },
+                    from: -dx * sin + dy * cos,
+                    length: footprint.h * f64::from(height),
+                    each: 2.0,
+                    scale,
+                },
             }
         } else if grip >= 5 && kind != Kind::Text {
             // 5 top, 6 right, 7 bottom, 8 left: the pointer's offset from
             // the centre, turned back into the box's own frame.
             let across = grip == 6 || grip == 8;
-            let (sin, cos) = rotation.to_radians().sin_cos();
             let along = if across {
                 dx * cos + dy * sin
             } else {
@@ -890,7 +1103,11 @@ impl Studio {
                 scale: shown_at(&clip, KeyProperty::Scale, at),
                 centre,
                 from: dx.hypot(dy).max(1.0),
-                half,
+                along: {
+                    let from = dx.hypot(dy).max(1e-6);
+                    (dx / from, dy / from)
+                },
+                reach,
             }
         };
     }
@@ -944,13 +1161,26 @@ impl Studio {
                         .find(|origin| &origin.clip == primary)
                         .and_then(|origin| self.clip(&origin.clip).map(|clip| (origin, clip)));
                     if let Some((origin, clip)) = moving {
-                        let (hw, hh) = self.footprint(clip).half_bounds(frame);
-                        let cx = 0.5 + origin.offset_x + dx;
-                        let cy = 0.5 + origin.offset_y + dy;
+                        // The box is not always about the clip's place - a
+                        // side-aligned title's, or one round its ink - so it
+                        // is moved from where it stands now.
+                        let footprint = self.footprint(clip);
+                        let (hw, hh) = footprint.half_bounds(frame);
+                        let at = at_playhead(clip, playhead);
+                        let cx = footprint.cx - shown_at(clip, KeyProperty::OffsetX, at)
+                            + origin.offset_x
+                            + dx;
+                        let cy = footprint.cy - shown_at(clip, KeyProperty::OffsetY, at)
+                            + origin.offset_y
+                            + dy;
                         // The frame's own lines, then every picture that is
                         // staying put.
                         let mut xs = vec![0.0, 0.5, 1.0];
                         let mut ys = vec![0.0, 0.5, 1.0];
+                        if self.kind(clip) == Kind::Text {
+                            xs.extend([SAFE, 1.0 - SAFE]);
+                            ys.extend([SAFE, 1.0 - SAFE]);
+                        }
                         for (other_id, other) in self.stage_clips() {
                             if origins.iter().any(|origin| origin.clip == other_id) {
                                 continue;
@@ -997,11 +1227,12 @@ impl Studio {
                 scale,
                 centre,
                 from,
-                half,
+                along,
+                reach,
             } => {
                 let dx = x * f64::from(width) - centre.0;
                 let dy = y * f64::from(height) - centre.1;
-                let mut next = scale * dx.hypot(dy) / from;
+                let mut next = scale * (dx * along.0 + dy * along.1).max(0.0) / from;
                 if snap {
                     next = (next * 20.0).round() / 20.0;
                 }
@@ -1028,10 +1259,10 @@ impl Studio {
                     // Four edges: each is the centre plus or minus a half
                     // bound that grows with the scale.
                     let edges = [
-                        (-1.0, half.0, cx, &xs, true, width),
-                        (1.0, half.0, cx, &xs, true, width),
-                        (-1.0, half.1, cy, &ys, false, height),
-                        (1.0, half.1, cy, &ys, false, height),
+                        (-1.0, reach[0], cx, &xs, true, width),
+                        (1.0, reach[2], cx, &xs, true, width),
+                        (-1.0, reach[1], cy, &ys, false, height),
+                        (1.0, reach[3], cy, &ys, false, height),
                     ];
                     let mut best: Option<(f64, f64, bool, f64)> = None;
                     for (sign, base, at_centre, targets, vertical, extent) in edges {
@@ -1105,22 +1336,41 @@ impl Studio {
                 clip,
                 centre,
                 rotation,
+                pull,
             } => {
                 let dx = x * f64::from(width) - centre.0;
                 let dy = y * f64::from(height) - centre.1;
                 let (sin, cos) = rotation.to_radians().sin_cos();
-                let along = (dx * cos + dy * sin).abs();
-                // Twice the reach, as a fraction of the frame; no narrower
-                // than a few percent, or every word stands alone.
-                // The title's own width, before it is drawn at its scale.
-                let next = 2.0 * along / f64::from(width) / drawn_at(self.clip(clip)).0;
-                let mut next = next.clamp(0.03, 2.0);
+                let mut shown = pull.at(dx * cos + dy * sin) / f64::from(width);
+                self.stage_guides.clear();
                 if snap {
-                    next = (next * 20.0).round() / 20.0;
+                    shown = (shown * 20.0).round() / 20.0;
+                } else if self.lanes.snap && rotation.abs() < 0.01 && pull.each == 2.0 {
+                    // The edge being pulled lands on the frame's own, or on
+                    // the safe line inside it.
+                    let cx = centre.0 / f64::from(width);
+                    let edge = cx + pull.out * shown / 2.0;
+                    let near = 0.01 * f64::from(width.max(height)) / f64::from(width);
+                    let lines = [0.0, SAFE, 1.0 - SAFE, 1.0];
+                    if let Some((shift, at)) = Self::stage_snap([edge; 3], &lines, near) {
+                        shown += 2.0 * pull.out * shift;
+                        self.stage_guides.push(StageGuideData {
+                            vertical: true,
+                            at: at as f32,
+                        });
+                    }
                 }
                 let caption = self
                     .clip(clip)
                     .is_some_and(|clip| self.caption_lane(clip.lane));
+                // A caption is set no wider than the frame, so its box is
+                // not drawn wider than its lines can be.
+                if caption {
+                    shown = shown.min(1.0);
+                }
+                // The title's own width, before it is drawn at its scale; no
+                // narrower than a few percent, or every word stands alone.
+                let next = (shown / pull.scale).clamp(0.03, 2.0);
                 self.echo_edit(clip, |clip| {
                     if let Some(text) = doc_view::title_mut(clip) {
                         text.max_width = next;
@@ -1180,14 +1430,13 @@ impl Studio {
                 clip,
                 centre,
                 rotation,
+                pull,
             } => {
                 let dx = x * f64::from(width) - centre.0;
                 let dy = y * f64::from(height) - centre.1;
                 let (sin, cos) = rotation.to_radians().sin_cos();
-                // The pointer's reach across the box's own axis.
-                let across = (-dx * sin + dy * cos).abs();
-                let next = 2.0 * across / f64::from(height) / drawn_at(self.clip(clip)).1;
-                let mut next = next.clamp(0.03, 2.0);
+                let shown = pull.at(-dx * sin + dy * cos) / f64::from(height);
+                let mut next = (shown / pull.scale).clamp(0.03, 2.0);
                 if snap {
                     next = (next * 20.0).round() / 20.0;
                 }
@@ -1250,6 +1499,8 @@ impl Studio {
                 let mut next = rotation + swept;
                 if snap {
                     next = (next / 15.0).round() * 15.0;
+                } else if self.lanes.snap {
+                    next = turn_settled(next);
                 }
                 // Kept in the inspector's range, wrapping rather than
                 // stopping: a turn through the bottom carries on.
@@ -1279,6 +1530,11 @@ impl Studio {
         // The caption a corner sized, whose size the others take.
         let sized = match &gesture {
             Gesture::StageScale { clip, .. } => Some(clip.clone()),
+            _ => None,
+        };
+        // And the one the handle turned, whose turn they take.
+        let turned = match &gesture {
+            Gesture::StageRotate { clip, .. } => Some(clip.clone()),
             _ => None,
         };
         let widened = match &gesture {
@@ -1341,6 +1597,10 @@ impl Studio {
             && self.caption_lane(after.lane)
         {
             let width = doc_view::title(after).map_or(0.0, |title| title.max_width);
+            // Pulled in past its longest word the box stopped at the word:
+            // where it stopped is the width it was left at, not the
+            // pointer's, or the lines would break narrower than was shown.
+            let width = width.max(self.longest_word(after).min(1.0));
             let was = self
                 .clip(id)
                 .and_then(doc_view::title)
@@ -1484,6 +1744,31 @@ impl Studio {
                     after.picture.scale.value,
                     crate::panes::captions::caption_layout(self),
                 ));
+            }
+        }
+        if let Some(turned) = turned
+            && let (Some(after), Some(before)) = (
+                doc_view::item_by(&echo, &turned),
+                doc_view::item_by(self.committed(), &turned),
+            )
+            && after.picture.rotation.keys.is_empty()
+            && after.picture.rotation.value != before.picture.rotation.value
+        {
+            for other in self.captions_with(&turned) {
+                if let (Some(item), Some(clip)) =
+                    (doc_view::parse::<ItemId>(&other), self.clip(&other))
+                    && clip.picture.rotation.keys.is_empty()
+                {
+                    commands.push(Command::SetClipTransform {
+                        item,
+                        scale: None,
+                        offset_x: None,
+                        offset_y: None,
+                        rotation: Some(after.picture.rotation.value),
+                        stretch_x: None,
+                        stretch_y: None,
+                    });
+                }
             }
         }
         // After the moves it follows, and only when something moved.

@@ -70,6 +70,9 @@ export component CaptionsPage inherits Rectangle {
     /// One of the pages behind the three dots, with the way back.
     property <bool> aside: root.view >= 1;
 
+    /// The heading says whose words these are.
+    property <bool> names-voice: root.view == 0 && Transcript.voice >= 0;
+
     /// The track shown has captions, to be made again.
     property <bool> again: Transcript.ready && root.view != 2;
 
@@ -106,8 +109,8 @@ export component CaptionsPage inherits Rectangle {
                     clicked => { Transcript.view-changed(0); }
                 }
             }
-            Text {
-                horizontal-stretch: 1;
+            title := Text {
+                horizontal-stretch: root.names-voice ? 0 : 1;
                 text: root.view == 0 ? I18n.t("transcript.transcript")
                     : root.view == 1 ? I18n.t("captions.captionStyle")
                     : root.view == 2 ? I18n.t("captions.options")
@@ -118,8 +121,55 @@ export component CaptionsPage inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            // Every gap between the words, taken out at once.
-            if !root.aside && Transcript.ready: VerticalLayout {
+            // Whose words they are, beside the heading, and the others.
+            if root.names-voice: voice := Rectangle {
+                horizontal-stretch: 1;
+                min-width: 30px;
+                HorizontalLayout {
+                    x: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    spacing: 6px;
+                    alignment: start;
+                    Text {
+                        text: "·";
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-lg;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        max-width: Math.max(0px, voice.width - (Transcript.voices.length > 1 ? 34px : 14px));
+                        text: Transcript.voices[Transcript.voice];
+                        color: voice-hit.has-hover && Transcript.voices.length > 1 ? Theme.fg : Theme.fg-muted;
+                        font-size: Theme.fs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if Transcript.voices.length > 1: VerticalLayout {
+                        alignment: center;
+                        Icon { glyph: Glyph.chevron-down; size: 11px; tint: Theme.fg-muted; }
+                    }
+                }
+                voice-hit := TouchArea {
+                    enabled: Transcript.voices.length > 1;
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: Transcript.voices[Transcript.voice];
+                    accessible-action-default => { voice-list.show(); }
+                    clicked => { voice-list.show(); }
+                }
+            }
+            // Every gap between the words, taken out at once: by name where
+            // there is room for it beside the voice's.
+            if !root.aside && Transcript.ready && root.width < 420px: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    glyph: Glyph.razor;
+                    label: I18n.t("transcript.removeGaps");
+                    clicked => { Transcript.gaps-asked += 1; }
+                }
+            }
+            if !root.aside && Transcript.ready && root.width >= 420px: VerticalLayout {
                 horizontal-stretch: 0;
                 alignment: center;
                 ToolWord {
@@ -440,6 +490,24 @@ export component CaptionsPage inherits Rectangle {
                         root.voice-toggled(false);
                         root.begin();
                     }
+                }
+            }
+        }
+    }
+
+    voice-list := PopupWindow {
+        x: 12px;
+        y: 40px;
+        width: Math.min(260px, root.width - 24px);
+        height: Transcript.voices.length * 28px + 8px;
+        close-policy: close-on-click-outside;
+        Card {
+            VerticalLayout {
+                padding: 4px;
+                for name[index] in Transcript.voices: PickRow {
+                    text: name;
+                    picked: index == Transcript.voice;
+                    clicked => { voice-list.close(); Transcript.voice-picked(index); }
                 }
             }
         }

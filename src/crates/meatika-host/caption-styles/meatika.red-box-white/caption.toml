@@ -1,0 +1,36 @@
+# A solid box follows the voice.
+format = 1
+
+[caption]
+id = "meatika.red-box-white"
+[caption.names]
+en = "White Box"
+
+# Khmer in every language: that is what it is for.
+[caption.samples]
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
+
+[layout]
+chars_per_line = 22
+lines = 1
+words_per_line = 2
+max_seconds = 1.8
+
+[look]
+font_family = "Koulen"
+font_weight = 400
+khmer_font_family = "Koulen"
+khmer_font_weight = 400
+size = 1.3
+color = "#ffffff"
+outline = "#000000"
+outline_width = 0.008
+
+[words.spoken]
+plate = "#ffffff"
+color = "#111111"
+outline = "#ffffff"
+
+[motion]
+kind = "pop"
+seconds = 0.1

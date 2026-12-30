@@ -7,7 +7,6 @@ import { Glyph, Icon } from "../icons.slint";
 import { ActionPair, Button, CopyChip, Field, Modal } from "../primitives/modal.slint";
 import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { IconButton } from "../primitives/panel.slint";
-import { Rail } from "../inspector/controls.slint";
 import { SourcePreview } from "../workspace/source-preview.slint";
 import { Speech } from "speech.slint";
 import { Fmt } from "../util.slint";
@@ -18,9 +17,11 @@ import { Fmt } from "../util.slint";
 // Three things, from the top: a picture, which can be left out - one of the
 // ready-made animals and faces with one press, or a file - a name, and the
 // voice itself, a file or a few seconds said into the microphone. A long
-// recording also says where in it the kept seconds come from; that starts
-// where Rust heard the most speech, since one that opens on silence or a
-// jingle would otherwise be kept as that. On a phone it is a sheet.
+// recording is drawn, with a handle at each end of the part that is kept;
+// that starts where Rust heard the most speech, since one that opens on
+// silence or a jingle would otherwise be kept as that. On a phone it is a
+// sheet. Edit, on a voice of the user's own, opens the same sheet with its
+// picture and its name and nothing to record.
 
 export struct NewVoiceData {
     open: bool,
@@ -36,10 +37,16 @@ export struct NewVoiceData {
     picture: image,
     /// The recording's length in seconds, once it has been listened to.
     duration: float,
-    /// Seconds in where the kept sample starts, and where listening to
-    /// the recording put it.
+    /// The part kept, in seconds into the recording.
     start: float,
-    found: float,
+    end: float,
+    /// The stretch its strip shows: from where, and how long; and its
+    /// loudness, as path commands.
+    look: float,
+    span: float,
+    wave: string,
+    /// A voice there already, being given another name or picture.
+    editing: bool,
     /// The recording is being listened to for where its voice is.
     listening: bool,
     /// The save running.
@@ -227,11 +234,193 @@ component SourceCard inherits Rectangle {
     }
 }
 
+/// A time in a recording, to a tenth of a second.
+component Clock inherits Text {
+    in property <float> seconds;
+    property <float> at: Fmt.round-to(root.seconds, 1);
+    text: "\{Math.floor(root.at / 60)}:" + (Math.mod(root.at, 60) < 10 ? "0" : "")
+        + "\{Fmt.round-to(Math.mod(root.at, 60), 1)}";
+    color: Theme.fg-muted;
+    font-family: Theme.font-technical;
+    font-size: Theme.fs-sm;
+}
+
+/// The recording drawn, and the part of it that is kept between two
+/// handles: either dragged, or the part itself moved. One longer than the
+/// strip has a bar under it to look further along by.
+component TrimStrip inherits VerticalLayout {
+    in property <NewVoiceData> data;
+    in property <bool> enabled: true;
+    in property <bool> playing;
+    callback trimmed(which: int, seconds: float);
+    callback looked(seconds: float);
+    spacing: 6px;
+
+    strip := Rectangle {
+        height: 54px;
+        border-radius: Theme.r;
+        background: Theme.well;
+        clip: true;
+
+        // The handles stand outside the part, so there is room for one at
+        // each end of the drawing.
+        property <length> grip: 11px;
+        property <length> room: Math.max(1px, self.width - 2 * self.grip);
+        property <float> span: Math.max(0.1, root.data.span);
+        property <length> left: self.grip + self.room * ((root.data.start - root.data.look) / self.span);
+        property <length> right: self.grip + self.room * ((root.data.end - root.data.look) / self.span);
+        pure function time(x: length) -> float {
+            return root.data.look + (x - self.grip) / self.room * self.span;
+        }
+
+        Path {
+            x: strip.grip;
+            y: 7px;
+            width: strip.room;
+            height: strip.height - 14px;
+            commands: root.data.wave;
+            viewbox-width: 1;
+            viewbox-height: 1;
+            fit: fill;
+            fill: Theme.fg-dim;
+            opacity: 0.55;
+        }
+
+        part := Rectangle {
+            x: strip.left;
+            width: Math.max(0px, strip.right - strip.left);
+            background: Theme.accent-soft;
+            clip: true;
+            Path {
+                x: strip.grip - part.x;
+                y: 7px;
+                width: strip.room;
+                height: strip.height - 14px;
+                commands: root.data.wave;
+                viewbox-width: 1;
+                viewbox-height: 1;
+                fit: fill;
+                fill: Theme.accent;
+            }
+            Rectangle { y: 0; height: 2px; background: Theme.accent; }
+            Rectangle { y: parent.height - 2px; height: 2px; background: Theme.accent; }
+        }
+
+        for right-hand in [false, true]: Rectangle {
+            x: right-hand ? strip.right : strip.left - strip.grip;
+            width: strip.grip;
+            background: Theme.accent;
+            border-top-left-radius: right-hand ? 0px : 4px;
+            border-bottom-left-radius: right-hand ? 0px : 4px;
+            border-top-right-radius: right-hand ? 4px : 0px;
+            border-bottom-right-radius: right-hand ? 4px : 0px;
+            Rectangle {
+                width: 2px;
+                height: 16px;
+                border-radius: 1px;
+                background: Theme.on-accent;
+            }
+        }
+
+        if root.playing: Rectangle {
+            x: strip.grip + strip.room * ((SourcePreview.time - root.data.look) / strip.span) - 1px;
+            width: 2px;
+            background: Theme.fg;
+        }
+
+        hand := TouchArea {
+            /// What is held: 0 the left end, 1 the right, 2 the part.
+            property <int> held: -1;
+            property <float> off;
+            pure function under(x: length) -> int {
+                return x <= strip.left + 4px ? 0 : x >= strip.right - 4px ? 1 : 2;
+            }
+            enabled: root.enabled;
+            mouse-cursor: (self.held >= 0 ? self.held : self.under(self.mouse-x)) == 2 ? grab : ew-resize;
+            pointer-event(event) => {
+                if (event.button != PointerEventButton.left) { return; }
+                if (event.kind == PointerEventKind.down) {
+                    self.held = self.under(self.mouse-x);
+                    self.off = strip.time(self.mouse-x) - (self.held == 1 ? root.data.end : root.data.start);
+                    // Pressed well outside the part: its end comes here.
+                    if ((self.held == 0 && self.mouse-x < strip.left - strip.grip - 4px)
+                        || (self.held == 1 && self.mouse-x > strip.right + strip.grip + 4px)) {
+                        self.off = 0;
+                        root.trimmed(self.held, strip.time(self.mouse-x));
+                    }
+                } else if (event.kind != PointerEventKind.move) {
+                    self.held = -1;
+                }
+            }
+            moved => {
+                if (self.pressed && self.held >= 0) {
+                    root.trimmed(self.held, strip.time(self.mouse-x) - self.off);
+                }
+            }
+        }
+    }
+
+    // A long recording: where in it the strip is, and the kept part.
+    if root.data.duration > root.data.span + 0.05: along := Rectangle {
+        height: 12px;
+        property <length> thumb: Math.max(24px, self.width * (root.data.span / root.data.duration));
+        property <float> most: root.data.duration - root.data.span;
+        Rectangle {
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.well;
+            Rectangle {
+                x: (along.width - along.thumb) * (root.data.look / along.most);
+                width: along.thumb;
+                border-radius: 3px;
+                background: slide.has-hover || slide.pressed ? Theme.fg-muted : Theme.fg-dim;
+            }
+            Rectangle {
+                x: along.width * (root.data.start / root.data.duration);
+                width: Math.max(3px, along.width * ((root.data.end - root.data.start) / root.data.duration));
+                border-radius: 3px;
+                background: Theme.accent;
+            }
+        }
+        slide := TouchArea {
+            function go() {
+                root.looked((self.mouse-x - along.thumb / 2) / (along.width - along.thumb) * along.most);
+            }
+            mouse-cursor: pointer;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) { self.go(); }
+            }
+            moved => { if (self.pressed) { self.go(); } }
+        }
+    }
+
+    HorizontalLayout {
+        Clock { seconds: root.data.start; }
+        Text {
+            horizontal-stretch: 1;
+            text: "\{Fmt.round-to(root.data.end - root.data.start, 1)} s";
+            color: Theme.fg;
+            font-family: Theme.font-technical;
+            font-size: Theme.fs-sm;
+            font-weight: Theme.weight-title;
+            horizontal-alignment: center;
+        }
+        Clock { seconds: root.data.end; }
+    }
+    Text {
+        text: I18n.t("voices.trimHint");
+        color: Theme.fg-muted;
+        font-size: Theme.fs-sm;
+        wrap: word-wrap;
+    }
+}
+
 export component NewVoiceDialog inherits Modal {
     in property <NewVoiceData> data;
 
     callback name-edited(name: string);
-    callback start-changed(seconds: float);
+    callback trimmed(which: int, seconds: float);
+    callback looked(seconds: float);
     callback pick-picture();
     callback pick-source();
     callback record();
@@ -242,8 +431,8 @@ export component NewVoiceDialog inherits Modal {
     callback save();
 
     open: root.data.open;
-    title: I18n.t("voices.createVoice");
-    glyph: Glyph.sparkle;
+    title: root.data.editing ? I18n.t("voices.editVoice") : I18n.t("voices.createVoice");
+    glyph: root.data.editing ? Glyph.user : Glyph.sparkle;
     surface-width: 440px;
     dismissable: !root.data.saving;
 
@@ -252,18 +441,13 @@ export component NewVoiceDialog inherits Modal {
     property <bool> worn: root.data.pictured || root.data.profile >= 0;
     /// 0 the animals, 1 the faces.
     property <int> shelf;
-    // The rail's own copy, seeded the way the speech sheet's are: a Rail
-    // writes to the property it is bound to, which drops the binding, so
-    // it is reseeded from the data whenever that changes.
-    property <float> start-v;
-    changed data => { root.start-v = root.data.start; }
 
     if root.data.open: VerticalLayout {
         VerticalLayout {
             padding: 18px;
             spacing: 18px;
 
-            Text {
+            if !root.data.editing: Text {
                 text: I18n.t("voices.createHint");
                 color: Theme.fg-muted;
                 font-size: Theme.fs;
@@ -276,7 +460,7 @@ export component NewVoiceDialog inherits Modal {
                 spacing: 10px;
                 Label {
                     text: I18n.t("voices.profilePicture");
-                    note: I18n.t("voices.optional");
+                    note: root.data.editing ? "" : I18n.t("voices.optional");
                 }
                 HorizontalLayout {
                     spacing: 18px;
@@ -326,7 +510,7 @@ export component NewVoiceDialog inherits Modal {
                                 clicked => { root.pick-picture(); }
                             }
                         }
-                        if root.worn: Button {
+                        if root.worn && !root.data.editing: Button {
                             label: I18n.t("common.remove");
                             ghost: true;
                             clicked => { root.profile-picked(-1); }
@@ -384,7 +568,7 @@ export component NewVoiceDialog inherits Modal {
             }
 
             // ── the voice ────────────────────────────────────────────────
-            VerticalLayout {
+            if !root.data.editing: VerticalLayout {
                 spacing: 8px;
                 Label {
                     text: I18n.t("voices.referenceAudio");
@@ -528,32 +712,12 @@ export component NewVoiceDialog inherits Modal {
                                 }
                             }
                         }
-                        // Only a recording longer than what is kept has a
-                        // part of it to choose.
-                        if !root.data.listening && root.data.duration > 12.5: HorizontalLayout {
-                            spacing: 10px;
-                            Text {
-                                text: I18n.t("speech.voiceFrom");
-                                color: Theme.fg-muted;
-                                font-size: Theme.fs-sm;
-                                vertical-alignment: center;
-                            }
-                            Rail {
-                                value <=> root.start-v;
-                                minimum: 0;
-                                maximum: Math.max(0, root.data.duration - 1);
-                                step: 0.5;
-                                default-value: root.data.found;
-                                changed(v) => { root.start-changed(v); }
-                            }
-                            Text {
-                                width: 48px;
-                                text: I18n.t1("speech.sIn", "\{Fmt.round-to(root.start-v, 1)}");
-                                color: Theme.fg-muted;
-                                font-size: Theme.fs-sm;
-                                vertical-alignment: center;
-                                horizontal-alignment: right;
-                            }
+                        if !root.data.listening && root.data.duration > 0: TrimStrip {
+                            data: root.data;
+                            enabled: !root.data.saving;
+                            playing: root.playing;
+                            trimmed(which, seconds) => { root.trimmed(which, seconds); }
+                            looked(seconds) => { root.looked(seconds); }
                         }
                     }
                 }
@@ -595,10 +759,11 @@ export component NewVoiceDialog inherits Modal {
         ActionPair {
             padding: 14px;
             cancel-enabled: !root.data.saving;
-            action-glyph: Glyph.plus;
-            action-label: root.data.saving ? I18n.t("voices.creating") : I18n.t("voices.create");
-            action-enabled: root.data.name != "" && root.has-source && root.data.take == 0
-                && !root.data.listening && !root.data.saving;
+            action-glyph: root.data.editing ? Glyph.check : Glyph.plus;
+            action-label: root.data.editing ? (root.data.saving ? I18n.t("voices.savingVoice") : I18n.t("speech.save"))
+                : root.data.saving ? I18n.t("voices.creating") : I18n.t("voices.create");
+            action-enabled: root.data.name != "" && !root.data.saving
+                && (root.data.editing || (root.has-source && root.data.take == 0 && !root.data.listening));
             cancel => { root.closed(); }
             act => { root.save(); }
         }

@@ -42,11 +42,10 @@ export global Transcript {
     /// What the page shows: 0 the words, 1 the styles captions are made
     /// in, 2 the options, 3 a script.
     in property <int> view;
-    /// The tracks with sound, and the one read.
-    in property <[string]> tracks;
-    in property <int> track;
-    /// The recording read of that track, by name; empty for all of it.
-    in property <string> sound;
+    /// The voices on the timeline, by their files' names, and the one read;
+    /// -1 where there is none.
+    in property <[string]> voices;
+    in property <int> voice: -1;
     /// Counted up to open the card that takes the gaps out.
     in-out property <int> gaps-asked;
     in property <bool> by-caption;
@@ -79,7 +78,7 @@ export global Transcript {
     callback brush-begun();
     callback brush(index: int, on: bool);
     callback brush-ended(clicked: bool);
-    callback track-picked(index: int);
+    callback voice-picked(index: int);
     callback by-caption-changed(on: bool);
     callback select(from: int, to: int);
     callback select-all();
@@ -478,37 +477,29 @@ export component TranscriptPage inherits Rectangle {
     VerticalLayout {
         spacing: 0px;
 
-        bar := HorizontalLayout {
+        if Transcript.ready: bar := HorizontalLayout {
             height: 38px;
             padding-left: 12px;
             padding-right: 12px;
             padding-top: 4px;
             padding-bottom: 10px;
             spacing: 6px;
-            track := ToolWord {
-                glyph: Glyph.waveform;
-                max-width: 170px;
-                text: Transcript.track < 0 ? "–"
-                    : Transcript.tracks[Transcript.track] + (Transcript.sound != "" ? " · " + Transcript.sound : "");
-                clicked => { track-list.show(); }
-            }
             view := ToolWord {
-                visible: Transcript.ready;
                 text: Transcript.by-caption ? I18n.t("transcript.captionView") : I18n.t("transcript.paragraphView");
                 clicked => { view-list.show(); }
             }
             Rectangle { horizontal-stretch: 1; }
         }
 
-        // No words on this track yet: said, over the styles they can be
-        // made in.
+        // No words of this voice yet: the styles they can be made in, over
+        // the button that makes them.
         if !Transcript.ready: PaneScroll {
             vertical-stretch: 1;
             VerticalLayout {
                 padding: 12px;
                 padding-top: 2px;
                 spacing: 14px;
-                Rectangle {
+                if Transcript.voice < 0: Rectangle {
                     border-radius: Theme.r;
                     background: Theme.field;
                     HorizontalLayout {
@@ -522,17 +513,14 @@ export component TranscriptPage inherits Rectangle {
                             horizontal-stretch: 1;
                             spacing: 2px;
                             Text {
-                                text: Transcript.track >= 0
-                                    ? I18n.t1("transcript.noneOn", Transcript.sound != "" ? Transcript.sound : Transcript.tracks[Transcript.track])
-                                    : I18n.t("transcript.none");
+                                text: I18n.t("transcript.none");
                                 color: Theme.fg;
                                 font-size: Theme.fs;
                                 font-weight: Theme.weight-title;
                                 wrap: word-wrap;
                             }
                             Text {
-                                text: Transcript.track >= 0 ? I18n.t("transcript.makeHint")
-                                    : I18n.t("transcript.addSound");
+                                text: I18n.t("transcript.addSound");
                                 color: Theme.fg-muted;
                                 font-size: Theme.fs-sm;
                                 wrap: word-wrap;
@@ -675,7 +663,7 @@ export component TranscriptPage inherits Rectangle {
     }
 
     view-list := PopupWindow {
-        x: view.x;
+        x: 12px;
         y: 30px;
         width: 170px;
         height: 2 * 28px + 8px;
@@ -692,24 +680,6 @@ export component TranscriptPage inherits Rectangle {
                     text: I18n.t("transcript.captionView");
                     picked: Transcript.by-caption;
                     clicked => { view-list.close(); Transcript.by-caption-changed(true); }
-                }
-            }
-        }
-    }
-
-    track-list := PopupWindow {
-        x: track.x;
-        y: 30px;
-        width: 110px;
-        height: Transcript.tracks.length * 28px + 8px;
-        close-policy: close-on-click-outside;
-        Card {
-            VerticalLayout {
-                padding: 4px;
-                for tag[index] in Transcript.tracks: PickRow {
-                    text: tag;
-                    picked: index == Transcript.track;
-                    clicked => { track-list.close(); Transcript.track-picked(index); }
                 }
             }
         }

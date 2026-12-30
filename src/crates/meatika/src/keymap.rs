@@ -147,6 +147,24 @@ pub const ACTIONS: &[Action] = &[
         id: "crop",
         defaults: &["c"],
     },
+    // What is selected on the picture, moved a pixel at a time; ten with
+    // Shift, as the playhead steps. See [`resolve`].
+    Action {
+        id: "nudge-left",
+        defaults: &["alt+left"],
+    },
+    Action {
+        id: "nudge-right",
+        defaults: &["alt+right"],
+    },
+    Action {
+        id: "nudge-up",
+        defaults: &["alt+up"],
+    },
+    Action {
+        id: "nudge-down",
+        defaults: &["alt+down"],
+    },
     // The view.
     Action {
         id: "snap",
@@ -239,6 +257,10 @@ pub fn name(id: &str) -> String {
         "mute" => i18n::t("studio.mute"),
         "pan" => i18n::t("shortcuts.pan"),
         "crop" => i18n::t("clipInspector.crop"),
+        "nudge-left" => i18n::t("shortcuts.nudgeLeft"),
+        "nudge-right" => i18n::t("shortcuts.nudgeRight"),
+        "nudge-up" => i18n::t("shortcuts.nudgeUp"),
+        "nudge-down" => i18n::t("shortcuts.nudgeDown"),
         "snap" => i18n::t("common.snapToEdges"),
         "preview-axis" => i18n::t("shortcuts.previewAxis"),
         "preview-full" => i18n::t("previewPane.fullScreen"),
@@ -295,11 +317,16 @@ pub fn resolve(prefs: &Preferences, chord: &str) -> Option<&'static str> {
             return Some(action.id);
         }
     }
-    if let Some(base) = chord.strip_prefix("shift+") {
-        let held = ACTIONS.iter().find(|action| answers(prefs, action, base));
+    if chord.contains("shift+") {
+        let base = chord.replacen("shift+", "", 1);
+        let held = ACTIONS.iter().find(|action| answers(prefs, action, &base));
         match held.map(|action| action.id) {
             Some("step-back") => return Some("step-back-10"),
             Some("step-forward") => return Some("step-forward-10"),
+            Some("nudge-left") => return Some("nudge-left-10"),
+            Some("nudge-right") => return Some("nudge-right-10"),
+            Some("nudge-up") => return Some("nudge-up-10"),
+            Some("nudge-down") => return Some("nudge-down-10"),
             _ => {}
         }
     }
@@ -665,6 +692,8 @@ mod tests {
     fn shift_steps_ten_frames_with_whatever_key_steps() {
         let prefs = Preferences::default();
         assert_eq!(resolve(&prefs, "shift+left"), Some("step-back-10"));
+        assert_eq!(resolve(&prefs, "alt+left"), Some("nudge-left"));
+        assert_eq!(resolve(&prefs, "alt+shift+left"), Some("nudge-left-10"));
         assert_eq!(resolve(&prefs, "shift+right"), Some("step-forward-10"));
         // A step key rebound: the ten follow it. J was nobody's.
         let mut prefs = prefs;

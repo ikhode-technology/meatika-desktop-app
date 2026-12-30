@@ -55,7 +55,7 @@ pub const DESCRIPTION_CHARS: usize = 140;
 /// The frame a recording is measured in when its voice is looked for, in
 /// seconds: about the shortest sound of a syllable, the usual frame of a
 /// voice detector.
-const FRAME_SECONDS: f64 = 0.02;
+pub const FRAME_SECONDS: f64 = 0.02;
 
 /// How loud a frame must be to count as speech, against the loud end of
 /// the recording (see [`densest`]): twenty decibels under it. Relative, so
@@ -131,8 +131,8 @@ pub fn list(dir: &Path) -> Vec<SavedVoice> {
     voices
 }
 
-/// Saves `name` as a voice: [`SAMPLE_SECONDS`] of `source` from `start`,
-/// mono, written as a WAV of its own, and `picture` copied beside it. The
+/// Saves `name` as a voice: `length` seconds of `source` from `start`
+/// ([`SAMPLE_SECONDS`] at the most), mono, written as a WAV of its own, and `picture` copied beside it. The
 /// description is kept trimmed and cut to [`DESCRIPTION_CHARS`]; a blank
 /// one is none. Slow - a decode - so a worker's.
 pub fn save(
@@ -140,6 +140,7 @@ pub fn save(
     name: &str,
     source: &Path,
     start: f64,
+    length: f64,
     picture: Option<&Path>,
     description: Option<&str>,
 ) -> Result<SavedVoice, String> {
@@ -153,7 +154,7 @@ pub fn save(
         .map(|line| line.chars().take(DESCRIPTION_CHARS).collect::<String>());
     let options = meatika_media::AudioOptions {
         start: (start.is_finite() && start > 0.0).then_some(start),
-        duration: Some(SAMPLE_SECONDS),
+        duration: Some(length.clamp(0.0, SAMPLE_SECONDS)),
         rate: SAMPLE_RATE,
         channels: 1,
         format: meatika_media::SampleFormat::F32,
@@ -219,12 +220,14 @@ pub fn save(
 
 /// What listening to a recording found: how long it is, and where in it
 /// the [`SAMPLE_SECONDS`] most given to speech start.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Heard {
     /// The recording's length, in seconds.
     pub duration: f64,
     /// Seconds in where the kept sample is best taken from.
     pub start: f64,
+    /// How loud each [`FRAME_SECONDS`] of it is, 0..1: what it is drawn by.
+    pub levels: Vec<f32>,
 }
 
 /// Listens to `source` for where its voice is, so a recording that opens
@@ -265,6 +268,7 @@ pub fn listen(source: &Path) -> Result<Heard, String> {
     Ok(Heard {
         duration: samples as f64 / f64::from(SAMPLE_RATE),
         start: densest(&levels, window) as f64 * FRAME_SECONDS,
+        levels,
     })
 }
 
@@ -451,12 +455,18 @@ mod tests {
             " Narrator ",
             &source,
             0.5,
+            2.0,
             Some(&picture),
             Some("  Warm, unhurried  "),
         )
         .expect("saves");
         assert_eq!(voice.name, "Narrator");
         assert!(voice.sample().is_file());
+        // Two seconds of it, as asked: 16-bit samples after the header.
+        assert_eq!(
+            std::fs::metadata(voice.sample()).unwrap().len(),
+            44 + 2 * 2 * u64::from(SAMPLE_RATE)
+        );
         assert_eq!(voice.picture.as_deref(), Some("picture.png"));
         assert_eq!(voice.description.as_deref(), Some("Warm, unhurried"));
         let listed = list(&dir.join("voices"));
@@ -466,11 +476,11 @@ mod tests {
         assert_eq!(listed[0].description, voice.description);
 
         assert!(
-            save(&dir.join("voices"), "  ", &source, 0.0, None, None).is_err(),
+            save(&dir.join("voices"), "  ", &source, 0.0, SAMPLE_SECONDS, None, None).is_err(),
             "a name is needed"
         );
         assert!(
-            save(&dir.join("voices"), "Late", &source, 2.5, None, None).is_err(),
+            save(&dir.join("voices"), "Late", &source, 2.5, SAMPLE_SECONDS, None, None).is_err(),
             "half a second is too little"
         );
         remove(&listed[0]).unwrap();
@@ -487,10 +497,10 @@ mod tests {
         let source = dir.join("take.wav");
         std::fs::write(&source, wav(&tone(2.0, 0.5), SAMPLE_RATE)).unwrap();
         let voices = dir.join("voices");
-        let blank = save(&voices, "Blank", &source, 0.0, None, Some("   ")).unwrap();
+        let blank = save(&voices, "Blank", &source, 0.0, SAMPLE_SECONDS, None, Some("   ")).unwrap();
         assert_eq!(blank.description, None);
         let long = "é".repeat(DESCRIPTION_CHARS + 20);
-        let cut = save(&voices, "Long", &source, 0.0, None, Some(&long)).unwrap();
+        let cut = save(&voices, "Long", &source, 0.0, SAMPLE_SECONDS, None, Some(&long)).unwrap();
         assert_eq!(
             cut.description.as_deref().map(|line| line.chars().count()),
             Some(DESCRIPTION_CHARS)
@@ -541,8 +551,10 @@ mod tests {
         let source = dir.join("interview.wav");
         std::fs::write(&source, wav(&samples, SAMPLE_RATE)).unwrap();
         let heard = listen(&source).expect("listens");
-        assert!((heard.duration - 42.5).abs() < 0.05, "{heard:?}");
-        assert!((19.98..=20.52).contains(&heard.start), "{heard:?}");
+        assert!((heard.duration - 42.5).abs() < 0.05, "{}", heard.duration);
+        assert!((19.98..=20.52).contains(&heard.start), "{}", heard.start);
+        assert_eq!(heard.levels.len(), 2125);
+        assert!(heard.levels[500] < SILENCE && heard.levels[1200] > 0.1);
         assert!(listen(&dir.join("missing.wav")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }

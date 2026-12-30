@@ -1867,8 +1867,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         {
             use crate::panes::transcript::TranscriptMsg as T;
             let page = app.global::<crate::ui::Transcript>();
-            page.on_track_picked(on_window!(|state, index: i32| {
-                state.handle(Msg::Captions(M::Transcript(T::Lane(index))));
+            page.on_voice_picked(on_window!(|state, index: i32| {
+                state.handle(Msg::Captions(M::Transcript(T::Voice(index))));
             }));
             page.on_by_caption_changed(on_window!(|state, on: bool| {
                 state.handle(Msg::Captions(M::Transcript(T::ByCaption(on))));
@@ -2042,8 +2042,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         styles.on_group_changed(on_window!(|state, group: i32| {
             state.handle(Msg::Captions(M::GroupChanged(group)));
         }));
-        styles.on_latin_changed(on_window!(|state, on: bool| {
-            state.handle(Msg::Captions(M::LatinToggled(on)));
+        styles.on_pointed(on_window!(|state, id: SharedString| {
+            *state.captions.pointed.borrow_mut() = id.to_string();
         }));
         styles.on_shown_toggled(on_window!(|state| {
             state.handle(Msg::Captions(M::ToggleShown));
@@ -2199,26 +2199,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         speech.on_preview_voice(on_window!(|state, index: i32| {
             state.handle(Msg::Speech(SpeechMsg::PreviewVoice(index)));
         }));
-        speech.on_rename_voice(on_window!(|state, index: i32, name: SharedString| {
-            state.handle(Msg::Speech(SpeechMsg::RenameVoice(index, name.to_string())));
+        speech.on_edit_voice(on_window!(|state, index: i32| {
+            state.handle(Msg::Speech(SpeechMsg::EditVoice(index)));
         }));
         speech.on_delete_voice(on_window!(|state, index: i32| {
             state.handle(Msg::Speech(SpeechMsg::DeleteVoice(index)));
         }));
-        speech.on_picture_voice(|index: i32| {
-            host::pick_files_then(
-                i18n::t("speech.picture"),
-                Some((
-                    i18n::t("speech.picture"),
-                    &meatika_host::voices::PICTURE_EXTENSIONS,
-                )),
-                move |studio, _, _, paths| {
-                    if let Some(path) = paths.into_iter().next() {
-                        studio.handle(Msg::Speech(SpeechMsg::VoicePicture(index, path)));
-                    }
-                },
-            );
-        });
     }
     // The New voice sheet: its recording, picked or made, its name, where
     // in it the voice is kept from, a picture through the same picker as
@@ -2244,8 +2230,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_new_voice_profile(on_window!(|state, row: i32| {
         state.handle(Msg::Speech(SpeechMsg::NewVoiceProfile(row)));
     }));
-    app.on_new_voice_start_changed(on_window!(|state, seconds: f32| {
-        state.handle(Msg::Speech(SpeechMsg::NewVoiceStartChanged(seconds)));
+    app.on_new_voice_trimmed(on_window!(|state, which: i32, seconds: f32| {
+        state.handle(Msg::Speech(SpeechMsg::NewVoiceTrimmed(which, seconds)));
+    }));
+    app.on_new_voice_looked(on_window!(|state, seconds: f32| {
+        state.handle(Msg::Speech(SpeechMsg::NewVoiceLooked(seconds)));
     }));
     app.on_new_voice_pick_picture(|| {
         host::pick_files_then(
@@ -2311,6 +2300,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         words.on_committed(on_window!(|state, id: SharedString, text: SharedString| {
             state.commit_words(&id, &text);
         }));
+        words.on_closed(|| Shell::with(|_, app| app.invoke_blur()));
         words.on_cancelled(on_window!(|state| {
             state.words_open = None;
         }));
@@ -2325,6 +2315,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_stage_released(on_window!(|state| {
         state.stage_released();
+    }));
+    editor.on_stage_tool(on_window!(|state, id: SharedString, tool: SharedString| {
+        state.stage_tool(id.as_str(), tool.as_str());
     }));
 
     // ── the cutout ──
@@ -2463,6 +2456,15 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             }
         });
         hit
+    });
+    editor.on_stage_over(|x, y| {
+        let mut over = SharedString::default();
+        Shell::with(|shell, _| {
+            if let Ok(state) = shell.studio.try_borrow() {
+                over = state.stage_over(x, y).into();
+            }
+        });
+        over
     });
     editor.on_key_chord(move |text, shift, alt, control, meta, on_start| {
         let chord = keymap::chord(text.as_str(), shift, alt, control, meta);

@@ -1,0 +1,29 @@
+# Plain and very heavy.
+format = 1
+
+[caption]
+id = "meatika.stencil-red"
+[caption.names]
+en = "Dogme on Red"
+
+# Khmer in every language: that is what it is for.
+[caption.samples]
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
+
+[layout]
+chars_per_line = 24
+lines = 2
+words_per_line = 4
+max_seconds = 2.4
+
+[look]
+font_family = "Koh Santepheap"
+font_weight = 900
+khmer_font_family = "Koh Santepheap"
+khmer_font_weight = 900
+size = 1.1
+color = "#fcfcfa"
+shadow = true
+plate = "#dc2626"
+plate_radius = 0.03
+line_height = 1.5

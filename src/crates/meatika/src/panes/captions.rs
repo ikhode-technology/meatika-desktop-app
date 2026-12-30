@@ -196,8 +196,6 @@ pub enum CaptionsMsg {
     WordsPerLine(i32),
     /// How many lines a caption has at once.
     Lines(i32),
-    /// The styles in their English faces, or their Khmer ones.
-    LatinToggled(bool),
     /// A style's card dropped on the timeline, where and for how long.
     StyleDropped {
         /// The style.
@@ -610,6 +608,8 @@ pub struct CaptionsPane {
     /// painted once, and the same card handed to every publish after, so
     /// the grid is not rebuilt each time.
     pub cards: std::cell::RefCell<std::collections::HashMap<String, crate::ui::CaptionStyleCard>>,
+    /// The card pointed at last, the one that holds the frames it plays.
+    pub pointed: std::cell::RefCell<String>,
     /// More of the cards are to be drawn: a publish for them is asked for.
     pub cards_coming: std::cell::Cell<bool>,
     /// The captions selected in the caption list.
@@ -1227,10 +1227,6 @@ impl CaptionsPane {
                 studio.prefs.save(&studio.host.dirs);
                 Self::lay_again(studio, false);
             }
-            CaptionsMsg::LatinToggled(on) => {
-                studio.prefs.caption_latin = on;
-                studio.prefs.save(&studio.host.dirs);
-            }
             CaptionsMsg::StyleDropped { id, start, seconds } => {
                 self.style_dropped(studio, &id, start, seconds);
             }
@@ -1360,7 +1356,7 @@ impl CaptionsPane {
         }
         let size = self.look().1;
         let khmer = rows.iter().any(|row| meatika_text::is_khmer(&row.text));
-        let style = in_script(studio, style, khmer);
+        let style = in_script(style, khmer);
         let title = style.title(size);
         let mut commands = Vec::new();
         if self.selected_only {
@@ -1448,7 +1444,7 @@ impl CaptionsPane {
                 let khmer = rows
                     .iter()
                     .any(|row| row.lane == lane && meatika_text::is_khmer(&row.text));
-                let style = in_script(studio, style.clone(), khmer);
+                let style = in_script(style.clone(), khmer);
                 let mut look = CaptionLook::of(&style.title(self.look().1), held.offset_y)
                     .with_motion(style.motion.clone());
                 look.title.word_spacing = held.title.word_spacing;
@@ -2429,10 +2425,9 @@ fn source_label(name: &str, start: f64) -> String {
     }
 }
 
-/// `style` in the face its words need: its Khmer one where they are Khmer,
-/// or where the styles are shown in Khmer.
-fn in_script(studio: &Studio, style: CaptionPackage, khmer: bool) -> CaptionPackage {
-    if khmer || !studio.prefs.caption_latin {
+/// `style` in the face its words need: its Khmer one where they are Khmer.
+fn in_script(style: CaptionPackage, khmer: bool) -> CaptionPackage {
+    if khmer {
         style.in_khmer()
     } else {
         style
@@ -2445,7 +2440,7 @@ fn in_script(studio: &Studio, style: CaptionPackage, khmer: bool) -> CaptionPack
 fn caption_base(studio: &Studio, khmer: bool) -> (Option<Title>, f64) {
     match picked_style(studio) {
         Some(style) => {
-            let style = in_script(studio, style, khmer);
+            let style = in_script(style, khmer);
             (Some(style.title(CAPTION_SIZES[1])), style.size)
         }
         None => (None, 1.0),
@@ -2654,10 +2649,10 @@ fn in_split(segments: Vec<Segment>, split: &Measured) -> Vec<Segment> {
 }
 
 /// The style captions are first set in, before one is picked.
-const FIRST_STYLE: &str = "meatika.classic";
+const FIRST_STYLE: &str = "meatika.highlight";
 
 /// The caption style the sheet shows as picked and captions are set in:
-/// the one remembered, while it is still installed, else Classic.
+/// the one remembered, while it is still installed, else the first.
 pub fn caption_style_id(studio: &Studio) -> &str {
     studio
         .prefs

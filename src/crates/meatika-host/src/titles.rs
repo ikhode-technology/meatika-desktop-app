@@ -411,8 +411,8 @@ impl Titles {
         bytes.extend_from_slice(&PREVIEW.0.to_le_bytes());
         bytes.extend_from_slice(&PREVIEW.1.to_le_bytes());
         // 2: the line is sized to fill the card. 3: every card's words are
-        // one size, set out as the style sets them.
-        bytes.extend_from_slice(&3u32.to_le_bytes());
+        // one size, set out as the style sets them. 4: larger.
+        bytes.extend_from_slice(&4u32.to_le_bytes());
         let path = self
             .previews
             .join(format!("{:016x}.png", crate::media::fnv1a(&bytes)));
@@ -428,6 +428,47 @@ impl Titles {
         std::fs::create_dir_all(&self.previews).map_err(|error| error.to_string())?;
         std::fs::write(&path, png).map_err(|error| error.to_string())?;
         Ok(path)
+    }
+
+    /// How much a style's captions on its card, `titles`, are grown: one
+    /// size for every caption the line makes, and for every style's card -
+    /// the size all of them are shown at, or the largest at which each
+    /// fits, so a word does not change size between them.
+    fn card_size(
+        &self,
+        package: &crate::caption_styles::CaptionPackage,
+        titles: &[Title],
+    ) -> Result<f64, String> {
+        self.with_fonts(None, |fonts| {
+            let mut grow = PREVIEW_EM
+                * if package.layout.words_per_line == Some(1) {
+                    1.4
+                } else {
+                    1.0
+                }
+                / package.title(PREVIEW_SIZE).font_size.max(1e-3);
+            for (at, title) in titles.iter().enumerate() {
+                let moment = Moment {
+                    word: 0,
+                    layer: Layer::Whole,
+                    tint: card_tint(title, at),
+                };
+                grow = grow.min(card_grow(fonts, &spoken_style(title, moment).0)?);
+            }
+            Ok(grow)
+        })
+    }
+
+    /// [`Self::caption_card`]'s still alone, for a list of many styles.
+    pub fn caption_card_still(
+        &self,
+        package: &crate::caption_styles::CaptionPackage,
+        line: &str,
+    ) -> Result<PathBuf, String> {
+        let pages = card_pages(line, package.layout);
+        let titles: Vec<Title> = pages.iter().map(|page| card_title(package, page)).collect();
+        let first = pages.first().map_or(line, String::as_str);
+        self.caption_still(package, first, || self.card_size(package, &titles))
     }
 
     /// Caption style `package` playing `line` on its card, word by word:
@@ -449,29 +490,7 @@ impl Titles {
             .is_some_and(|motion| !matches!(motion.kind, WordMotionKind::Unknown(_)));
         let pages = card_pages(line, package.layout);
         let titles: Vec<Title> = pages.iter().map(|page| card_title(package, page)).collect();
-        // One size for every caption the line makes, and for every style's
-        // card: the size all of them are shown at, or the largest at which
-        // each fits, so a word does not change size between them.
-        let sized = || {
-            self.with_fonts(None, |fonts| {
-                let mut grow = PREVIEW_EM
-                    * if package.layout.words_per_line == Some(1) {
-                        1.4
-                    } else {
-                        1.0
-                    }
-                    / package.title(PREVIEW_SIZE).font_size.max(1e-3);
-                for (at, title) in titles.iter().enumerate() {
-                    let moment = Moment {
-                        word: 0,
-                        layer: Layer::Whole,
-                        tint: card_tint(title, at),
-                    };
-                    grow = grow.min(card_grow(fonts, &spoken_style(title, moment).0)?);
-                }
-                Ok::<f64, String>(grow)
-            })
-        };
+        let sized = || self.card_size(package, &titles);
         let still =
             self.caption_still(package, pages.first().map_or(line, String::as_str), sized)?;
         let mut bytes = format!(
@@ -483,7 +502,8 @@ impl Titles {
         bytes.extend_from_slice(&PREVIEW.0.to_le_bytes());
         bytes.extend_from_slice(&PREVIEW.1.to_le_bytes());
         // 1: the first frames. 2: every card's words are one size.
-        bytes.extend_from_slice(&2u32.to_le_bytes());
+        // 3: larger.
+        bytes.extend_from_slice(&3u32.to_le_bytes());
         let folder = self
             .previews
             .join(format!("card-{:016x}", crate::media::fnv1a(&bytes)));
@@ -830,8 +850,8 @@ impl Titles {
             }
         };
         let art = Art {
-            block: (rendered.block_width, rendered.block_height),
-            offset: (rendered.block_dx, rendered.block_dy),
+            block: (rendered.seen.0, rendered.seen.1),
+            offset: (rendered.seen.2, rendered.seen.3),
             canvas: (rendered.width, rendered.height),
             reveal: reveal_of(&rendered.words, rendered.width, rendered.height),
             focus,
@@ -923,8 +943,8 @@ impl Titles {
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
         std::fs::write(&png, &rendered.png).map_err(|error| error.to_string())?;
         let art = Art {
-            block: (rendered.block_width, rendered.block_height),
-            offset: (rendered.block_dx, rendered.block_dy),
+            block: (rendered.seen.0, rendered.seen.1),
+            offset: (rendered.seen.2, rendered.seen.3),
             canvas: (rendered.width, rendered.height),
             reveal: reveal_of(&rendered.words, rendered.width, rendered.height),
             focus,
@@ -1371,9 +1391,9 @@ const PREVIEW_SIZE: f64 = 0.05;
 /// The em every card's words are shown at, as a fraction of the card's
 /// height, where they fit: styles are told apart by their look, and not by
 /// how large each happens to be.
-const PREVIEW_EM: f64 = 0.2;
+const PREVIEW_EM: f64 = 0.33;
 /// How much of the card's width and height the sample fills at most.
-const PREVIEW_FILL: (f64, f64) = (0.8, 0.7);
+const PREVIEW_FILL: (f64, f64) = (0.88, 0.8);
 const PREVIEW_GROUND: &str = "#1c1c1e";
 
 /// How many painted titles the directory keeps. Each is a frame-sized PNG -

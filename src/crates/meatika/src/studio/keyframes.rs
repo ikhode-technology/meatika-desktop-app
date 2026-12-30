@@ -2065,7 +2065,7 @@ impl Studio {
         let language = crate::i18n::current();
         let cards: Vec<crate::ui::CaptionStyleCard> = {
             let mut painted = self.captions.cards.borrow_mut();
-            let latin = self.prefs.caption_latin;
+            let pointed = self.captions.pointed.borrow();
             // A few at a time where they were never drawn before, so the
             // window answers while the rest come in.
             let begun = std::time::Instant::now();
@@ -2074,8 +2074,16 @@ impl Studio {
                 .iter()
                 .filter(|style| crate::panes::captions::in_group(style, self.captions.group))
                 .map(|style| {
-                    let key = format!("{}|{language}|{latin}", style.id);
-                    if let Some(card) = painted.get(&key) {
+                    let key = format!("{}|{language}", style.id);
+                    if let Some(card) = painted.get_mut(&key) {
+                        // Only the card pointed at holds its frames: all of
+                        // them for every style is a great deal of memory.
+                        let plays = card.frames.row_count() > 0;
+                        if *pointed == style.id && !plays {
+                            card.frames = caption_card_frames(self, style, &language);
+                        } else if *pointed != style.id && plays {
+                            card.frames = Default::default();
+                        }
                         return card.clone();
                     }
                     if begun.elapsed().as_millis() > 40 {
@@ -2086,12 +2094,7 @@ impl Studio {
                             ..Default::default()
                         };
                     }
-                    let shown = if latin {
-                        style.clone()
-                    } else {
-                        style.clone().in_khmer()
-                    };
-                    let card = caption_style_card(self, &shown, &language);
+                    let card = caption_style_card(self, style, &language);
                     painted.insert(key, card.clone());
                     card
                 })
@@ -2109,9 +2112,6 @@ impl Studio {
         }
         if styles_global.get_spelling().as_str() != self.captions.spelling {
             styles_global.set_spelling(self.captions.spelling.as_str().into());
-        }
-        if styles_global.get_latin() != self.prefs.caption_latin {
-            styles_global.set_latin(self.prefs.caption_latin);
         }
         if styles_global.get_group() != self.captions.group {
             styles_global.set_group(self.captions.group);
@@ -3312,56 +3312,42 @@ pub(crate) fn preset_card(preset: &TextPreset) -> TextPresetData {
     )
 }
 
-/// A caption style's card: its still, and the frames that play its line
-/// word by word while it is pointed at, painted in `language`.
+/// The line `style`'s card shows in `language`: one line on every card in
+/// one writing, so they are told apart by their look alone.
+fn caption_card_line<'a>(
+    style: &'a meatika_host::caption_styles::CaptionPackage,
+    language: &str,
+) -> &'a str {
+    let plain = meatika_host::titles::CARD_LINE;
+    match style.sample(language) {
+        Some(line) if meatika_text::is_khmer(line) || !language.starts_with("en") => line,
+        _ => plain,
+    }
+}
+
+/// A caption style's card as it stands still, painted in `language`.
 fn caption_style_card(
     studio: &Studio,
     style: &meatika_host::caption_styles::CaptionPackage,
     language: &str,
 ) -> crate::ui::CaptionStyleCard {
-    let load = |path: &std::path::Path| slint::Image::load_from_path(path).unwrap_or_default();
-    // One line on every card, so they are told apart by their look alone.
-    let line = if studio.prefs.caption_latin && language.starts_with("en") {
-        meatika_host::titles::CARD_LINE
-    } else {
-        style
-            .sample(language)
-            .unwrap_or(meatika_host::titles::CARD_LINE)
-    };
-    let card = studio.host.titles.caption_card(style, line).ok();
+    let still = studio
+        .host
+        .titles
+        .caption_card_still(style, caption_card_line(style, language))
+        .ok();
     let motion = style
         .look
         .word_looks
         .as_ref()
         .and_then(|looks| looks.motion.as_ref());
-    let frames: Vec<crate::ui::CaptionCardFrame> = card
-        .as_ref()
-        .map(|card| {
-            card.frames
-                .iter()
-                .map(|frame| {
-                    let focus = frame.focus.unwrap_or([0.0, 0.0, 0.0, 0.0]);
-                    crate::ui::CaptionCardFrame {
-                        base: load(&frame.base),
-                        word: frame.word.as_deref().map(load).unwrap_or_default(),
-                        moving: frame.word.is_some(),
-                        fx: focus[0] as f32,
-                        fy: focus[1] as f32,
-                        fw: focus[2] as f32,
-                        fh: focus[3] as f32,
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default();
     crate::ui::CaptionStyleCard {
         id: style.id.as_str().into(),
         name: caption_style_name(style).into(),
-        preview: card
-            .as_ref()
-            .map(|card| load(&card.still))
+        preview: still
+            .and_then(|path| slint::Image::load_from_path(&path).ok())
             .unwrap_or_default(),
-        frames: slint::ModelRc::new(slint::VecModel::from(frames)),
+        frames: Default::default(),
         motion: match motion.map(|motion| &motion.kind) {
             Some(meatika_doc::model::WordMotionKind::Pop) => "pop",
             Some(meatika_doc::model::WordMotionKind::Bounce) => "bounce",
@@ -3372,6 +3358,39 @@ fn caption_style_card(
         .into(),
         motion_seconds: motion.map_or(0.0, |motion| motion.seconds as f32),
     }
+}
+
+/// The frames that play a caption style's line word by word.
+fn caption_card_frames(
+    studio: &Studio,
+    style: &meatika_host::caption_styles::CaptionPackage,
+    language: &str,
+) -> slint::ModelRc<crate::ui::CaptionCardFrame> {
+    let load = |path: &std::path::Path| slint::Image::load_from_path(path).unwrap_or_default();
+    let Ok(card) = studio
+        .host
+        .titles
+        .caption_card(style, caption_card_line(style, language))
+    else {
+        return Default::default();
+    };
+    let frames: Vec<crate::ui::CaptionCardFrame> = card
+        .frames
+        .iter()
+        .map(|frame| {
+            let focus = frame.focus.unwrap_or([0.0, 0.0, 0.0, 0.0]);
+            crate::ui::CaptionCardFrame {
+                base: load(&frame.base),
+                word: frame.word.as_deref().map(load).unwrap_or_default(),
+                moving: frame.word.is_some(),
+                fx: focus[0] as f32,
+                fy: focus[1] as f32,
+                fw: focus[2] as f32,
+                fh: focus[3] as f32,
+            }
+        })
+        .collect();
+    slint::ModelRc::new(slint::VecModel::from(frames))
 }
 
 /// A caption style's name in the window's language.

@@ -1,0 +1,30 @@
+# Words on a card, the spoken one dark.
+format = 1
+
+[caption]
+id = "meatika.tall-mint"
+[caption.names]
+en = "Persona Mint"
+
+# Khmer in every language: that is what it is for.
+[caption.samples]
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
+
+[layout]
+chars_per_line = 22
+lines = 1
+words_per_line = 3
+max_seconds = 1.8
+
+[look]
+font_family = "Bayon"
+font_weight = 400
+khmer_font_family = "Bayon"
+khmer_font_weight = 400
+size = 1.25
+plate_radius = 0.05
+color = "#7fb8a0"
+plate = "#dcfce7"
+
+[words.spoken]
+color = "#064e3b"

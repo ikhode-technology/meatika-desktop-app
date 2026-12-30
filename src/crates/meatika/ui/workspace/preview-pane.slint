@@ -230,42 +230,78 @@ component Grip inherits Rectangle {
     /// The overlay's size, to turn a pointer position back into fractions.
     in property <length> stage-w;
     in property <length> stage-h;
-    /// True for the rotation handle, which is round.
+    /// A side's grip: a bar along the edge it pulls, so it is not taken for
+    /// a corner's, turned with the box.
+    in property <bool> side;
+    in property <angle> turned;
+    /// The handle that turns the box: a button with a mark on it.
     in property <bool> turn;
-    /// A crop grip: white, as a crop frame's are everywhere, so it is not
-    /// taken for the selection's.
+    /// A mask's grip: the accent's own, so it is not taken for the box's;
+    /// `hollow` is its feather's, a ring.
+    in property <bool> mask;
+    in property <bool> hollow;
+    /// A crop grip: square, as a crop frame's are everywhere.
     in property <bool> plain;
     in property <MouseCursor> cursor;
     /// The platform's command key - Ctrl, or ⌘ on a Mac - was down at the
     /// press: on a picture's grips that is a crop. Read in `pressed`.
     out property <bool> trim;
+    /// It is being dragged.
+    out property <bool> held: touch.live;
 
     /// What the pointer says of the command key as it crosses the grip.
     callback key(held: bool);
     callback pressed(x: float, y: float);
     callback dragged(x: float, y: float, snap: bool);
     callback released();
+    callback double-clicked();
 
-    property <length> size: root.turn ? 12px : 9px;
+    property <bool> lit: touch.has-hover || touch.live;
+    /// How far the pointer may be from the middle and still have it: a
+    /// good deal more than is drawn, so it is easier to find than to see.
+    property <length> room: root.turn ? 18px : root.mask ? 11px : 15px;
 
     x: root.at-x - self.width / 2;
     y: root.at-y - self.height / 2;
-    width: root.size;
-    height: root.size;
-    border-radius: root.turn ? self.width / 2 : 1.5px;
-    background: root.plain ? (touch.has-hover || touch.pressed ? #d9d9d9 : #ffffff)
-        : touch.has-hover || touch.pressed ? Theme.accent-hover : Theme.accent;
-    // A dark ring, because the grip lands on footage that may be lime itself.
-    border-width: 1px;
-    border-color: Theme.stage;
+    width: root.turn ? 26px : root.mask ? 11px : root.side ? 8px : 14px;
+    height: root.turn ? 26px : root.mask ? 11px : root.side ? 22px : 14px;
+
+    // A soft dark ring outside the grip's own, because it lands on footage
+    // that may be as white as it is.
+    Rectangle {
+        x: -1px;
+        y: -1px;
+        width: parent.width + 2px;
+        height: parent.height + 2px;
+        border-radius: root.plain ? 3px : Math.min(self.width, self.height) / 2;
+        transform-rotation: root.side ? root.turned : 0deg;
+        background: root.hollow ? transparent : #00000059;
+    }
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: root.plain ? 2px : Math.min(self.width, self.height) / 2;
+        transform-rotation: root.side ? root.turned : 0deg;
+        background: root.hollow ? transparent
+            : root.mask ? (root.lit ? Theme.accent-hover : Theme.accent)
+            : root.lit && !root.plain ? Theme.accent
+            : root.lit ? #d9d9d9 : #ffffff;
+        border-width: root.hollow ? 2px : root.plain || root.mask ? 1px : root.turn ? 0px : 2px;
+        border-color: root.plain || (root.mask && !root.hollow) ? Theme.stage : Theme.accent;
+    }
+    if root.turn && !root.mask: Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        glyph: Glyph.rotate;
+        size: 15px;
+        tint: root.lit ? Theme.on-accent : #16161a;
+    }
 
     touch := TouchArea {
-        // A hair wider than the drawn grip, so it is easier to find than it
-        // is to see.
-        x: -3px;
-        y: -3px;
-        width: parent.width + 6px;
-        height: parent.height + 6px;
+        x: parent.width / 2 - root.room;
+        y: parent.height / 2 - root.room;
+        width: 2 * root.room;
+        height: 2 * root.room;
         mouse-cursor: root.cursor;
 
         property <bool> live;
@@ -306,16 +342,94 @@ component Grip inherits Rectangle {
                 root.dragged(self.px(), self.py(), self.snap);
             }
         }
+        double-clicked => { root.double-clicked(); }
+    }
+}
+
+/// The buttons by a title's or a caption's box: what is done to one most,
+/// where it is being looked at.
+component WordsBar inherits Rectangle {
+    in property <bool> caption;
+    callback tool(name: string);
+    out property <bool> hovered: under.has-hover;
+
+    width: row.preferred-width;
+    height: 34px;
+    border-radius: 9px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+
+    // The gaps between the buttons are the bar's, not the picture's.
+    under := TouchArea {
+        row := HorizontalLayout {
+            padding: 4px;
+            spacing: 2px;
+            IconButton {
+                glyph: Glyph.text-mark;
+                idle: Theme.fg;
+                label: I18n.t("stage.editWords");
+                clicked => { root.tool("words"); }
+            }
+            IconButton {
+                text: "A−";
+                text-weight: 600;
+                idle: Theme.fg;
+                label: I18n.t("stage.smaller");
+                clicked => { root.tool("smaller"); }
+            }
+            IconButton {
+                text: "A+";
+                text-weight: 600;
+                idle: Theme.fg;
+                label: I18n.t("stage.larger");
+                clicked => { root.tool("larger"); }
+            }
+            IconButton {
+                glyph: Glyph.align-center-x;
+                idle: Theme.fg;
+                label: I18n.t("stage.centre");
+                clicked => { root.tool("centre"); }
+            }
+            // Whether what is done here is done to every caption.
+            if root.caption: IconButton {
+                glyph: Glyph.link;
+                idle: Theme.fg;
+                checked: CaptionStyles.apply-all;
+                label: CaptionStyles.apply-all ? I18n.t("stage.allCaptions") : I18n.t("stage.thisCaption");
+                clicked => { root.tool("together"); }
+            }
+            IconButton {
+                glyph: Glyph.trash;
+                idle: Theme.fg;
+                danger: true;
+                label: I18n.t("common.delete");
+                clicked => { root.tool("delete"); }
+            }
+        }
     }
 }
 
 /// One selected picture: its outline, its grips and its readout.
 component StageItem inherits Rectangle {
     in property <StageItemData> item;
+    /// The part of the overlay's own space that can be seen: the well, from
+    /// its left and top edges to its right and bottom ones.
+    in property <length> lo-x;
+    in property <length> lo-y;
+    in property <length> hi-x;
+    in property <length> hi-y;
+    /// It is being moved: what stands round the box is out of the way.
+    in property <bool> moving;
 
     callback grip-pressed(grip: int, x: float, y: float);
     callback dragged(x: float, y: float, snap: bool);
     callback released();
+    callback tool(name: string);
+
+    /// The grip being dragged, as Rust numbers them; -1 for none.
+    property <int> held: -1;
+    out property <bool> busy: root.held >= 0;
 
     // Fractions to pixels, once.
     property <length> cx: root.item.cx * root.width;
@@ -325,8 +439,6 @@ component StageItem inherits Rectangle {
     property <angle> turn: root.item.rotation * 1deg;
     property <float> c: Math.cos(root.turn);
     property <float> s: Math.sin(root.turn);
-    /// How far the rotation handle stands off the top edge.
-    property <length> stem: 22px;
     /// The half-height of the box's axis-aligned bounds: where a readout can
     /// sit without the rotated box ever crossing it.
     property <length> below: (root.bw * Math.abs(root.s) + root.bh * Math.abs(root.c)) / 2;
@@ -359,6 +471,39 @@ component StageItem inherits Rectangle {
         return root.crop || (trim && root.item.croppable) ? grip + 40 : grip;
     }
 
+    // ── the turning handle ──
+    //
+    // Under the box, clear of the buttons over it; over the box when under
+    // it is out of sight - a caption at the foot of the frame; and just
+    // inside it when both are, as on a picture that fills the pane. It
+    // stays where it was taken for as long as it is held.
+    property <length> stem: 27px;
+    property <length> free-at: root.shows(root.py(0px, root.bh / 2 + root.stem)) ? root.bh / 2 + root.stem
+        : root.shows(root.py(0px, -root.bh / 2 - root.stem)) ? -root.bh / 2 - root.stem
+        : Math.max(0px, root.bh / 2 - root.stem);
+    property <length> kept-at;
+    property <length> turn-at: root.held == 4 ? root.kept-at : root.free-at;
+    property <length> turn-x: root.px(0px, root.turn-at);
+    property <length> turn-y: root.py(0px, root.turn-at);
+    pure function shows(y: length) -> bool {
+        return y - 15px >= root.lo-y && y + 15px <= root.hi-y;
+    }
+    /// What the handle takes of the room over and under the box.
+    property <bool> turn-out: Math.abs(root.turn-at / 1px) > root.bh / 2px;
+    property <length> over-gap: root.turn-out && root.turn-y < root.cy ? root.stem + 22px : 12px;
+    property <length> under-gap: root.turn-out && root.turn-y >= root.cy ? root.stem + 22px : 12px;
+
+    // ── the buttons ──
+    property <length> bar-over: root.cy - root.below - root.over-gap - 34px;
+    property <length> bar-under: root.cy + root.below + root.under-gap;
+    property <length> bar-y: root.bar-over >= root.lo-y + 4px ? root.bar-over
+        : Math.max(root.lo-y + 4px, Math.min(root.hi-y - 38px, root.bar-under));
+    // Where it was when the pointer came to it: it stays there while it is
+    // used, or a caption made larger would push it from under the pointer.
+    property <length> kept-bar-x;
+    property <length> kept-bar-y;
+    property <bool> bar-kept;
+
     background: transparent;
 
     // While cropping, the whole of the source around the frame: how much
@@ -374,7 +519,18 @@ component StageItem inherits Rectangle {
         border-color: #ffffff66;
     }
 
-    // The outline.
+    // The outline, with a dark hair either side of it so it is seen over
+    // any picture.
+    Rectangle {
+        x: root.cx - self.width / 2;
+        y: root.cy - self.height / 2;
+        width: root.bw + 2px;
+        height: root.bh + 2px;
+        transform-rotation: root.turn;
+        background: transparent;
+        border-width: 4px;
+        border-color: #00000040;
+    }
     Rectangle {
         x: root.cx - self.width / 2;
         y: root.cy - self.height / 2;
@@ -382,12 +538,12 @@ component StageItem inherits Rectangle {
         height: root.bh;
         transform-rotation: root.turn;
         background: transparent;
-        border-width: 1.5px;
+        border-width: 2px;
         border-color: root.white ? #ffffff : Theme.accent;
     }
 
     // While cropping, the frame in thirds: two lines down and two across,
-    // each placed and turned as the stem is.
+    // each placed and turned as the box is.
     for third in root.crop ? [-1, 1] : []: Rectangle {
         x: root.px(third * root.bw / 6, 0px) - self.width / 2;
         y: root.py(third * root.bw / 6, 0px) - self.height / 2;
@@ -405,143 +561,128 @@ component StageItem inherits Rectangle {
         background: #ffffff55;
     }
 
-    // The stem the rotation handle hangs off, from the top edge's midpoint.
-    if !root.crop: Rectangle {
-        x: root.px(0px, -root.bh / 2 - root.stem / 2) - self.width / 2;
-        y: root.py(0px, -root.bh / 2 - root.stem / 2) - self.height / 2;
-        width: 1.5px;
-        height: root.stem;
-        transform-rotation: root.turn;
-        background: Theme.accent;
-    }
-
-    // The readout, clear of the box on whichever side is down.
-    Rectangle {
-        x: root.cx - self.width / 2;
-        y: root.cy + root.below + 8px;
-        width: readout.preferred-width + 12px;
-        height: 18px;
-        border-radius: Theme.r-sm;
+    // What the grip being dragged is setting, while it is: the size, the
+    // turn, or the width the lines break at. A crop's says how much of the
+    // source is kept, all the while.
+    if root.crop || (root.held >= 0 && root.held <= 8): Rectangle {
+        x: Math.max(root.lo-x + 4px, Math.min(root.hi-x - self.width - 4px, root.cx - self.width / 2));
+        // Under the box, or inside its foot where there is no room under it.
+        property <length> under: root.cy + root.below + (root.crop ? 12px : root.under-gap);
+        y: self.under + self.height + 4px <= root.hi-y ? self.under
+            : Math.max(root.lo-y + 4px, Math.min(root.hi-y, root.cy + root.below) - self.height - 20px);
+        width: readout.preferred-width + 16px;
+        height: 22px;
+        border-radius: 6px;
         background: root.crop ? #ffffff : Theme.accent;
         readout := Text {
-            x: 6px;
-            width: parent.width - 12px;
+            x: 8px;
+            width: parent.width - 16px;
             height: parent.height;
             // While cropping, the size of what is kept, in the source's
             // own pixels: the number a crop is made to.
             text: root.crop ? "\{root.item.kept-w} × \{root.item.kept-h}"
-                : "\{Math.round(root.item.scale * 100)}% · \{Math.round(root.item.rotation)}°";
+                : root.held == 4 ? "\{Math.round(root.item.rotation)}°"
+                : root.item.words && (root.held == 6 || root.held == 8) ? "↔ \{Math.round(root.item.w * 100)}%"
+                : root.item.words && (root.held == 5 || root.held == 7) ? "↕ \{Math.round(root.item.h * 100)}%"
+                : "\{Math.round(root.item.scale * 100)}%";
             color: root.crop ? #111111 : Theme.on-accent;
             font-family: Theme.font-technical;
-            font-size: Theme.fs-sm;
+            font-size: Theme.fs;
+            font-weight: 600;
             vertical-alignment: center;
             horizontal-alignment: center;
         }
     }
 
-    // The corners, clockwise from top-left, as Rust numbers them.
-    Grip {
-        at-x: root.px(-root.bw / 2, -root.bh / 2);
-        at-y: root.py(-root.bw / 2, -root.bh / 2);
-        stage-w: root.width; stage-h: root.height;
-        cursor: MouseCursor.nwse-resize;
-        plain: root.white;
-        key(held) => { root.trim-key(held); }
-        pressed(x, y) => { root.grip-pressed(root.code(0, self.trim), x, y); }
-        dragged(x, y, snap) => { root.dragged(x, y, snap); }
-        released => { root.released(); }
-    }
-    Grip {
-        at-x: root.px(root.bw / 2, -root.bh / 2);
-        at-y: root.py(root.bw / 2, -root.bh / 2);
-        stage-w: root.width; stage-h: root.height;
-        cursor: MouseCursor.nesw-resize;
-        plain: root.white;
-        key(held) => { root.trim-key(held); }
-        pressed(x, y) => { root.grip-pressed(root.code(1, self.trim), x, y); }
-        dragged(x, y, snap) => { root.dragged(x, y, snap); }
-        released => { root.released(); }
-    }
-    Grip {
-        at-x: root.px(root.bw / 2, root.bh / 2);
-        at-y: root.py(root.bw / 2, root.bh / 2);
-        stage-w: root.width; stage-h: root.height;
-        cursor: MouseCursor.nwse-resize;
-        plain: root.white;
-        key(held) => { root.trim-key(held); }
-        pressed(x, y) => { root.grip-pressed(root.code(2, self.trim), x, y); }
-        dragged(x, y, snap) => { root.dragged(x, y, snap); }
-        released => { root.released(); }
-    }
-    Grip {
-        at-x: root.px(-root.bw / 2, root.bh / 2);
-        at-y: root.py(-root.bw / 2, root.bh / 2);
-        stage-w: root.width; stage-h: root.height;
-        cursor: MouseCursor.nesw-resize;
-        plain: root.white;
-        key(held) => { root.trim-key(held); }
-        pressed(x, y) => { root.grip-pressed(root.code(3, self.trim), x, y); }
-        dragged(x, y, snap) => { root.dragged(x, y, snap); }
-        released => { root.released(); }
-    }
-
     // The edges' midpoints, top, right, bottom, left as Rust numbers them:
-    // a pull on one stretches that axis alone.
-    Grip {
-        at-x: root.px(0px, -root.bh / 2);
-        at-y: root.py(0px, -root.bh / 2);
-        stage-w: root.width; stage-h: root.height;
-        cursor: MouseCursor.ns-resize;
-        plain: root.white;
-        key(held) => { root.trim-key(held); }
-        pressed(x, y) => { root.grip-pressed(root.code(5, self.trim), x, y); }
-        dragged(x, y, snap) => { root.dragged(x, y, snap); }
-        released => { root.released(); }
-    }
-    Grip {
-        at-x: root.px(root.bw / 2, 0px);
-        at-y: root.py(root.bw / 2, 0px);
-        stage-w: root.width; stage-h: root.height;
-        cursor: MouseCursor.ew-resize;
-        plain: root.white;
-        key(held) => { root.trim-key(held); }
-        pressed(x, y) => { root.grip-pressed(root.code(6, self.trim), x, y); }
-        dragged(x, y, snap) => { root.dragged(x, y, snap); }
-        released => { root.released(); }
-    }
-    Grip {
-        at-x: root.px(0px, root.bh / 2);
-        at-y: root.py(0px, root.bh / 2);
-        stage-w: root.width; stage-h: root.height;
-        cursor: MouseCursor.ns-resize;
-        plain: root.white;
-        key(held) => { root.trim-key(held); }
-        pressed(x, y) => { root.grip-pressed(root.code(7, self.trim), x, y); }
-        dragged(x, y, snap) => { root.dragged(x, y, snap); }
-        released => { root.released(); }
-    }
-    Grip {
-        at-x: root.px(-root.bw / 2, 0px);
-        at-y: root.py(-root.bw / 2, 0px);
-        stage-w: root.width; stage-h: root.height;
-        cursor: MouseCursor.ew-resize;
-        plain: root.white;
-        key(held) => { root.trim-key(held); }
-        pressed(x, y) => { root.grip-pressed(root.code(8, self.trim), x, y); }
-        dragged(x, y, snap) => { root.dragged(x, y, snap); }
-        released => { root.released(); }
+    // a pull on one stretches a picture along that axis alone, and sets
+    // the width of a title's lines or the height of its box. A caption is
+    // as tall as its lines, so it has none for its height. A box too small
+    // for them and its corners keeps the corners. Under the corners, which
+    // win where the two meet.
+    for edge in [
+        { code: 5, x: 0, y: -1 },
+        { code: 6, x: 1, y: 0 },
+        { code: 7, x: 0, y: 1 },
+        { code: 8, x: -1, y: 0 },
+    ]: Rectangle {
+        property <bool> across: edge.x != 0;
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        if root.crop || (self.across ? (root.item.words || root.bh >= 44px)
+            : (!root.item.caption && root.bw >= 44px)): Grip {
+            at-x: root.px(edge.x * root.bw / 2, edge.y * root.bh / 2);
+            at-y: root.py(edge.x * root.bw / 2, edge.y * root.bh / 2);
+            stage-w: root.width; stage-h: root.height;
+            side: true;
+            turned: root.turn + (parent.across ? 0deg : 90deg);
+            // The cursor nearest the way the turned box is pulled.
+            cursor: parent.across == (Math.abs(root.c) >= 0.7071) ? MouseCursor.ew-resize : MouseCursor.ns-resize;
+            plain: root.white;
+            key(held) => { root.trim-key(held); }
+            pressed(x, y) => {
+                root.held = root.code(edge.code, self.trim);
+                root.grip-pressed(root.held, x, y);
+            }
+            dragged(x, y, snap) => { root.dragged(x, y, snap); }
+            released => { root.held = -1; root.released(); }
+        }
     }
 
-    // The rotation handle, above the top edge.
-    if !root.crop: Grip {
-        turn: true;
-        at-x: root.px(0px, -root.bh / 2 - root.stem);
-        at-y: root.py(0px, -root.bh / 2 - root.stem);
+    // The corners, clockwise from top-left, as Rust numbers them.
+    for corner in [
+        { code: 0, x: -1, y: -1 },
+        { code: 1, x: 1, y: -1 },
+        { code: 2, x: 1, y: 1 },
+        { code: 3, x: -1, y: 1 },
+    ]: Grip {
+        at-x: root.px(corner.x * root.bw / 2, corner.y * root.bh / 2);
+        at-y: root.py(corner.x * root.bw / 2, corner.y * root.bh / 2);
         stage-w: root.width; stage-h: root.height;
-        cursor: MouseCursor.grab;
-        pressed(x, y) => { root.grip-pressed(4, x, y); }
+        // The way the corner lies from the middle once the box is turned.
+        cursor: (self.at-x > root.cx) == (self.at-y > root.cy) ? MouseCursor.nwse-resize : MouseCursor.nesw-resize;
+        plain: root.white;
+        key(held) => { root.trim-key(held); }
+        pressed(x, y) => {
+            root.held = root.code(corner.code, self.trim);
+            root.grip-pressed(root.held, x, y);
+        }
         dragged(x, y, snap) => { root.dragged(x, y, snap); }
-        released => { root.released(); }
+        released => { root.held = -1; root.released(); }
+    }
+
+    // The turning handle: dragged it turns the box, and pressed twice it
+    // sets it upright.
+    if !root.crop && !root.moving && (root.held < 0 || root.held == 4): Grip {
+        turn: true;
+        at-x: root.turn-x;
+        at-y: root.turn-y;
+        stage-w: root.width; stage-h: root.height;
+        cursor: root.held == 4 ? MouseCursor.grabbing : MouseCursor.grab;
+        pressed(x, y) => {
+            root.kept-at = root.free-at;
+            root.held = 4;
+            root.grip-pressed(4, x, y);
+        }
+        dragged(x, y, snap) => { root.dragged(x, y, snap); }
+        released => { root.held = -1; root.released(); }
+        double-clicked => { root.tool("upright"); }
+    }
+
+    if root.item.tools && !root.moving && root.held < 0: WordsBar {
+        property <length> free-x: Math.max(root.lo-x + 4px, Math.min(root.hi-x - self.width - 4px, root.cx - self.width / 2));
+        x: root.bar-kept ? root.kept-bar-x : self.free-x;
+        y: root.bar-kept ? root.kept-bar-y : root.bar-y;
+        init => { root.bar-kept = false; }
+        changed hovered => {
+            root.kept-bar-x = self.free-x;
+            root.kept-bar-y = root.bar-y;
+            root.bar-kept = self.hovered;
+        }
+        caption: root.item.caption;
+        tool(name) => { root.tool(name); }
     }
 }
 
@@ -585,7 +726,7 @@ component MaskItem inherits Rectangle {
     }
 
     Grip {
-        turn: true;
+        mask: true;
         at-x: root.item.mask-cx * root.width;
         at-y: root.item.mask-cy * root.height;
         stage-w: root.width; stage-h: root.height;
@@ -596,6 +737,7 @@ component MaskItem inherits Rectangle {
     }
     // A line has no width and no height; a band only its thickness.
     if root.item.mask >= 2: Grip {
+        mask: true;
         at-x: root.item.mask-wx * root.width;
         at-y: root.item.mask-wy * root.height;
         stage-w: root.width; stage-h: root.height;
@@ -605,6 +747,7 @@ component MaskItem inherits Rectangle {
         released => { root.released(); }
     }
     if root.item.mask >= 1: Grip {
+        mask: true;
         at-x: root.item.mask-hx * root.width;
         at-y: root.item.mask-hy * root.height;
         stage-w: root.width; stage-h: root.height;
@@ -614,6 +757,7 @@ component MaskItem inherits Rectangle {
         released => { root.released(); }
     }
     if root.item.mask >= 2: Grip {
+        mask: true;
         at-x: root.item.mask-kx * root.width;
         at-y: root.item.mask-ky * root.height;
         stage-w: root.width; stage-h: root.height;
@@ -623,7 +767,7 @@ component MaskItem inherits Rectangle {
         released => { root.released(); }
     }
     Grip {
-        turn: true;
+        mask: true;
         at-x: root.item.mask-rx * root.width;
         at-y: root.item.mask-ry * root.height;
         stage-w: root.width; stage-h: root.height;
@@ -634,40 +778,38 @@ component MaskItem inherits Rectangle {
     }
     // The feather's handle: a hollow ring, unlike the others.
     feather := Grip {
-        turn: true;
+        mask: true;
+        hollow: true;
         at-x: root.item.mask-fx * root.width;
         at-y: root.item.mask-fy * root.height;
         stage-w: root.width; stage-h: root.height;
         cursor: MouseCursor.ns-resize;
-        background: transparent;
-        border-width: 2px;
-        border-color: Theme.accent;
         pressed(x, y) => { root.grip-pressed(25, x, y); }
         dragged(x, y, snap) => { root.dragged(x, y, snap); }
         released => { root.released(); }
     }
 }
 
-/// One snap line, dashed by hand: Slint's Path strokes have no dash pattern,
-/// so the line is a run of short rectangles along the axis it marks. Thin and
-/// in the accent, the same as the box it is guiding.
+/// One snap line, across the whole frame: in the accent, the same as the
+/// box it is guiding, with a dark hair either side so it is seen on any
+/// picture.
 component Guide inherits Rectangle {
     in property <StageGuideData> guide;
 
-    property <length> dash: 5px;
-    property <length> gap: 4px;
-    property <length> run: root.guide.vertical ? root.height : root.width;
-    property <int> count: Math.floor(root.run / (root.dash + root.gap)) + 1;
-
     background: transparent;
 
-    for index in root.count: Rectangle {
-        x: root.guide.vertical ? root.guide.at * root.width - 0.5px
-            : index * (root.dash + root.gap);
-        y: root.guide.vertical ? index * (root.dash + root.gap)
-            : root.guide.at * root.height - 0.5px;
-        width: root.guide.vertical ? 1px : root.dash;
-        height: root.guide.vertical ? root.dash : 1px;
+    Rectangle {
+        x: root.guide.vertical ? root.guide.at * root.width - 1.5px : 0px;
+        y: root.guide.vertical ? 0px : root.guide.at * root.height - 1.5px;
+        width: root.guide.vertical ? 3px : root.width;
+        height: root.guide.vertical ? root.height : 3px;
+        background: #00000040;
+    }
+    Rectangle {
+        x: root.guide.vertical ? root.guide.at * root.width - 0.5px : 0px;
+        y: root.guide.vertical ? 0px : root.guide.at * root.height - 0.5px;
+        width: root.guide.vertical ? 1px : root.width;
+        height: root.guide.vertical ? root.height : 1px;
         background: Theme.accent;
     }
 }
@@ -714,6 +856,12 @@ component StageOverlay inherits Rectangle {
     /// Whether a point off the frame, in fractions of it, is on a picture
     /// a press would take: Rust's answer, as every hit on the floor is.
     pure callback hit(x: float, y: float) -> bool;
+    /// What is under a point, by id, and nothing over the bare ground.
+    pure callback over(x: float, y: float) -> string;
+    /// A button by a title's box.
+    callback tool(id: string, name: string);
+    /// The picture is running: the boxes stand aside so it can be watched.
+    in property <bool> playing;
     /// A double-click on the bare well.
     callback well-double-pressed();
 
@@ -732,6 +880,13 @@ component StageOverlay inherits Rectangle {
         height: root.well-h;
         property <bool> live;
         property <bool> panning;
+        // A press moves nothing until the pointer has gone a little way
+        // from it, so picking a thing up never shifts it.
+        property <bool> pulled;
+        property <length> from-x;
+        property <length> from-y;
+        property <string> under: self.has-hover && !self.panning && !root.playing
+            ? root.over(self.fx(), self.fy()) : "";
         // The pointer in fractions of the frame, which run past nought
         // and one off it.
         pure function fx() -> float { return (self.x + self.mouse-x) / root.width; }
@@ -743,7 +898,8 @@ component StageOverlay inherits Rectangle {
         }
         property <bool> snap;
         mouse-cursor: self.panning ? MouseCursor.grabbing
-            : root.painting || root.picking ? MouseCursor.crosshair : MouseCursor.default;
+            : root.painting || root.picking ? MouseCursor.crosshair
+            : self.under != "" ? MouseCursor.move : MouseCursor.default;
 
         pointer-event(event) => {
             // The right button opens the frame's menu and does nothing
@@ -771,6 +927,9 @@ component StageOverlay inherits Rectangle {
             } else if (event.kind == PointerEventKind.down
                 && event.button == PointerEventButton.left) {
                 self.live = true;
+                self.pulled = root.painting;
+                self.from-x = self.mouse-x;
+                self.from-y = self.mouse-y;
                 // Shift, or the platform's command key - ⌘ on a Mac, Ctrl
                 // elsewhere - adds to the selection, as it does in the
                 // lanes and the media pane; alt is the view's.
@@ -780,6 +939,7 @@ component StageOverlay inherits Rectangle {
                 || event.kind == PointerEventKind.cancel) {
                 if (self.live) {
                     self.live = false;
+                    self.pulled = false;
                     root.released();
                 }
                 if (self.panning) {
@@ -797,7 +957,12 @@ component StageOverlay inherits Rectangle {
             }
         }
         moved => {
-            if (self.live) {
+            if (self.live && !self.pulled
+                && Math.abs((self.mouse-x - self.from-x) / 1px)
+                    + Math.abs((self.mouse-y - self.from-y) / 1px) >= 4) {
+                self.pulled = true;
+            }
+            if (self.live && self.pulled) {
                 root.dragged(self.fx(), self.fy(), self.snap);
             }
             if (self.panning) {
@@ -837,7 +1002,25 @@ component StageOverlay inherits Rectangle {
         y: 0;
         width: root.width;
         height: root.height;
-        if entry.selected && !root.picking: StageItem {
+        // What a press would take, before it is made.
+        if !entry.selected && !floor.live && entry.id == floor.under: Rectangle {
+            x: entry.cx * root.width - self.width / 2;
+            y: entry.cy * root.height - self.height / 2;
+            width: Math.max(2px, entry.w * root.width);
+            height: Math.max(2px, entry.h * root.height);
+            transform-rotation: entry.rotation * 1deg;
+            background: transparent;
+            border-width: 1.5px;
+            border-color: Theme.accent;
+        }
+        if entry.selected && !root.picking && !(entry.id == WordsInPlace.id && WordsInPlace.place == 1): StageItem {
+            visible: !root.playing || self.busy;
+            lo-x: -root.x;
+            lo-y: -root.y;
+            hi-x: root.well-w - root.x;
+            hi-y: root.well-h - root.y;
+            moving: floor.pulled && !root.painting;
+            tool(name) => { root.tool(entry.id, name); }
             x: 0;
             y: 0;
             width: parent.width;
@@ -855,7 +1038,8 @@ component StageOverlay inherits Rectangle {
             min-height: Math.min(root.height, entry.h * root.height);
             x: Math.clamp(entry.cx * root.width - self.width / 2, 4px, Math.max(4px, root.width - self.width - 4px));
             y: Math.clamp(entry.cy * root.height - self.height / 2, 0px, Math.max(0px, root.height - self.height));
-            size: 16px;
+            // As large as they are drawn, within what can be typed in.
+            size: Math.clamp(entry.letter * root.height * 0.8, 15px, 44px);
             centred: true;
         }
         // Over the clip's own box, so a mask grip on its edge wins.
@@ -932,6 +1116,9 @@ export component PreviewPane inherits Rectangle {
     /// Whether a point off the frame, in fractions of it, is on a picture
     /// that a press there would take.
     pure callback stage-hit(x: float, y: float) -> bool;
+    /// What a press there would take, and a button by its box; see Editor.
+    pure callback stage-over(x: float, y: float) -> string;
+    callback stage-tool(id: string, name: string);
     /// The picture's right-click menu chose Save Video Frame As.
     /// upstream #238
     callback save-frame();
@@ -1243,6 +1430,9 @@ export component PreviewPane inherits Rectangle {
                 well-w: view.width;
                 well-h: view.height;
                 hit(x, y) => { return root.stage-hit(x, y); }
+                over(x, y) => { return root.stage-over(x, y); }
+                tool(id, name) => { root.stage-tool(id, name); }
+                playing: root.playing;
                 well-double-pressed => { viewport.fit(); }
                 trim-held: root.trim-held;
                 trim-key(held) => { root.trim-held = held; }

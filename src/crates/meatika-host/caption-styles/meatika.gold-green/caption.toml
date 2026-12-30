@@ -1,0 +1,31 @@
+# Moul letters, as on a sign; the spoken word on metal.
+format = 1
+
+[caption]
+id = "meatika.gold-green"
+[caption.names]
+en = "Luxe Emerald"
+
+# Khmer in every language: that is what it is for.
+[caption.samples]
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
+
+[layout]
+chars_per_line = 24
+lines = 2
+words_per_line = 3
+max_seconds = 2.4
+
+[look]
+font_family = "Moul"
+font_weight = 400
+khmer_font_family = "Moul"
+khmer_font_weight = 400
+size = 0.98
+shadow = true
+color = "#d1fae5"
+line_height = 1.5
+
+[words.spoken]
+plate = "#065f46"
+color = "#ecfdf5"

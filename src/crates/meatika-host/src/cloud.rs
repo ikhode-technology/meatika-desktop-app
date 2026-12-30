@@ -108,6 +108,15 @@ impl Api {
 
     /// `path` on the API, or an absolute address as it is.
     pub fn url(&self, path: &str) -> String {
+        // The API names its own files by the address it thinks it is at.
+        let path = [
+            "http://localhost:8000",
+            "http://127.0.0.1:8000",
+            "http://api.meatika.dev",
+        ]
+        .into_iter()
+        .find_map(|at| path.strip_prefix(at).filter(|rest| rest.starts_with('/')))
+        .unwrap_or(path);
         if path.starts_with("https://") || path.starts_with("http://") {
             path.to_owned()
         } else {
@@ -126,31 +135,31 @@ impl Api {
 
     /// POSTs `pairs` as a form to `path`; the body as text.
     pub fn post_form(&self, path: &str, pairs: &[(&str, &str)]) -> Result<String, Failure> {
-        let url = self.url(path);
         let body = account::form(pairs);
-        let sent = crate::net::post_form(
-            &url,
-            CONNECT,
-            READ,
-            Trust::System,
-            &|request| self.prepare(&url, request),
-            &body,
-        );
-        text(sent)
+        self.send(path, &|url| {
+            crate::net::post_form(
+                url,
+                CONNECT,
+                READ,
+                Trust::System,
+                &|request| self.prepare(url, request),
+                &body,
+            )
+        })
     }
 
     /// POSTs `body` as JSON to `path`; the body as text.
     pub fn post_json(&self, path: &str, body: &str) -> Result<String, Failure> {
-        let url = self.url(path);
-        let sent = crate::net::post_json(
-            &url,
-            CONNECT,
-            READ,
-            Trust::System,
-            &|request| self.prepare(&url, request),
-            body,
-        );
-        text(sent)
+        self.send(path, &|url| {
+            crate::net::post_json(
+                url,
+                CONNECT,
+                READ,
+                Trust::System,
+                &|request| self.prepare(url, request),
+                body,
+            )
+        })
     }
 
     /// Sends `message` to the website's feedback box: the website's, not
@@ -163,63 +172,90 @@ impl Api {
 
     /// POSTs `parts` as `multipart/form-data` to `path`; the body as text.
     pub fn post_multipart(&self, path: &str, parts: &[Part]) -> Result<String, Failure> {
-        let url = self.url(path);
         let (kind, body) = multipart(parts);
-        let sent = crate::net::post_bytes(
-            &url,
-            CONNECT,
-            READ,
-            Trust::System,
-            &|request| self.prepare(&url, request),
-            &kind,
-            &body,
-        );
-        text(sent)
+        self.send(path, &|url| {
+            crate::net::post_bytes(
+                url,
+                CONNECT,
+                READ,
+                Trust::System,
+                &|request| self.prepare(url, request),
+                &kind,
+                &body,
+            )
+        })
     }
 
     /// PATCHes `path` with `parts` as `multipart/form-data`.
     pub fn patch_multipart(&self, path: &str, parts: &[Part]) -> Result<String, Failure> {
-        let url = self.url(path);
         let (kind, body) = multipart(parts);
-        text(crate::net::request_bytes(
-            "PATCH",
-            &url,
-            CONNECT,
-            READ,
-            Trust::System,
-            &|request| self.prepare(&url, request),
-            Some((&kind, &body)),
-        ))
+        self.send(path, &|url| {
+            crate::net::request_bytes(
+                "PATCH",
+                url,
+                CONNECT,
+                READ,
+                Trust::System,
+                &|request| self.prepare(url, request),
+                Some((&kind, &body)),
+            )
+        })
     }
 
     /// DELETEs `path`.
     pub fn delete(&self, path: &str) -> Result<(), Failure> {
-        let url = self.url(path);
-        text(crate::net::request_bytes(
-            "DELETE",
-            &url,
-            CONNECT,
-            READ,
-            Trust::System,
-            &|request| self.prepare(&url, request),
-            None,
-        ))
+        self.send(path, &|url| {
+            crate::net::request_bytes(
+                "DELETE",
+                url,
+                CONNECT,
+                READ,
+                Trust::System,
+                &|request| self.prepare(url, request),
+                None,
+            )
+        })
         .map(|_| ())
     }
 
     /// PUTs `body` as plain bytes to `path`, as a part of an upload is.
     pub fn put_bytes(&self, path: &str, body: &[u8]) -> Result<String, Failure> {
+        self.send(path, &|url| {
+            crate::net::put_bytes(
+                url,
+                CONNECT,
+                READ,
+                Trust::System,
+                &|request| self.prepare(url, request),
+                "application/octet-stream",
+                body,
+            )
+        })
+    }
+
+    /// `go` at `path`; the body as text. A server that answers with
+    /// another address for the same request (a 307 or a 308, what a path
+    /// with a slash too many or too few gets) is asked again there, body
+    /// and all: ureq sends no body twice, and hands that empty answer back
+    /// as if it were the one asked for. Only ever on the host asked first.
+    fn send(
+        &self,
+        path: &str,
+        go: &dyn Fn(&str) -> Result<ureq::Response, Box<crate::net::Failure>>,
+    ) -> Result<String, Failure> {
         let url = self.url(path);
-        let sent = crate::net::put_bytes(
-            &url,
-            CONNECT,
-            READ,
-            Trust::System,
-            &|request| self.prepare(&url, request),
-            "application/octet-stream",
-            body,
-        );
-        text(sent)
+        let first = go(&url).map_err(failure)?;
+        let answer = match first.header("Location").and_then(|to| moved(&url, to)) {
+            Some(next) if matches!(first.status(), 307 | 308) => go(&next).map_err(failure)?,
+            _ => first,
+        };
+        if answer.status() >= 300 {
+            return Err(Failure::Refused {
+                status: answer.status(),
+                message: None,
+            });
+        }
+        text(Ok(answer))
     }
 
     /// Downloads `path` (or an address) into `file`, the sign-in sent
@@ -264,6 +300,24 @@ impl Api {
             _ => request,
         }
     }
+}
+
+/// Where a redirect of a request to `url` leads: the path `to` names, on
+/// the host and by the scheme `url` was asked with. None for another host.
+/// A server behind a proxy names itself by plain HTTP; it is not gone to
+/// that way.
+fn moved(url: &str, to: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    let path = if to.starts_with('/') && !to.starts_with("//") {
+        to
+    } else {
+        let (_, there) = to.split_once("//")?;
+        there
+            .strip_prefix(host)
+            .filter(|path| path.starts_with('/'))?
+    };
+    Some(format!("{scheme}://{host}{path}"))
 }
 
 /// A response's body as text, or the failure it was.
@@ -422,7 +476,100 @@ mod tests {
             api.url("https://cdn.example/a.mp3"),
             "https://cdn.example/a.mp3"
         );
+        // Its own files, named by where it thinks it is.
+        let api = Api::at(Hub::at("https://api.meatika.dev"), None);
+        for at in [
+            "http://127.0.0.1:8000",
+            "http://localhost:8000",
+            "http://api.meatika.dev",
+            "https://api.meatika.dev",
+        ] {
+            assert_eq!(
+                api.url(&format!("{at}/static/a.png")),
+                "https://api.meatika.dev/static/a.png"
+            );
+        }
         assert!(!api.signed_in());
+    }
+
+    #[test]
+    fn a_redirect_is_followed_on_the_host_asked_and_nowhere_else() {
+        let asked = "https://api.meatika.dev/tts/voices/custom/";
+        let there = Some("https://api.meatika.dev/tts/voices/custom".to_owned());
+        assert_eq!(moved(asked, "/tts/voices/custom"), there);
+        assert_eq!(moved(asked, "http://api.meatika.dev/tts/voices/custom"), there);
+        assert_eq!(moved(asked, "https://elsewhere.example/x"), None);
+        assert_eq!(moved(asked, "//elsewhere.example/x"), None);
+        assert_eq!(moved(asked, "https://api.meatika.dev.example.com/x"), None);
+    }
+
+    /// Answers one connection after another with `answers`, and hands back
+    /// what each asked.
+    fn server(answers: Vec<String>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let base = format!("http://{}", listener.local_addr().expect("an address"));
+        let served = std::thread::spawn(move || {
+            answers
+                .into_iter()
+                .map(|answer| {
+                    let (mut stream, _) = listener.accept().expect("a caller");
+                    let mut heard = Vec::new();
+                    let mut chunk = [0_u8; 4096];
+                    loop {
+                        let count = stream.read(&mut chunk).expect("a request");
+                        heard.extend_from_slice(&chunk[..count]);
+                        let text = String::from_utf8_lossy(&heard).into_owned();
+                        let whole = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                            let length = head
+                                .lines()
+                                .find_map(|line| line.strip_prefix("Content-Length: "))
+                                .and_then(|length| length.parse().ok())
+                                .unwrap_or(0);
+                            body.len() >= length
+                        });
+                        if whole || count == 0 {
+                            stream.write_all(answer.as_bytes()).expect("answers");
+                            return text;
+                        }
+                    }
+                })
+                .collect()
+        });
+        (base, served)
+    }
+
+    #[test]
+    fn an_upload_sent_elsewhere_goes_there_whole() {
+        let empty = "Content-Length: 0\r\nConnection: close\r\n\r\n";
+        let (base, served) = server(vec![
+            format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: /voices\r\n{empty}"),
+            "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n{\"id\":\"a\"}"
+                .to_owned(),
+        ]);
+        let api = Api::at(Hub::at(&base), Some("kept"));
+        let parts = [Part::File("audio", "a.wav", "audio/wav", b"RIFF-sound")];
+        assert_eq!(
+            api.post_multipart("/voices/", &parts),
+            Ok(r#"{"id":"a"}"#.to_owned())
+        );
+        let asked = served.join().expect("served");
+        assert!(asked[1].starts_with("POST /voices HTTP"), "{}", asked[1]);
+        assert!(asked[1].contains("RIFF-sound"));
+        assert!(asked[1].contains("Authorization: Bearer kept"));
+
+        // One that leads away is a refusal, not an empty success.
+        let (base, served) = server(vec![format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: https://elsewhere.example/x\r\n{empty}"
+        )]);
+        assert_eq!(
+            Api::at(Hub::at(&base), None).post_multipart("/voices/", &parts),
+            Err(Failure::Refused {
+                status: 307,
+                message: None
+            })
+        );
+        served.join().expect("served");
     }
 
     #[test]

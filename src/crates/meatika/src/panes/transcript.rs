@@ -28,8 +28,8 @@ const GAP: f64 = 0.4;
 /// What can be done to the transcript.
 #[derive(Clone, Debug)]
 pub enum TranscriptMsg {
-    /// The track of sound at this row of [`sound_lanes`].
-    Lane(i32),
+    /// The voice at this row of the page's list.
+    Voice(i32),
     /// The words a caption at a time, or as running text.
     ByCaption(bool),
     /// The words from one to another chosen; -1 for none.
@@ -125,6 +125,14 @@ impl Recording {
     fn of(id: ItemId, clip: &Item) -> Recording {
         doc_view::media_id(clip).map_or(Recording::Clip(id), Recording::File)
     }
+}
+
+/// A voice the page can read, as its list names it.
+struct Voice {
+    lane: LaneId,
+    /// None for everything on the track.
+    recording: Option<Recording>,
+    name: String,
 }
 
 /// `spans` with every stretch of `others` taken out of them.
@@ -297,6 +305,46 @@ impl Transcript {
         })
     }
 
+    /// Everything on the timeline there can be words of: each recording by
+    /// its file's name, and before those of a track with several, all of
+    /// the track at once. A name met twice says which track it is on.
+    fn voices(&self, studio: &Studio) -> Vec<Voice> {
+        let doc = studio.doc();
+        let mut voices: Vec<(Voice, String)> = Vec::new();
+        for (lane, tag) in self.sounding(studio).0 {
+            let mut clips: Vec<_> = doc_view::on_lane(doc, lane)
+                .filter(|(_, clip)| studio.clip_has_sound(clip))
+                .collect();
+            clips.sort_by_key(|(id, clip)| (clip.start, *id));
+            let mut held: Vec<(Recording, String)> = Vec::new();
+            for (id, clip) in clips {
+                let recording = Recording::of(id, clip);
+                if held.iter().all(|(other, _)| *other != recording) {
+                    let name = doc_view::media_of(doc, clip)
+                        .map_or(clip.name.as_str(), |media| media.name.as_str());
+                    held.push((recording, name.to_owned()));
+                }
+            }
+            if held.len() > 1 {
+                let name = tf("transcript.allOf", &[&tag]);
+                voices.push((Voice { lane, recording: None, name }, String::new()));
+            }
+            voices.extend(held.into_iter().map(|(recording, name)| {
+                (Voice { lane, recording: Some(recording), name }, tag.clone())
+            }));
+        }
+        let names: Vec<String> = voices.iter().map(|(voice, _)| voice.name.clone()).collect();
+        voices
+            .into_iter()
+            .map(|(mut voice, tag)| {
+                if !tag.is_empty() && names.iter().filter(|name| **name == voice.name).count() > 1 {
+                    voice.name = format!("{} · {tag}", voice.name);
+                }
+                voice
+            })
+            .collect()
+    }
+
     /// Where the rest of `lane` plays, which nothing done to the recording
     /// read may cut into.
     fn others(&self, studio: &Studio, lane: LaneId) -> Vec<(f64, f64)> {
@@ -422,11 +470,13 @@ impl Transcript {
     /// Applies one message.
     pub fn update(&mut self, msg: TranscriptMsg, studio: &mut Studio) {
         match msg {
-            TranscriptMsg::Lane(index) => {
-                let lanes = self.sounding(studio).0;
-                self.lane.set(usize::try_from(index).ok().and_then(|i| lanes.get(i)).map(|(id, _)| *id));
-                self.recording.set(None);
-                self.chosen.set(None);
+            TranscriptMsg::Voice(index) => {
+                let voices = self.voices(studio);
+                if let Some(voice) = usize::try_from(index).ok().and_then(|i| voices.get(i)) {
+                    self.lane.set(Some(voice.lane));
+                    self.recording.set(voice.recording);
+                    self.chosen.set(None);
+                }
             }
             TranscriptMsg::ByCaption(on) => self.by_caption = on,
             TranscriptMsg::View(view) => {
@@ -621,31 +671,26 @@ impl Transcript {
                 studio.selection.iter().any(|id| self.show_sound_of(studio, id));
             }
         }
-        let (lanes, lane) = self.sounding(studio);
+        let lane = self.sounding(studio).1;
         let now = lane.map_or_else(Read::default, |lane| {
             let words = words_of(&self.rows(studio, lane));
             let (from, to) = self.extent(studio, lane);
             let blocks = blocks_of(&words, from, to, self.by_caption, &self.others(studio, lane));
             Read { words, blocks }
         });
-        let tags: Vec<slint::SharedString> = lanes.iter().map(|(_, tag)| tag.as_str().into()).collect();
-        let shown: Vec<slint::SharedString> = slint::Model::iter(&page.get_tracks()).collect();
-        if shown != tags {
-            page.set_tracks(ModelRc::new(VecModel::from(tags)));
+        let voices = self.voices(studio);
+        let names: Vec<slint::SharedString> =
+            voices.iter().map(|voice| voice.name.as_str().into()).collect();
+        if slint::Model::iter(&page.get_voices()).ne(names.iter().cloned()) {
+            page.set_voices(ModelRc::new(VecModel::from(names)));
         }
-        page.set_track(
-            lane.and_then(|lane| lanes.iter().position(|(id, _)| *id == lane))
+        let read = lane.and_then(|lane| self.recording(studio, lane));
+        page.set_voice(
+            voices
+                .iter()
+                .position(|voice| Some(voice.lane) == lane && voice.recording == read)
+                .or_else(|| voices.iter().position(|voice| Some(voice.lane) == lane))
                 .map_or(-1, |row| row as i32),
-        );
-        // Which recording of the track it is, by name.
-        let doc = studio.doc();
-        page.set_sound(
-            lane.and_then(|lane| self.recording(studio, lane))
-                .and_then(|recording| match recording {
-                    Recording::File(media) => doc_view::media(doc, media),
-                    Recording::Clip(_) => None,
-                })
-                .map_or_else(Default::default, |media| media.name.as_str().into()),
         );
         page.set_by_caption(self.by_caption);
         page.set_ready(!now.words.is_empty());

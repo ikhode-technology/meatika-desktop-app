@@ -228,16 +228,17 @@ fn picture(api: &Api, folder: &Path, address: &str) -> Option<String> {
             return None;
         }
     };
-    let ending = match kind.as_deref() {
-        Some("image/jpeg" | "image/jpg") => "jpg",
-        Some("image/webp") => "webp",
-        Some("image/png") => "png",
-        _ => match std::fs::read(&stem).ok()?.as_slice() {
-            [0xff, 0xd8, ..] => "jpg",
-            [0x89, b'P', b'N', b'G', ..] => "png",
-            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
-            _ => return None,
-        },
+    // By what it is before what it is called: it is read by its ending,
+    // and a server names a picture by the file it was sent as.
+    let ending = match std::fs::read(&stem).ok()?.as_slice() {
+        [0xff, 0xd8, ..] => "jpg",
+        [0x89, b'P', b'N', b'G', ..] => "png",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
+        _ => {
+            log::info!("tts: a voice's picture is of a kind not shown: {kind:?}");
+            let _ = std::fs::remove_file(&stem);
+            return None;
+        }
     };
     let file = stem.with_extension(ending);
     std::fs::rename(&stem, &file).ok()?;
@@ -292,6 +293,7 @@ pub fn create(
     let image = picture
         .map(|path| Ok::<_, Failure>((path, picture_bytes(path)?)))
         .transpose()?;
+    let sent = picture.map(picture_name).unwrap_or_default();
     let mut parts = vec![
         Part::Text("name", name),
         Part::File("reference_audio", "voice.wav", "audio/wav", &sound),
@@ -299,15 +301,65 @@ pub fn create(
     if let Some((path, bytes)) = &image {
         parts.push(Part::File(
             "thumbnail",
-            "picture",
+            &sent,
             meatika_host::voices::picture_kind(path),
             bytes,
         ));
     }
-    let made: Made = serde_json::from_str(&api.post_multipart("/tts/voices/custom/", &parts)?)
-        .map_err(|error| Failure::Unreached(format!("the voice could not be read: {error}")))?;
-    refresh(dirs)?;
+    // Without the slash the website's page asks with: that one is for the
+    // website's own proxy, which takes it off.
+    let made: Made = serde_json::from_str(&api.post_multipart("/tts/voices/custom", &parts)?)
+        .map_err(|error| {
+            log::warn!("tts: the account's answer about a new voice was not read: {error}");
+            Failure::Unreached("Meatika did not say whether the voice was made".to_owned())
+        })?;
+    // The voice is made: a list that does not come now comes later, and
+    // is no reason to have it made twice.
+    if let Err(why) = refresh(dirs) {
+        log::info!("tts: a new voice was made and the list not heard: {why}");
+    }
+    if let Some(picture) = picture {
+        wear(dirs, &made.id, picture);
+    }
     Ok(number(&made.id))
+}
+
+/// A picture's name as it is sent: with the ending the API keeps it by.
+fn picture_name(path: &Path) -> String {
+    let ending = path
+        .extension()
+        .and_then(|ending| ending.to_str())
+        .map_or_else(|| "png".to_owned(), str::to_ascii_lowercase);
+    format!("picture.{ending}")
+}
+
+/// Shows voice `key` in `picture` from now on, from a copy kept here: the
+/// one just given it, which the API may name by the address of the one
+/// before, or not serve yet. Under a name of its own each time, since the
+/// window keeps a picture it has read by its file's.
+fn wear(dirs: &AppDirs, key: &str, picture: &Path) {
+    let folder = dirs.data.join("cloud-voices");
+    let stem = format!("worn-{:08x}-", number(key));
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    let file = folder.join(format!("{stem}{stamp}-{}", picture_name(picture)));
+    if let Err(why) =
+        std::fs::create_dir_all(&folder).and_then(|()| std::fs::copy(picture, &file).map(|_| ()))
+    {
+        log::info!("tts: a voice's picture was not kept: {why}");
+        return;
+    }
+    let mut list = voices(dirs);
+    if let Some(voice) = list.iter_mut().find(|voice| voice.key == key) {
+        voice.avatar = Some(file.to_string_lossy().into_owned());
+        keep(dirs, list);
+    }
+    for old in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        if old.path() != file && old.file_name().to_string_lossy().starts_with(&stem) {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
 }
 
 /// Gives one of the account's own voices another name, another picture,
@@ -321,6 +373,7 @@ pub fn change(
     let image = picture
         .map(|path| Ok::<_, Failure>((path, picture_bytes(path)?)))
         .transpose()?;
+    let sent = picture.map(picture_name).unwrap_or_default();
     let mut parts = Vec::new();
     if let Some(name) = name {
         parts.push(Part::Text("name", name));
@@ -328,7 +381,7 @@ pub fn change(
     if let Some((path, bytes)) = &image {
         parts.push(Part::File(
             "thumbnail",
-            "picture",
+            &sent,
             meatika_host::voices::picture_kind(path),
             bytes,
         ));
@@ -337,7 +390,11 @@ pub fn change(
         &format!("/tts/voices/custom/{}", meatika_host::account::encode(key)),
         &parts,
     )?;
-    refresh(dirs).map(|_| ())
+    refresh(dirs)?;
+    if let Some(picture) = picture {
+        wear(dirs, key, picture);
+    }
+    Ok(())
 }
 
 /// Takes one of the account's own voices off it, and hears the list
@@ -548,6 +605,44 @@ mod tests {
         assert_eq!(list[1].name, "u-7");
         assert!(list[1].custom);
         assert_eq!(list[1].number, number("u-7"));
+    }
+
+    #[test]
+    fn a_voice_wears_the_picture_just_given_it() {
+        let folder = std::env::temp_dir().join(format!("meatika-worn-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let dirs = AppDirs {
+            data: folder.clone(),
+            config: folder.clone(),
+        };
+        let given = folder.join("Face.JPG");
+        std::fs::write(&given, b"one").expect("a picture");
+        assert_eq!(picture_name(&given), "picture.jpg");
+        assert_eq!(picture_name(Path::new("face")), "picture.png");
+        keep(
+            &dirs,
+            vec![CloudVoice {
+                number: number("u-7"),
+                key: "u-7".to_owned(),
+                name: "Mine".to_owned(),
+                custom: true,
+                picture: Some("http://api.test/s.png".to_owned()),
+                avatar: None,
+                preview: None,
+            }],
+        );
+        let worn = || voices(&dirs)[0].avatar.clone().expect("a picture");
+        wear(&dirs, "u-7", &given);
+        let first = worn();
+        assert_eq!(std::fs::read(&first).expect("kept"), b"one");
+        std::thread::sleep(Duration::from_millis(3));
+        std::fs::write(&given, b"two").expect("a picture");
+        wear(&dirs, "u-7", &given);
+        assert_ne!(worn(), first);
+        assert_eq!(std::fs::read(worn()).expect("kept"), b"two");
+        assert!(!Path::new(&first).exists());
+        forget(&dirs);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

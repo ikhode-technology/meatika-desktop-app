@@ -503,6 +503,40 @@ pub struct MoveOrigin {
     pub row: i32,
 }
 
+/// One side of a title's box taken by its grip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxPull {
+    /// Which way is out: 1 for the right and the bottom, -1 for the others.
+    pub out: f64,
+    /// Where the press was along the box's axis from its centre, and how
+    /// long the box was along it then, both in frame pixels.
+    pub from: f64,
+    pub length: f64,
+    /// How much longer the box gets for each pixel pulled: two where it
+    /// grows about its centre, one where the other side stays put.
+    pub each: f64,
+    /// How many times its own size the title is drawn at.
+    pub scale: f64,
+}
+
+impl BoxPull {
+    /// The box's length, in frame pixels, with the pointer at `along`.
+    pub fn at(&self, along: f64) -> f64 {
+        (self.length + self.each * self.out * (along - self.from)).max(0.0)
+    }
+}
+
+/// `turn` in degrees, or the eighth of a turn it is within three degrees
+/// of: level, upright and the diagonals are what a hand is looking for.
+pub fn turn_settled(turn: f64) -> f64 {
+    let nearest = (turn / 45.0).round() * 45.0;
+    if (turn - nearest).abs() < 3.0 {
+        nearest
+    } else {
+        turn
+    }
+}
+
 /// A pointer gesture in flight, previewed on the echo.
 pub enum Gesture {
     None,
@@ -559,9 +593,13 @@ pub enum Gesture {
         /// a tall frame and a wide one scale at the same rate.
         centre: (f64, f64),
         from: f64,
-        /// Half the picture's bounds at the press, in frame fractions, so
-        /// an edge's position at any later scale is one multiplication.
-        half: (f64, f64),
+        /// The way the press lay from the centre, as a unit vector: the
+        /// size follows the pointer along it and not across it.
+        along: (f64, f64),
+        /// How far the bounds reach from the centre at the press - left,
+        /// top, right and bottom, in frame fractions - so an edge's
+        /// position at any later scale is one multiplication.
+        reach: [f64; 4],
     },
     /// A grip dragged as a crop: the grabbed edges trim the picture where
     /// it stands, or, with `slide`, the picture moves under its frame.
@@ -599,13 +637,14 @@ pub enum Gesture {
     },
     /// A side grip on a title pulls the width its words wrap at, not the
     /// glyphs: the box edge follows the pointer and the words reflow into
-    /// it. The width is twice the pointer's distance from the centre along
-    /// the box's own axis, as the box is drawn about the centre.
+    /// it, from the width it had at the press: a grip taken off its middle
+    /// does not jump the box to the pointer.
     TextWidth {
         clip: String,
         centre: (f64, f64),
         /// The title's turn, to project the pointer onto its axis.
         rotation: f64,
+        pull: BoxPull,
     },
     /// The top or bottom grip on a title pulls the height of its box, on
     /// the same terms as [`Gesture::TextWidth`] pulls the width. Before
@@ -616,6 +655,7 @@ pub enum Gesture {
         clip: String,
         centre: (f64, f64),
         rotation: f64,
+        pull: BoxPull,
     },
     /// The rotation grip dragged: the picture turns by the angle the pointer
     /// has swept about the centre since the press.
@@ -753,6 +793,16 @@ impl Footprint {
             (w * cos.abs() + h * sin.abs()) / 2.0 / width,
             (w * sin.abs() + h * cos.abs()) / 2.0 / height,
         )
+    }
+
+    /// The same box with `by` frame pixels of room on every side: words are
+    /// thin things, and a press beside one means it.
+    pub fn grown(&self, by: f64, frame: (u32, u32)) -> Footprint {
+        Footprint {
+            w: self.w + 2.0 * by / f64::from(frame.0.max(1)),
+            h: self.h + 2.0 * by / f64::from(frame.1.max(1)),
+            ..*self
+        }
     }
 
     /// True when the frame point `(x, y)`, in fractions, is inside the turned
@@ -3877,6 +3927,50 @@ mod tests {
         let hit = Studio::stage_snap(features, &[0.0, 0.505, 1.0, 0.21], 0.02).unwrap();
         assert!((hit.0 - 0.005).abs() < 1e-9 && (hit.1 - 0.505).abs() < 1e-9);
         assert!(Studio::stage_snap(features, &[0.3, 0.6], 0.02).is_none());
+    }
+
+    #[test]
+    fn a_grip_taken_off_its_middle_does_not_jump_the_box() {
+        let right = super::BoxPull {
+            out: 1.0,
+            from: 208.0,
+            length: 400.0,
+            each: 2.0,
+            scale: 1.0,
+        };
+        assert_eq!(right.at(208.0), 400.0);
+        assert_eq!(right.at(258.0), 500.0, "both sides, about the centre");
+        let left = super::BoxPull {
+            out: -1.0,
+            from: -195.0,
+            each: 1.0,
+            ..right
+        };
+        assert_eq!(left.at(-195.0), 400.0);
+        assert_eq!(left.at(-245.0), 450.0, "out is to the left");
+        assert_eq!(left.at(900.0), 0.0, "never less than nothing");
+    }
+
+    #[test]
+    fn a_turn_settles_on_the_eighths() {
+        assert_eq!(super::turn_settled(1.9), 0.0);
+        assert_eq!(super::turn_settled(-46.0), -45.0);
+        assert_eq!(super::turn_settled(88.0), 90.0);
+        assert_eq!(super::turn_settled(20.0), 20.0);
+    }
+
+    #[test]
+    fn a_grown_box_takes_a_press_beside_it() {
+        let box_ = Footprint {
+            cx: 0.5,
+            cy: 0.5,
+            w: 0.5,
+            h: 0.1,
+            rotation: 0.0,
+        };
+        let beside = 0.5 + 60.0 / 1080.0;
+        assert!(!box_.contains(0.5, beside, FRAME));
+        assert!(box_.grown(10.0, FRAME).contains(0.5, beside, FRAME));
     }
 
     /// A fitted 16:9 picture at rest covers the frame exactly.

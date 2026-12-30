@@ -305,14 +305,14 @@ export global Speech {
     callback clone-voice();
     /// A row's voice heard, or stopped.
     callback preview-voice(index: int);
-    callback rename-voice(index: int, name: string);
-    callback picture-voice(index: int);
+    /// The New voice sheet on that voice: its name and its picture.
+    callback edit-voice(index: int);
     callback delete-voice(index: int);
 }
 
 /// One voice: its picture, which plays it and stops it, its name and what
 /// it is, a tick on the chosen one, and for the user's own a menu that
-/// opens under the row to rename it, change its picture or delete it.
+/// opens under the row to edit it - its name and its picture - or delete it.
 component VoiceListRow inherits Rectangle {
     in property <int> index;
     in property <string> name;
@@ -326,13 +326,11 @@ component VoiceListRow inherits Rectangle {
     callback picked();
     callback menu-toggled();
 
-    property <bool> renaming;
     property <bool> sure;
-    property <string> draft;
     property <bool> loading: root.card != "" && Speech.data.previewing == root.card;
     property <bool> playing: root.card != "" && SourcePreview.playing && SourcePreview.card == root.card;
     property <bool> lit: hit.has-hover || play.has-hover;
-    changed open => { root.renaming = false; root.sure = false; }
+    changed open => { root.sure = false; }
 
     height: root.open ? 84px : 48px;
     border-radius: Theme.r;
@@ -345,7 +343,7 @@ component VoiceListRow inherits Rectangle {
     hit := TouchArea {
         height: 48px;
         y: 0;
-        enabled: root.enabled && !root.renaming;
+        enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.picked(); }
     }
@@ -384,7 +382,7 @@ component VoiceListRow inherits Rectangle {
         clicked => { Speech.preview-voice(root.index); }
     }
 
-    if !root.renaming: VerticalLayout {
+    VerticalLayout {
         x: 52px;
         y: 0;
         width: root.width - 52px - (root.mine ? 64px : 34px);
@@ -405,48 +403,8 @@ component VoiceListRow inherits Rectangle {
             overflow: elide;
         }
     }
-    if root.renaming: HorizontalLayout {
-        x: 52px;
-        y: 10px;
-        width: root.width - 60px;
-        height: 28px;
-        spacing: 6px;
-        name-field := Field {
-            value: root.name;
-            max-length: 80;
-            init => {
-                root.draft = root.name;
-                focus-soon.running = true;
-            }
-            edited(text) => { root.draft = text; }
-            accepted => {
-                if (root.draft != "") { Speech.rename-voice(root.index, root.draft); }
-                root.menu-toggled();
-            }
-            // Once it is laid out: a caret asked for while it is being
-            // made goes to nothing.
-            focus-soon := Timer {
-                interval: 20ms;
-                running: false;
-                triggered => {
-                    self.running = false;
-                    name-field.take-focus();
-                }
-            }
-        }
-        Button {
-            label: I18n.t("speech.save");
-            primary: true;
-            enabled: root.draft != "";
-            clicked => {
-                Speech.rename-voice(root.index, root.draft);
-                root.menu-toggled();
-            }
-        }
-    }
-
     // One of them is chosen, as a radio's: a ring, and a tick in the one.
-    if !root.renaming: Rectangle {
+    Rectangle {
         x: root.width - (root.mine ? 58px : 28px);
         y: 15px;
         width: 18px;
@@ -463,7 +421,7 @@ component VoiceListRow inherits Rectangle {
             tint: Theme.on-accent;
         }
     }
-    if root.mine && !root.renaming: IconButton {
+    if root.mine: IconButton {
         x: root.width - self.width - 6px;
         y: (48px - self.height) / 2;
         glyph: Glyph.more;
@@ -480,15 +438,10 @@ component VoiceListRow inherits Rectangle {
         spacing: 4px;
         alignment: start;
         Button {
-            label: I18n.t("speech.rename");
+            label: I18n.t("speech.edit");
+            glyph: Glyph.user;
             ghost: true;
-            clicked => { root.sure = false; root.renaming = true; }
-        }
-        Button {
-            label: I18n.t("speech.picture");
-            glyph: Glyph.image;
-            ghost: true;
-            clicked => { Speech.picture-voice(root.index); root.menu-toggled(); }
+            clicked => { Speech.edit-voice(root.index); root.menu-toggled(); }
         }
         // Asked twice: a deleted voice does not come back.
         Button {

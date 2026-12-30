@@ -257,6 +257,11 @@ export component Seat inherits Rectangle {
             }
             stage-double-pressed(x, y) => { Editor.stage-double-pressed(x, y); }
             stage-hit(x, y) => { return Editor.stage-hit(x, y); }
+            stage-over(x, y) => { return SourcePreview.open ? "" : Editor.stage-over(x, y); }
+            stage-tool(id, tool) => {
+                Editor.blur();
+                Editor.stage-tool(id, tool);
+            }
             stage-grip-pressed(id, grip, x, y) => {
                 Editor.blur();
                 Editor.stage-grip-pressed(id, grip, x, y);

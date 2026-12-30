@@ -1,54 +1,31 @@
-# Words appear as they are said.
+# Big words that appear as they are said.
 format = 1
 
 [caption]
 id = "meatika.reveal"
+featured = true
 [caption.names]
 en = "Reveal"
 
-# The line its card shows, saying what the style does, by language.
+# Khmer in every language: that is what it is for.
 [caption.samples]
-ar = "تظهر الكلمات\nحين تُقال"
-az = "Sözlər deyildikcə\ngörünür"
-bn = "বলার সাথে সাথে\nশব্দ ফুটে ওঠে"
-de = "Wörter erscheinen,\nwenn sie fallen"
-en = "Words appear\nas they're said"
-es = "Las palabras aparecen\nal decirlas"
-fa = "کلمه‌ها با گفتن\nظاهر می‌شوند"
-fr = "Les mots apparaissent\nquand on les dit"
-he = "המילים מופיעות\nכשהן נאמרות"
-hi = "बोलते ही\nशब्द दिखते हैं"
-hr = "Riječi se pojavljuju\nkako se izgovaraju"
-hu = "A szavak kimondáskor\njelennek meg"
-id = "Kata muncul\nsaat diucapkan"
-it = "Le parole appaiono\nmentre si dicono"
-ja = "話した言葉が\n現れる"
-ko = "말하는 순간\n단어가 나타나요"
-nl = "Woorden verschijnen\nals ze klinken"
-pl = "Słowa pojawiają się,\ngdy padają"
-"pt-BR" = "As palavras surgem\nao serem ditas"
-ru = "Слова появляются,\nкогда звучат"
-th = "คำปรากฏ\nตามเสียงพูด"
-tr = "Kelimeler söylendikçe\nbelirir"
-uk = "Слова з'являються,\nколи звучать"
-ur = "الفاظ بولتے ہی\nظاہر ہوتے ہیں"
-vi = "Chữ hiện ra\nkhi được nói"
-"zh-Hans" = "说到哪个字\n就出现哪个字"
-"zh-TW" = "說到哪個字\n就出現哪個字"
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
 
 [layout]
 chars_per_line = 22
-lines = 2
-words_per_line = 4
-max_seconds = 2.0
+lines = 1
+words_per_line = 3
+max_seconds = 1.8
 
 [look]
-font_family = "Hanken Grotesk"
-font_weight = 800
-khmer_font_family = "Kantumruy Pro"
-khmer_font_weight = 700
-size = 1.02
+font_family = "Dangrek"
+font_weight = 400
+khmer_font_family = "Dangrek"
+khmer_font_weight = 400
+size = 1.28
 color = "#ffffff"
+outline = "#000000"
+outline_width = 0.008
 shadow = true
 
 [words.upcoming]

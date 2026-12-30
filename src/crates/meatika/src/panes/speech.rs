@@ -157,7 +157,11 @@ pub enum SpeechMsg {
     /// The New voice sheet's name, and the seconds into the recording its
     /// sample starts at.
     NewVoiceNameEdited(String),
-    NewVoiceStartChanged(f32),
+    /// The kept part's left end dragged to so many seconds in, its right
+    /// end, or the whole of it by its left end: 0, 1 and 2.
+    NewVoiceTrimmed(i32, f32),
+    /// The stretch of a long recording on show starts here, in seconds.
+    NewVoiceLooked(f32),
     /// The sheet's microphone started, and stopped: what it heard is the
     /// recording.
     NewVoiceRecord,
@@ -181,10 +185,11 @@ pub enum SpeechMsg {
     /// The recording it is heard in is ready: its card, its name and its
     /// file, or why not.
     PreviewReady(String, Box<Result<(String, PathBuf), String>>),
-    /// One of the user's own voices given another name.
-    RenameVoice(i32, String),
-    /// One of them given another picture.
-    VoicePicture(i32, PathBuf),
+    /// One of the user's own voices on the New voice sheet, to be given
+    /// another name or another picture.
+    EditVoice(i32),
+    /// Those are on the account: the voice's name now, or why not.
+    VoiceEdited(Result<String, String>),
     /// One of them deleted.
     DeleteVoice(i32),
     /// The account's side of one of those is done.
@@ -249,6 +254,8 @@ enum Portrait {
     Profile(usize),
     /// A file of the user's own, and the picture in it.
     Own(PathBuf, slint::Image),
+    /// The one a voice being edited wears already.
+    Worn(slint::Image),
 }
 
 impl Portrait {
@@ -256,7 +263,7 @@ impl Portrait {
     /// `folder` first.
     fn file(&self, folder: &std::path::Path) -> Result<Option<PathBuf>, String> {
         match self {
-            Portrait::Initial => Ok(None),
+            Portrait::Initial | Portrait::Worn(_) => Ok(None),
             Portrait::Own(path, _) => Ok(Some(path.clone())),
             Portrait::Profile(row) => {
                 let Some((name, bytes)) = PROFILES.get(*row) else {
@@ -283,6 +290,61 @@ enum Take {
     On(Microphone, #[allow(dead_code)] slint::Timer),
 }
 
+/// The least of a recording the New voice sheet's handles leave, in
+/// seconds; the most is what is kept, [`voices::SAMPLE_SECONDS`].
+const PART_LEAST: f64 = 3.0;
+
+/// The most of a recording its strip shows at once: enough of it for the
+/// handles to be told apart and aimed.
+const STRIP_SECONDS: f64 = 36.0;
+
+/// The strip's bars.
+const STRIP_BARS: usize = 120;
+
+/// The part kept of a recording `duration` long, after one of its ends was
+/// dragged to `at`: the left for `which` 0, the right for 1, and for 2 the
+/// whole of it moved. An end that would leave more than can be kept brings
+/// the other along; one that would leave too little stops.
+fn trimmed(which: i32, at: f64, part: (f64, f64), duration: f64) -> (f64, f64) {
+    if !at.is_finite() {
+        return part;
+    }
+    let least = PART_LEAST.min(duration);
+    let (start, end) = part;
+    match which {
+        0 => {
+            let start = at.clamp(0.0, (end - least).max(0.0));
+            (start, end.min(start + voices::SAMPLE_SECONDS))
+        }
+        1 => {
+            let end = at.clamp((start + least).min(duration), duration);
+            (start.max(end - voices::SAMPLE_SECONDS), end)
+        }
+        _ => {
+            let length = end - start;
+            let start = at.clamp(0.0, (duration - length).max(0.0));
+            (start, start + length)
+        }
+    }
+}
+
+/// A voice of the user's own on the New voice sheet.
+enum Edited {
+    /// Kept on this machine.
+    Saved(SavedVoice),
+    /// On the account.
+    Cloud(meatika_speech::cloud::CloudVoice),
+}
+
+impl Edited {
+    fn name(&self) -> &str {
+        match self {
+            Edited::Saved(voice) => &voice.name,
+            Edited::Cloud(voice) => &voice.name,
+        }
+    }
+}
+
 /// The New voice sheet: a recording from the system's files or straight
 /// from the microphone, to be kept as a voice under a name, with a picture
 /// when given one (#518). Once the recording has been listened to it is on
@@ -304,14 +366,45 @@ pub struct NewVoice {
     picture: Portrait,
     /// The recording's length, once it has been listened to; zero before.
     duration: f64,
-    /// Seconds into the recording the kept sample starts at, and where
-    /// listening to it put the start.
-    start: f64,
-    found: f64,
+    /// The part kept, in seconds into the recording: where listening to it
+    /// put it, until its handles are dragged.
+    part: (f64, f64),
+    /// Where the stretch on show starts.
+    look: f64,
+    /// How loud the recording is all along; see [`Heard::levels`].
+    levels: Vec<f32>,
+    /// The voice being edited, rather than made: its name and its picture
+    /// and no recording.
+    editing: Option<Edited>,
     /// The recording being listened to: the start is not known yet.
     listening: bool,
     /// A save running.
     saving: bool,
+}
+
+impl NewVoice {
+    /// `at` as where the strip can start: with a stripful after it.
+    fn looked(&self, at: f64) -> f64 {
+        let last = (self.duration - STRIP_SECONDS).max(0.0);
+        if at.is_finite() { at.clamp(0.0, last) } else { 0.0 }
+    }
+
+    /// The strip's bars: how loud the recording is over the stretch on
+    /// show, against the loudest of it all, so a quiet one is seen too.
+    fn bars(&self) -> Vec<f32> {
+        let loudest = self.levels.iter().copied().fold(1e-4, f32::max);
+        let frames = |seconds: f64| (seconds / voices::FRAME_SECONDS) as usize;
+        let span = self.duration.min(STRIP_SECONDS) / STRIP_BARS as f64;
+        (0..STRIP_BARS)
+            .map(|bar| {
+                let from = frames(self.look + span * bar as f64).min(self.levels.len());
+                let to = frames(self.look + span * (bar + 1) as f64)
+                    .max(from + 1)
+                    .min(self.levels.len());
+                self.levels[from..to].iter().copied().fold(0.0, f32::max) / loudest
+            })
+            .collect()
+    }
 }
 
 /// The speech sheet's state.
@@ -656,6 +749,20 @@ impl SpeechPane {
                 if !self.new_voice.saving {
                     self.close_new_voice(studio);
                     self.new_voice.open = true;
+                    // Wearing a picture from the start: one to change, not
+                    // one more thing to do.
+                    self.new_voice.picture = Portrait::Profile(0);
+                }
+            }
+            SpeechMsg::EditVoice(index) => self.edit_voice(index, studio),
+            SpeechMsg::VoiceEdited(result) => {
+                self.new_voice.saving = false;
+                match result {
+                    Ok(name) => {
+                        self.close_new_voice(studio);
+                        studio.notify(&tf("voices.changed", &[&name]), false);
+                    }
+                    Err(error) => self.new_voice.message = error,
                 }
             }
             SpeechMsg::ImportVoice(source) => {
@@ -671,7 +778,8 @@ impl SpeechPane {
                     if studio.source.as_ref().is_some_and(|held| held.card == TAKE_CARD) {
                         studio.source_toggle();
                     } else {
-                        studio.preview_once(TAKE_CARD, &self.new_voice.name, &source);
+                        let part = self.new_voice.part;
+                        studio.preview_part(TAKE_CARD, &self.new_voice.name, &source, part);
                     }
                 }
             }
@@ -685,8 +793,7 @@ impl SpeechPane {
                     .ok()
                     .filter(|row| *row < PROFILES.len())
                     .map_or(Portrait::Initial, Portrait::Profile);
-                let sheet = &mut self.new_voice;
-                sheet.picture = if sheet.picture == next { Portrait::Initial } else { next };
+                self.new_voice.picture = next;
             }
             SpeechMsg::VoiceHeard(source, heard) => {
                 // An answer about a recording the sheet has since let go
@@ -698,9 +805,12 @@ impl SpeechPane {
                 sheet.listening = false;
                 match *heard {
                     Ok(heard) => {
+                        let end = (heard.start + voices::SAMPLE_SECONDS).min(heard.duration);
                         sheet.duration = heard.duration;
-                        sheet.start = heard.start;
-                        sheet.found = heard.start;
+                        sheet.part = (heard.start.min(end), end);
+                        sheet.levels = heard.levels;
+                        // The kept part in the middle of what is shown.
+                        sheet.look = sheet.looked((heard.start + end - STRIP_SECONDS) / 2.0);
                     }
                     // Nothing to keep a voice from: another is asked for,
                     // and the sheet says why.
@@ -711,15 +821,16 @@ impl SpeechPane {
                 }
             }
             SpeechMsg::NewVoiceNameEdited(name) => self.new_voice.name = name,
-            SpeechMsg::NewVoiceStartChanged(seconds) => {
-                let sheet = &mut self.new_voice;
-                // Held short of the end, as the speech sheet's start is,
-                // so there is always a second of sound left to keep.
-                sheet.start = if seconds.is_finite() {
-                    f64::from(seconds).clamp(0.0, (sheet.duration - 1.0).max(0.0))
-                } else {
-                    sheet.found
+            SpeechMsg::NewVoiceTrimmed(which, at) => {
+                // What is heard is the part as it was.
+                if studio.source.as_ref().is_some_and(|held| held.card == TAKE_CARD) {
+                    studio.close_source();
                 }
+                let sheet = &mut self.new_voice;
+                sheet.part = trimmed(which, f64::from(at), sheet.part, sheet.duration);
+            }
+            SpeechMsg::NewVoiceLooked(at) => {
+                self.new_voice.look = self.new_voice.looked(f64::from(at));
             }
             SpeechMsg::NewVoicePicturePicked(path) => {
                 match slint::Image::load_from_path(&path) {
@@ -784,15 +895,6 @@ impl SpeechPane {
                     Ok((name, file)) => studio.preview_once(&card, &name, &file),
                     Err(error) => studio.notify(&error, true),
                 }
-            }
-            SpeechMsg::RenameVoice(index, name) => {
-                let name = name.trim().to_owned();
-                if !name.is_empty() {
-                    self.change_voice(index, Some(name), None, studio);
-                }
-            }
-            SpeechMsg::VoicePicture(index, path) => {
-                self.change_voice(index, None, Some(path), studio);
             }
             SpeechMsg::DeleteVoice(index) => match self.voice_at(index) {
                 Some(VoiceRow::Saved(voice)) => {
@@ -1131,7 +1233,7 @@ impl SpeechPane {
         } else {
             self.offered()
                 .get(self.voice)
-                .map(|speaker| voice_label(&speaker.name).0)
+                .map(|speaker| speaker_names(speaker).0)
                 .unwrap_or_default()
         };
         tf(
@@ -1350,7 +1452,7 @@ impl SpeechPane {
             }
             VoiceRow::Named(voice) => voice,
         };
-        let name = voice_label(&voice.name).0;
+        let name = speaker_names(&voice).0;
         if voice.family == Family::Cloud {
             self.previewing = Some(card.clone());
             crate::host::spawn_long(
@@ -1417,41 +1519,89 @@ impl SpeechPane {
         );
     }
 
-    /// Gives one of the user's own voices another name or picture, on this
-    /// machine or on the account, wherever it is.
-    fn change_voice(
-        &mut self,
-        index: i32,
-        name: Option<String>,
-        picture: Option<PathBuf>,
-        studio: &mut Studio,
-    ) {
-        match self.voice_at(index) {
+    /// Voice `index`, one of the user's own, on the New voice sheet with
+    /// its name and its picture as they are.
+    fn edit_voice(&mut self, index: i32, studio: &mut Studio) {
+        if self.new_voice.saving {
+            return;
+        }
+        let (editing, avatar) = match self.voice_at(index) {
             Some(VoiceRow::Saved(voice)) => {
-                match voices::change(&voice, name.as_deref(), picture.as_deref()) {
-                    Ok(_) => self.reload_saved(studio),
-                    Err(error) => studio.notify(&error, true),
-                }
+                let avatar = self.saved_avatar(&voice);
+                (Edited::Saved(voice), avatar)
             }
-            Some(VoiceRow::Named(voice)) => {
-                let Some(kept) = own_cloud(studio, voice.id) else {
-                    return;
-                };
+            Some(VoiceRow::Named(voice)) => match own_cloud(studio, voice.id) {
+                Some(kept) => (Edited::Cloud(kept), speaker_avatar(&voice)),
+                None => return,
+            },
+            None => return,
+        };
+        self.close_new_voice(studio);
+        let sheet = &mut self.new_voice;
+        sheet.open = true;
+        sheet.name = editing.name().to_owned();
+        if avatar.pictured {
+            sheet.picture = Portrait::Worn(avatar.picture);
+        }
+        sheet.editing = Some(editing);
+    }
+
+    /// Keeps what the sheet changed of the voice on it: at once for one on
+    /// this machine, on a worker for one on the account.
+    fn save_edited(&mut self, studio: &mut Studio) {
+        let sheet = &mut self.new_voice;
+        let Some(editing) = &sheet.editing else {
+            return;
+        };
+        let name = sheet.name.trim().to_owned();
+        if name.is_empty() || sheet.saving {
+            return;
+        }
+        let picture = match sheet.picture.file(&takes_dir(studio)) {
+            Ok(picture) => picture,
+            Err(error) => {
+                sheet.message = error;
+                return;
+            }
+        };
+        let renamed = (name != editing.name()).then(|| name.clone());
+        if renamed.is_none() && picture.is_none() {
+            self.close_new_voice(studio);
+            return;
+        }
+        sheet.message.clear();
+        match editing {
+            Edited::Saved(voice) => {
+                let changed = voices::change(voice, renamed.as_deref(), picture.as_deref());
+                self.reload_saved(studio);
+                self.update(SpeechMsg::VoiceEdited(changed.map(|voice| voice.name)), studio);
+            }
+            Edited::Cloud(voice) => {
+                let key = voice.key.clone();
                 let dirs = studio.host.dirs.clone();
+                sheet.saving = true;
                 crate::host::spawn_long(
                     move || {
                         meatika_speech::cloud::change(
                             &dirs,
-                            &kept.key,
-                            name.as_deref(),
+                            &key,
+                            renamed.as_deref(),
                             picture.as_deref(),
                         )
+                        .map(|()| name)
                         .map_err(|why| why.to_string())
                     },
-                    cloud_changed,
+                    |studio, _, _, changed| {
+                        // The list may come back in another order: the
+                        // voice chosen stays the one chosen.
+                        let speech = &studio.speech;
+                        let chosen = speech.offered().get(speech.voice).map(|voice| voice.id);
+                        studio.handle(Msg::Settings(crate::panes::settings::SettingsMsg::Rescan));
+                        studio.speech.voice = studio.speech.voice_row(chosen);
+                        studio.handle(Msg::Speech(SpeechMsg::VoiceEdited(changed)));
+                    },
                 );
             }
-            None => {}
         }
     }
 
@@ -1471,7 +1621,7 @@ impl SpeechPane {
     pub fn speaker_rows(&self) -> Vec<SharedString> {
         self.offered()
             .iter()
-            .map(|speaker| voice_label(&speaker.name).0.into())
+            .map(|speaker| speaker_names(speaker).0.into())
             .chain(
                 self.saved_rows()
                     .iter()
@@ -1503,7 +1653,7 @@ impl SpeechPane {
                 } else if speaker.language.is_some() && self.language.is_some() {
                     capitalised(&voice_parts(&speaker.name).2).into()
                 } else {
-                    voice_label(&speaker.name).1.into()
+                    speaker_names(speaker).1.into()
                 }
             })
             .chain(
@@ -1520,19 +1670,7 @@ impl SpeechPane {
     pub fn speaker_avatar_rows(&self) -> Vec<crate::ui::AvatarData> {
         self.offered()
             .iter()
-            .map(|speaker| {
-                let name = voice_label(&speaker.name).0;
-                let picture = speaker
-                    .avatar
-                    .as_deref()
-                    .and_then(|path| slint::Image::load_from_path(path.as_ref()).ok());
-                crate::ui::AvatarData {
-                    letter: avatar_letter(&name).into(),
-                    hue: avatar_hue(&name),
-                    pictured: picture.is_some(),
-                    picture: picture.unwrap_or_default(),
-                }
-            })
+            .map(|speaker| speaker_avatar(speaker))
             .chain(
                 self.saved_rows()
                     .iter()
@@ -1837,6 +1975,7 @@ impl SpeechPane {
                     &name,
                     std::path::Path::new(&sample.path),
                     start,
+                    voices::SAMPLE_SECONDS,
                     picture.as_deref(),
                     None,
                 )
@@ -1879,7 +2018,8 @@ impl SpeechPane {
         sheet.recorded = false;
         sheet.listening = false;
         sheet.message.clear();
-        (sheet.duration, sheet.start, sheet.found) = (0.0, 0.0, 0.0);
+        (sheet.duration, sheet.part, sheet.look) = (0.0, (0.0, 0.0), 0.0);
+        sheet.levels.clear();
     }
 
     /// Opens the microphone, the one voiceovers are recorded with, and
@@ -1980,7 +2120,11 @@ impl SpeechPane {
     /// Keeps the New voice sheet's recording as a voice, on a worker: the
     /// few seconds from where the sheet's start is, under its name, with
     /// its picture.
-    fn save_new_voice(&mut self, studio: &Studio) {
+    fn save_new_voice(&mut self, studio: &mut Studio) {
+        if self.new_voice.editing.is_some() {
+            self.save_edited(studio);
+            return;
+        }
         let sheet = &mut self.new_voice;
         let name = sheet.name.trim().to_owned();
         if name.is_empty() || sheet.listening || sheet.saving {
@@ -1990,7 +2134,8 @@ impl SpeechPane {
             return;
         };
         let dir = voices::dir_in(&studio.host.dirs);
-        let start = sheet.start;
+        let start = sheet.part.0;
+        let length = sheet.part.1 - start;
         let picture = match sheet.picture.file(&takes_dir(studio)) {
             Ok(picture) => picture,
             Err(error) => {
@@ -2007,7 +2152,7 @@ impl SpeechPane {
             crate::host::spawn_long(
                 move || {
                     let folder = dirs.data.join("cloud-voices").join("sending");
-                    let cut = voices::save(&folder, &name, &source, start, None, None)?;
+                    let cut = voices::save(&folder, &name, &source, start, length, None, None)?;
                     let made = meatika_speech::cloud::create(
                         &dirs,
                         &name,
@@ -2032,6 +2177,7 @@ impl SpeechPane {
                     &name,
                     &source,
                     start,
+                    length,
                     picture.as_deref(),
                     None,
                 )
@@ -2067,14 +2213,22 @@ impl SpeechPane {
                 Portrait::Profile(row) => row as i32,
                 _ => -1,
             },
-            pictured: matches!(sheet.picture, Portrait::Own(..)),
+            pictured: matches!(sheet.picture, Portrait::Own(..) | Portrait::Worn(_)),
             picture: match &sheet.picture {
-                Portrait::Own(_, image) => image.clone(),
+                Portrait::Own(_, image) | Portrait::Worn(image) => image.clone(),
                 _ => slint::Image::default(),
             },
             duration: sheet.duration as f32,
-            start: sheet.start as f32,
-            found: sheet.found as f32,
+            start: sheet.part.0 as f32,
+            end: sheet.part.1 as f32,
+            look: sheet.look as f32,
+            span: sheet.duration.min(STRIP_SECONDS) as f32,
+            wave: if sheet.levels.is_empty() {
+                SharedString::new()
+            } else {
+                crate::format::bars_path(&sheet.bars(), 0.6).into()
+            },
+            editing: sheet.editing.is_some(),
             listening: sheet.listening,
             saving: sheet.saving,
             online: self.clones_online(),
@@ -2155,9 +2309,28 @@ pub fn letter_avatar(name: &str) -> crate::ui::AvatarData {
     }
 }
 
-/// A voice's name and its second line, as the voice list says them.
-pub fn voice_names(name: &str) -> (String, String) {
-    voice_label(name)
+/// A voice's name and its second line, as the voice list says them. The
+/// account's are called what they were called; a model's are read out of
+/// the name the model has for them.
+pub fn speaker_names(voice: &VoiceInfo) -> (String, String) {
+    if voice.family == Family::Cloud {
+        (voice.name.clone(), String::new())
+    } else {
+        voice_label(&voice.name)
+    }
+}
+
+/// A named voice's avatar: its picture where it has one, else its initial.
+pub fn speaker_avatar(voice: &VoiceInfo) -> crate::ui::AvatarData {
+    let picture = voice
+        .avatar
+        .as_deref()
+        .and_then(|path| slint::Image::load_from_path(path.as_ref()).ok());
+    crate::ui::AvatarData {
+        pictured: picture.is_some(),
+        picture: picture.unwrap_or_default(),
+        ..letter_avatar(&speaker_names(voice).0)
+    }
 }
 
 /// "af_heart" as a person would say it: the name, and the accent and
@@ -2277,6 +2450,69 @@ pub(crate) fn avatar_hue(name: &str) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_recording_is_trimmed_by_either_end() {
+        use super::trimmed;
+        let part = (10.0, 20.0);
+        // Either end moves alone while the part can be kept whole.
+        assert_eq!(trimmed(0, 12.0, part, 60.0), (12.0, 20.0));
+        assert_eq!(trimmed(1, 15.0, part, 60.0), (10.0, 15.0));
+        // Past the most that is kept, the other end comes along.
+        assert_eq!(trimmed(0, 2.0, part, 60.0), (2.0, 14.0));
+        assert_eq!(trimmed(1, 30.0, part, 60.0), (18.0, 30.0));
+        // Too little is not left, and neither end leaves the recording.
+        assert_eq!(trimmed(0, 19.0, part, 60.0), (17.0, 20.0));
+        assert_eq!(trimmed(1, 0.0, part, 60.0), (10.0, 13.0));
+        assert_eq!(trimmed(1, 99.0, part, 24.0), (12.0, 24.0));
+        // The whole of it moves at its length.
+        assert_eq!(trimmed(2, 55.0, part, 60.0), (50.0, 60.0));
+        assert_eq!(trimmed(2, -3.0, part, 60.0), (0.0, 10.0));
+        // A recording shorter than the least is kept whole.
+        assert_eq!(trimmed(0, 1.0, (0.0, 2.0), 2.0), (0.0, 2.0));
+        assert_eq!(trimmed(1, 1.0, (0.0, 2.0), 2.0), (0.0, 2.0));
+        assert_eq!(trimmed(0, f64::NAN, part, 60.0), part);
+    }
+
+    #[test]
+    fn the_strip_shows_the_stretch_looked_at() {
+        let mut sheet = super::NewVoice {
+            duration: 100.0,
+            // Quiet, and loud from the fiftieth second on.
+            levels: (0..5000).map(|frame| if frame < 2500 { 0.01 } else { 0.1 }).collect(),
+            ..Default::default()
+        };
+        assert_eq!(sheet.looked(-4.0), 0.0);
+        assert_eq!(sheet.looked(90.0), 64.0);
+        assert_eq!(sheet.bars().len(), super::STRIP_BARS);
+        assert!(sheet.bars().iter().all(|bar| *bar < 0.2));
+        sheet.look = 64.0;
+        assert!(sheet.bars().iter().all(|bar| *bar == 1.0));
+    }
+
+    #[test]
+    fn an_accounts_voice_is_called_what_it_was_called() {
+        let voice = |family| super::VoiceInfo {
+            id: 1,
+            name: "john_doe".to_owned(),
+            language: None,
+            family,
+            avatar: None,
+        };
+        assert_eq!(super::speaker_names(&voice(super::Family::Cloud)).0, "john_doe");
+        assert_eq!(super::speaker_names(&voice(super::Family::Kokoro)).0, "Doe");
+    }
+
+    #[test]
+    fn a_webp_picture_is_shown() {
+        let file = std::env::temp_dir().join(format!("meatika-face-{}.webp", std::process::id()));
+        image::RgbImage::from_pixel(9, 7, image::Rgb([200, 30, 30]))
+            .save(&file)
+            .expect("a picture");
+        let shown = slint::Image::load_from_path(&file).map(|image| image.size().width);
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(shown.ok(), Some(9));
+    }
+
     #[test]
     fn the_ready_made_pictures_are_the_ones_shown() {
         let window = include_str!("../../ui/dialogs/new-voice.slint");

@@ -1,0 +1,40 @@
+# A box follows the voice; each line rises in.
+format = 1
+
+[caption]
+id = "meatika.box-blue"
+[caption.names]
+en = "Elevate Blue"
+
+# Khmer in every language: that is what it is for.
+[caption.samples]
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
+
+[layout]
+chars_per_line = 22
+lines = 1
+words_per_line = 3
+max_seconds = 1.8
+
+[look]
+font_family = "Kdam Thmor Pro"
+font_weight = 400
+khmer_font_family = "Kdam Thmor Pro"
+khmer_font_weight = 400
+size = 1.18
+color = "#ffffff"
+shadow = true
+
+[words.spoken]
+scale = 1.08
+plate = "#0ea5e9"
+color = "#ffffff"
+
+[motion]
+kind = "rise"
+seconds = 0.18
+
+[card]
+in = "slide-up"
+out = "fade"
+seconds = 0.2

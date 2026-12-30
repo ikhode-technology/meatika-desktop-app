@@ -1,0 +1,34 @@
+# Big Bayon words; the spoken word on a box of colour.
+format = 1
+
+[caption]
+id = "meatika.highlight-blue"
+featured = true
+[caption.names]
+en = "TikTok Pop Blue"
+
+# Khmer in every language: that is what it is for.
+[caption.samples]
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
+
+[layout]
+chars_per_line = 24
+lines = 2
+words_per_line = 4
+max_seconds = 2.4
+
+[look]
+font_family = "Bayon"
+font_weight = 400
+khmer_font_family = "Bayon"
+khmer_font_weight = 400
+size = 1.15
+color = "#ffffff"
+outline = "#000000"
+outline_width = 0.008
+shadow = true
+line_height = 1.5
+
+[words.spoken]
+plate = "#2563eb"
+color = "#ffffff"

@@ -40,6 +40,8 @@ pub struct Source {
     pub playing: bool,
     /// Given up by itself once it has played to the end.
     pub once: bool,
+    /// The part of it that is heard, in seconds, when not all of it.
+    pub part: Option<(f64, f64)>,
     /// Follows the speakers' clock while it plays.
     timer: slint::Timer,
 }
@@ -143,6 +145,7 @@ impl Studio {
             time: 0.0,
             playing: false,
             once: false,
+            part: None,
             timer: slint::Timer::default(),
         });
         if sound {
@@ -203,6 +206,7 @@ impl Studio {
             time: 0.0,
             playing: false,
             once: false,
+            part: None,
             timer: slint::Timer::default(),
         });
         self.source_toggle();
@@ -217,6 +221,24 @@ impl Studio {
             && source.card == card
         {
             source.once = true;
+        }
+    }
+
+    /// [`Self::preview_once`] of the `part` of a file between two times.
+    pub fn preview_part(
+        &mut self,
+        card: &str,
+        name: &str,
+        path: &std::path::Path,
+        part: (f64, f64),
+    ) {
+        self.preview_once(card, name, path);
+        if let Some(source) = self.source.as_mut()
+            && source.card == card
+        {
+            source.part = Some(part);
+            source.time = part.0;
+            self.host.playback.play(part.0);
         }
     }
 
@@ -245,8 +267,9 @@ impl Studio {
             self.host.playback.pause();
             return;
         }
-        if source.time >= source.duration - 1e-3 {
-            source.time = 0.0;
+        let (start, end) = source.part.unwrap_or((0.0, source.duration));
+        if source.time >= end - 1e-3 {
+            source.time = start;
         }
         source.playing = true;
         self.host.playback.play(source.time);
@@ -260,8 +283,9 @@ impl Studio {
                     let Some(source) = studio.source.as_mut() else {
                         return;
                     };
-                    source.time = position.min(source.duration);
-                    let ended = source.time >= source.duration;
+                    let end = source.part.map_or(source.duration, |part| part.1);
+                    source.time = position.min(end);
+                    let ended = source.time >= end;
                     if ended {
                         source.playing = false;
                         source.timer.stop();

@@ -697,6 +697,16 @@ export struct StageItemData {
     id: string,
     kind: ClipKind,
     selected: bool,
+    /// It is words - a title or a caption - and it is a caption: its side
+    /// grips set where its lines break, and a caption has no others.
+    words: bool,
+    caption: bool,
+    /// The buttons for it are shown by its box: words, and the one thing
+    /// selected.
+    tools: bool,
+    /// How tall its letters are drawn, as a share of the frame's height:
+    /// what they are typed at where they are seen.
+    letter: float,
     /// The picture's centre, in fractions of the frame's width and height.
     cx: float,
     cy: float,

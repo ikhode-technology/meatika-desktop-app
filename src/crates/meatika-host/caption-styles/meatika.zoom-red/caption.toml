@@ -1,0 +1,41 @@
+# Each line zooms in and out.
+format = 1
+
+[caption]
+id = "meatika.zoom-red"
+[caption.names]
+en = "Zoom Red"
+
+# Khmer in every language: that is what it is for.
+[caption.samples]
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
+
+[layout]
+chars_per_line = 22
+lines = 1
+words_per_line = 3
+max_seconds = 1.8
+
+[look]
+font_family = "Koh Santepheap"
+font_weight = 900
+khmer_font_family = "Koh Santepheap"
+khmer_font_weight = 900
+size = 1.12
+color = "#ffffff"
+outline = "#000000"
+outline_width = 0.008
+shadow = true
+
+[words.spoken]
+color = "#ff4d4d"
+scale = 1.2
+
+[motion]
+kind = "pop"
+seconds = 0.12
+
+[card]
+in = "zoom-in"
+out = "zoom-out"
+seconds = 0.18

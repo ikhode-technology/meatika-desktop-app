@@ -1,0 +1,36 @@
+# Heavy Koulen words with a thick black edge, one colour each.
+format = 1
+
+[caption]
+id = "meatika.poster-green"
+[caption.names]
+en = "Big Green"
+
+# Khmer in every language: that is what it is for.
+[caption.samples]
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
+
+[layout]
+chars_per_line = 16
+lines = 2
+words_per_line = 2
+max_seconds = 1.8
+
+[look]
+font_family = "Koulen"
+font_weight = 400
+khmer_font_family = "Koulen"
+khmer_font_weight = 400
+size = 1.35
+color = "#39ff14"
+outline = "#000000"
+outline_width = 0.014
+shadow = true
+line_height = 1.5
+
+[words.spoken]
+color = "#ffffff"
+
+[motion]
+kind = "pop"
+seconds = 0.12

@@ -1,4 +1,4 @@
-# The spoken word rises on a violet box.
+# A box follows the voice; each line rises in.
 format = 1
 
 [caption]
@@ -7,55 +7,29 @@ featured = true
 [caption.names]
 en = "Elevate"
 
-# The line its card shows, saying what the style does, by language.
+# Khmer in every language: that is what it is for.
 [caption.samples]
-ar = "مربع يتبع\nالصوت"
-az = "Qutu səsi\nizləyir"
-bn = "একটি বাক্স কণ্ঠের\nসাথে চলে"
-de = "Ein Kasten folgt\nder Stimme"
-en = "A box follows\nthe voice"
-es = "Una caja sigue\nla voz"
-fa = "یک کادر صدا را\nدنبال می‌کند"
-fr = "Une boîte suit\nla voix"
-he = "תיבה עוקבת\nאחרי הקול"
-hi = "एक बॉक्स आवाज़ के\nसाथ चलता है"
-hr = "Okvir prati\nglas"
-hu = "Egy doboz követi\na hangot"
-id = "Kotak mengikuti\nsuara"
-it = "Un riquadro segue\nla voce"
-ja = "ボックスが\n声を追う"
-ko = "박스가 목소리를\n따라가요"
-nl = "Een kader volgt\nde stem"
-pl = "Ramka podąża\nza głosem"
-"pt-BR" = "Uma caixa segue\na voz"
-ru = "Плашка следует\nза голосом"
-th = "กรอบวิ่งตาม\nเสียงพูด"
-tr = "Bir kutu sesi\ntakip ediyor"
-uk = "Плашка йде\nза голосом"
-ur = "ایک ڈبہ آواز کے\nساتھ چلتا ہے"
-vi = "Một khung chạy\ntheo giọng nói"
-"zh-Hans" = "方框跟着\n声音走"
-"zh-TW" = "方框跟著\n聲音走"
+en = "វីដេអូ ខ្មែរ\nស្អាត ណាស់"
 
 [layout]
-chars_per_line = 18
+chars_per_line = 22
 lines = 1
 words_per_line = 3
-max_seconds = 1.5
+max_seconds = 1.8
 
 [look]
-font_family = "Montserrat"
-font_weight = 800
-khmer_font_family = "Kantumruy Pro"
-khmer_font_weight = 700
-size = 1.05
+font_family = "Kdam Thmor Pro"
+font_weight = 400
+khmer_font_family = "Kdam Thmor Pro"
+khmer_font_weight = 400
+size = 1.18
 color = "#ffffff"
 shadow = true
 
 [words.spoken]
-color = "#ffffff"
-plate = "#7c3aed"
 scale = 1.08
+plate = "#7c3aed"
+color = "#ffffff"
 
 [motion]
 kind = "rise"
