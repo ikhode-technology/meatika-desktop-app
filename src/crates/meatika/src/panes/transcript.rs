@@ -4,8 +4,7 @@
 //! The Captions page's transcript: the words heard on one track of sound,
 //! or in the one recording of it that was clicked, read as text and edited as text. Taking words out of it takes them out
 //! of the video, on every track at once, and closes the gap they leave;
-//! a silence between words is cut the same way, one at a time or every
-//! one that is too long.
+//! a silence between words is cut the same way.
 //!
 //! The words are the captions' own, each where its caption says it is
 //! said, so nothing here is kept twice: an edit is made to the timeline
@@ -48,13 +47,6 @@ pub enum TranscriptMsg {
     Cut,
     /// The silence of the gap at this block taken out.
     CutGap(i32),
-    /// Every silence longer than `over` seconds cut down to `to`.
-    Pauses {
-        /// The longest left as it is.
-        over: f64,
-        /// How long the ones cut are after.
-        to: f64,
-    },
     /// The words chosen written another way.
     Correct(String),
     /// What the Captions page shows.
@@ -129,7 +121,8 @@ impl Recording {
 
 /// A voice the page can read, as its list names it.
 struct Voice {
-    lane: LaneId,
+    /// None for the whole timeline.
+    lane: Option<LaneId>,
     /// None for everything on the track.
     recording: Option<Recording>,
     name: String,
@@ -155,7 +148,7 @@ fn without(spans: Vec<(f64, f64)>, others: &[(f64, f64)]) -> Vec<(f64, f64)> {
 /// The transcript page's state.
 #[derive(Default)]
 pub struct Transcript {
-    /// The track asked for.
+    /// The track asked for; none is the whole timeline.
     lane: std::cell::Cell<Option<LaneId>>,
     by_caption: bool,
     chosen: std::cell::Cell<Option<(usize, usize)>>,
@@ -269,49 +262,52 @@ fn span_of(words: &[Word], a: usize, b: usize) -> Option<(f64, f64)> {
     (end > first.start).then_some((first.start, end))
 }
 
-/// The cuts that leave `to` seconds of every silence longer than `over`,
-/// half of it at each end.
-fn tightened(gaps: &[(usize, f64, f64)], over: f64, to: f64) -> Vec<(f64, f64)> {
-    let keep = to.max(0.0) / 2.0;
-    gaps.iter()
-        .filter(|(_, a, b)| b - a > over && b - a > keep * 2.0)
-        .map(|(_, a, b)| (a + keep, b - keep))
-        .collect()
+/// The words of the captions `picked`, first and last.
+fn words_of_captions(words: &[Word], picked: &[String]) -> Option<(usize, usize)> {
+    let of = |word: &Word| picked.iter().any(|id| *id == word.caption.to_string());
+    words.iter().position(of).zip(words.iter().rposition(of))
 }
 
 impl Transcript {
     /// The rows with sound, and the one the transcript is of: the one
-    /// asked for, or the first anything was heard on.
+    /// asked for, or none for every one of them.
     fn sounding(&self, studio: &Studio) -> (Vec<(LaneId, String)>, Option<LaneId>) {
         let lanes: Vec<(LaneId, String)> =
             sound_lanes(studio).into_iter().map(|lane| (lane.id, lane.tag)).collect();
-        let has = |lane: LaneId| lanes.iter().any(|(id, _)| *id == lane);
-        let lane = self.lane.get().filter(|lane| has(*lane)).or_else(|| {
-            let doc = studio.doc();
-            list_rows(studio)
-                .iter()
-                .filter_map(|row| doc.items.get(row.heard_in?).map(|clip| clip.lane))
-                .find(|lane| has(*lane))
-        });
-        let lane = lane.or_else(|| lanes.first().map(|(id, _)| *id));
+        let lane = self
+            .lane
+            .get()
+            .filter(|lane| lanes.iter().any(|(id, _)| id == lane));
         (lanes, lane)
     }
 
+    /// The page turned to the whole timeline, as it is with nothing chosen.
+    fn show_all(&self) {
+        if self.lane.take().is_some() | self.recording.take().is_some() {
+            // The words chosen were counted among another's.
+            self.chosen.set(None);
+        }
+    }
+
     /// The recording read on `lane`: the one clicked, while it is there.
-    fn recording(&self, studio: &Studio, lane: LaneId) -> Option<Recording> {
+    fn recording(&self, studio: &Studio, lane: Option<LaneId>) -> Option<Recording> {
+        let lane = lane?;
         self.recording.get().filter(|wanted| {
             doc_view::on_lane(studio.doc(), lane)
                 .any(|(id, clip)| studio.clip_has_sound(clip) && Recording::of(id, clip) == *wanted)
         })
     }
 
-    /// Everything on the timeline there can be words of: each recording by
-    /// its file's name, and before those of a track with several, all of
-    /// the track at once. A name met twice says which track it is on.
+    /// Everything on the timeline there can be words of: where there are
+    /// several, all of it first; then each recording by its file's name,
+    /// and before those of a track with several, all of the track at once. A name met twice says which track it is on.
     fn voices(&self, studio: &Studio) -> Vec<Voice> {
         let doc = studio.doc();
         let mut voices: Vec<(Voice, String)> = Vec::new();
-        for (lane, tag) in self.sounding(studio).0 {
+        let lanes = self.sounding(studio).0;
+        let several = lanes.len() > 1;
+        for (lane, tag) in lanes {
+            let lane_id = Some(lane);
             let mut clips: Vec<_> = doc_view::on_lane(doc, lane)
                 .filter(|(_, clip)| studio.clip_has_sound(clip))
                 .collect();
@@ -325,13 +321,18 @@ impl Transcript {
                     held.push((recording, name.to_owned()));
                 }
             }
-            if held.len() > 1 {
+            // With one track, all of it is the whole timeline.
+            if several && held.len() > 1 {
                 let name = tf("transcript.allOf", &[&tag]);
-                voices.push((Voice { lane, recording: None, name }, String::new()));
+                voices.push((Voice { lane: lane_id, recording: None, name }, String::new()));
             }
             voices.extend(held.into_iter().map(|(recording, name)| {
-                (Voice { lane, recording: Some(recording), name }, tag.clone())
+                (Voice { lane: lane_id, recording: Some(recording), name }, tag.clone())
             }));
+        }
+        if voices.len() > 1 {
+            let name = t("transcript.all");
+            voices.insert(0, (Voice { lane: None, recording: None, name }, String::new()));
         }
         let names: Vec<String> = voices.iter().map(|(voice, _)| voice.name.clone()).collect();
         voices
@@ -347,8 +348,8 @@ impl Transcript {
 
     /// Where the rest of `lane` plays, which nothing done to the recording
     /// read may cut into.
-    fn others(&self, studio: &Studio, lane: LaneId) -> Vec<(f64, f64)> {
-        let Some(wanted) = self.recording(studio, lane) else {
+    fn others(&self, studio: &Studio, lane: Option<LaneId>) -> Vec<(f64, f64)> {
+        let Some((lane, wanted)) = lane.zip(self.recording(studio, lane)) else {
             return Vec::new();
         };
         doc_view::on_lane(studio.doc(), lane)
@@ -358,13 +359,27 @@ impl Transcript {
     }
 
     /// The clips the page's words are of, in the order they play: what
-    /// captions made from here are heard in.
+    /// captions made from here are heard in. For the whole timeline, those
+    /// of the tracks anything was heard on already; before anything was,
+    /// the first track's, since the others are as likely music.
     pub fn clips(&self, studio: &Studio) -> Vec<String> {
-        let Some(lane) = self.sounding(studio).1 else {
-            return Vec::new();
+        let (all, lane) = self.sounding(studio);
+        let doc = studio.doc();
+        let lanes: Vec<LaneId> = match lane {
+            Some(lane) => vec![lane],
+            None => {
+                let mut heard = heard_lanes(studio, &list_rows(studio));
+                heard.retain(|lane| all.iter().any(|(id, _)| id == lane));
+                if heard.is_empty() {
+                    heard.extend(all.first().map(|(id, _)| *id));
+                }
+                heard
+            }
         };
         let wanted = self.recording(studio, lane);
-        let mut clips: Vec<_> = doc_view::on_lane(studio.doc(), lane)
+        let mut clips: Vec<_> = lanes
+            .into_iter()
+            .flat_map(|lane| doc_view::on_lane(doc, lane))
             .filter(|(_, clip)| studio.clip_has_sound(clip))
             .filter(|(id, clip)| wanted.is_none_or(|wanted| Recording::of(*id, clip) == wanted))
             .map(|(id, clip)| (clip.start, id))
@@ -398,10 +413,17 @@ impl Transcript {
         self.pressed.set(self.show_sound_of(studio, clip));
     }
 
-    /// Where the sound read on `lane` starts and ends.
-    fn extent(&self, studio: &Studio, lane: LaneId) -> (f64, f64) {
+    /// Where the sound read on `lane`, or anywhere, starts and ends.
+    fn extent(&self, studio: &Studio, lane: Option<LaneId>) -> (f64, f64) {
         let wanted = self.recording(studio, lane);
-        doc_view::on_lane(studio.doc(), lane)
+        let lanes: Vec<LaneId> = match lane {
+            Some(lane) => vec![lane],
+            // Of what was heard: music running on is no silence of theirs.
+            None => heard_lanes(studio, &list_rows(studio)),
+        };
+        lanes
+            .into_iter()
+            .flat_map(|lane| doc_view::on_lane(studio.doc(), lane))
             .filter(|(_, clip)| studio.clip_has_sound(clip))
             .filter(|(id, clip)| wanted.is_none_or(|wanted| Recording::of(*id, clip) == wanted))
             .fold((f64::MAX, 0.0_f64), |(from, to), (_, clip)| {
@@ -412,11 +434,23 @@ impl Transcript {
 
     /// The captions the words are read from: those heard in what is read of
     /// `lane`, of the one caption track whose words are timed best - the one heard, not a
-    /// translation of it.
-    fn rows(&self, studio: &Studio, lane: LaneId) -> Vec<CaptionRow> {
+    /// translation of it. For the whole timeline, so for each track of
+    /// sound.
+    fn rows(&self, studio: &Studio, lane: Option<LaneId>) -> Vec<CaptionRow> {
         let doc = studio.doc();
-        let wanted = self.recording(studio, lane);
-        let mut rows = list_rows(studio);
+        let all = list_rows(studio);
+        let Some(lane) = lane else {
+            let lanes = heard_lanes(studio, &all);
+            if lanes.is_empty() {
+                return best_timed(all);
+            }
+            return lanes
+                .into_iter()
+                .flat_map(|lane| self.rows(studio, Some(lane)))
+                .collect();
+        };
+        let wanted = self.recording(studio, Some(lane));
+        let mut rows = all;
         let heard = |row: &CaptionRow| {
             row.heard_in
                 .and_then(|id| Some((id, doc.items.get(id)?)))
@@ -429,18 +463,7 @@ impl Transcript {
         if rows.iter().any(|row| row.heard_in.is_some()) {
             rows.retain(heard);
         }
-        let mut tracks: Vec<(LaneId, usize)> = Vec::new();
-        for row in &rows {
-            let timed = row.words.iter().filter(|word| word.start.is_some()).count();
-            match tracks.iter_mut().find(|(id, _)| *id == row.lane) {
-                Some((_, count)) => *count += timed,
-                None => tracks.push((row.lane, timed)),
-            }
-        }
-        let best = tracks.iter().map(|(_, count)| *count).max();
-        let track = tracks.iter().find(|(_, count)| Some(*count) == best).map(|(id, _)| *id);
-        rows.retain(|row| Some(row.lane) == track);
-        rows
+        best_timed(rows)
     }
 
     /// A word the drag under way came over, or left: the words chosen now,
@@ -473,7 +496,7 @@ impl Transcript {
             TranscriptMsg::Voice(index) => {
                 let voices = self.voices(studio);
                 if let Some(voice) = usize::try_from(index).ok().and_then(|i| voices.get(i)) {
-                    self.lane.set(Some(voice.lane));
+                    self.lane.set(voice.lane);
                     self.recording.set(voice.recording);
                     self.chosen.set(None);
                 }
@@ -519,25 +542,6 @@ impl Transcript {
                     .and_then(|i| self.read.borrow().blocks.get(i).cloned());
                 if let Some(Block::Gap(a, b)) = gap {
                     self.cut(studio, vec![(a, b)]);
-                }
-            }
-            TranscriptMsg::Pauses { over, to } => {
-                let Some(lane) = self.sounding(studio).1 else {
-                    return;
-                };
-                let (from, end) = self.extent(studio, lane);
-                let others = self.others(studio, lane);
-                let cuts = {
-                    let read = self.read.borrow();
-                    tightened(&silences(&read.words, from, end, 0.05, &others), over, to)
-                };
-                if cuts.is_empty() {
-                    studio.notify(&t("transcript.noPauses"), false);
-                    return;
-                }
-                let count = cuts.len();
-                if self.cut(studio, cuts) {
-                    studio.notify(&tf("transcript.pausesCut", &[&count]), false);
                 }
             }
             TranscriptMsg::Correct(text) => self.correct(studio, &text),
@@ -611,18 +615,22 @@ impl Transcript {
     }
 
     /// Cuts these stretches out of every track that is not locked, and
-    /// puts the playhead where the first one was. Whether it did.
-    fn cut(&mut self, studio: &mut Studio, spans: Vec<(f64, f64)>) -> bool {
-        let lane = self.sounding(studio).1;
+    /// puts the playhead where the first one was.
+    fn cut(&mut self, studio: &mut Studio, spans: Vec<(f64, f64)>) {
+        let (lanes, lane) = self.sounding(studio);
         let locked: Vec<LaneId> = doc_view::lanes(studio.doc())
             .into_iter()
             .filter(|id| studio.locked(&id.to_string()))
             .collect();
-        if lane.is_some_and(|lane| locked.contains(&lane)) {
+        let read = match lane {
+            Some(lane) => vec![lane],
+            None => lanes.into_iter().map(|(id, _)| id).collect(),
+        };
+        if !read.is_empty() && read.iter().all(|lane| locked.contains(lane)) {
             studio.notify(&t("transcript.locked"), true);
-            return false;
+            return;
         }
-        let others = lane.map_or_else(Vec::new, |lane| self.others(studio, lane));
+        let others = self.others(studio, lane);
         let spans = without(spans, &others);
         let ranges: Vec<(Tick, Tick)> = spans
             .iter()
@@ -635,7 +643,9 @@ impl Transcript {
         if at < f64::MAX {
             studio.seek(at as f32);
         }
-        true
+        // The clip read from was cut, and may have left the selection with
+        // that: the page stays with its words.
+        self.pressed.set(true);
     }
 
     /// Reads the transcript off the timeline and shows it. Called while
@@ -647,7 +657,8 @@ impl Transcript {
         // A caption selected since the last time: its words, on the track
         // it was heard on.
         let picked = if on_caption { &studio.selection[..] } else { &[] };
-        if *self.picked.borrow() != picked {
+        let caption_picked = *self.picked.borrow() != picked;
+        if caption_picked {
             *self.picked.borrow_mut() = picked.to_vec();
             if let Some(first) = picked.first() {
                 self.view.set(None);
@@ -660,36 +671,46 @@ impl Transcript {
                 if let Some((id, clip)) = heard {
                     self.lane.set(Some(clip.lane));
                     self.recording.set(Some(Recording::of(id, clip)));
+                } else {
+                    self.show_all();
                 }
             }
         }
-        // Clips selected since: the words of the first with sound.
+        // Clips selected since: the words of the first with sound, or of
+        // everything when none has any or nothing is selected.
         let pressed = self.pressed.take();
         if *self.selected.borrow() != studio.selection {
             *self.selected.borrow_mut() = studio.selection.clone();
-            if !pressed && !on_caption {
-                studio.selection.iter().any(|id| self.show_sound_of(studio, id));
+            if !pressed
+                && !on_caption
+                && !studio.selection.iter().any(|id| self.show_sound_of(studio, id))
+            {
+                self.show_all();
             }
         }
         let lane = self.sounding(studio).1;
-        let now = lane.map_or_else(Read::default, |lane| {
+        let now = {
             let words = words_of(&self.rows(studio, lane));
             let (from, to) = self.extent(studio, lane);
             let blocks = blocks_of(&words, from, to, self.by_caption, &self.others(studio, lane));
             Read { words, blocks }
-        });
+        };
+        // The caption clicked stands out among its recording's words.
+        if caption_picked && !picked.is_empty() {
+            self.chosen.set(words_of_captions(&now.words, picked));
+        }
         let voices = self.voices(studio);
         let names: Vec<slint::SharedString> =
             voices.iter().map(|voice| voice.name.as_str().into()).collect();
         if slint::Model::iter(&page.get_voices()).ne(names.iter().cloned()) {
             page.set_voices(ModelRc::new(VecModel::from(names)));
         }
-        let read = lane.and_then(|lane| self.recording(studio, lane));
+        let read = self.recording(studio, lane);
         page.set_voice(
             voices
                 .iter()
-                .position(|voice| Some(voice.lane) == lane && voice.recording == read)
-                .or_else(|| voices.iter().position(|voice| Some(voice.lane) == lane))
+                .position(|voice| voice.lane == lane && voice.recording == read)
+                .or_else(|| voices.iter().position(|voice| lane.is_none() || voice.lane == lane))
                 .map_or(-1, |row| row as i32),
         );
         page.set_by_caption(self.by_caption);
@@ -765,6 +786,34 @@ impl Transcript {
         )));
         *self.read.borrow_mut() = now;
     }
+}
+
+/// The tracks of sound these captions were heard on.
+fn heard_lanes(studio: &Studio, rows: &[CaptionRow]) -> Vec<LaneId> {
+    let doc = studio.doc();
+    let mut lanes: Vec<LaneId> = Vec::new();
+    for clip in rows.iter().filter_map(|row| doc.items.get(row.heard_in?)) {
+        if !lanes.contains(&clip.lane) {
+            lanes.push(clip.lane);
+        }
+    }
+    lanes
+}
+
+/// The rows of the one caption track whose words are timed best.
+fn best_timed(mut rows: Vec<CaptionRow>) -> Vec<CaptionRow> {
+    let mut tracks: Vec<(LaneId, usize)> = Vec::new();
+    for row in &rows {
+        let timed = row.words.iter().filter(|word| word.start.is_some()).count();
+        match tracks.iter_mut().find(|(id, _)| *id == row.lane) {
+            Some((_, count)) => *count += timed,
+            None => tracks.push((row.lane, timed)),
+        }
+    }
+    let best = tracks.iter().map(|(_, count)| *count).max();
+    let track = tracks.iter().find(|(_, count)| Some(*count) == best).map(|(id, _)| *id);
+    rows.retain(|row| Some(row.lane) == track);
+    rows
 }
 
 /// Where the words `from..=to` of `text` begin and end, in characters.
@@ -941,10 +990,11 @@ mod tests {
     }
 
     #[test]
-    fn a_long_pause_is_cut_down_from_its_middle() {
-        let gaps = [(0, 1.0, 3.0), (1, 5.0, 5.4)];
-        assert_eq!(tightened(&gaps, 0.5, 0.2), vec![(1.1, 2.9)]);
-        assert_eq!(tightened(&gaps, 0.0, 0.0), vec![(1.0, 3.0), (5.0, 5.4)]);
+    fn a_caption_clicked_is_all_its_words_and_no_others() {
+        let said = words(&[(0.0, 0.4, 1), (0.5, 0.9, 2), (1.0, 1.4, 2)]);
+        assert_eq!(words_of_captions(&said, &["c2".to_owned()]), Some((1, 2)));
+        assert_eq!(words_of_captions(&said, &["c1".to_owned()]), Some((0, 0)));
+        assert_eq!(words_of_captions(&said, &[]), None);
     }
 
     #[test]

@@ -33,7 +33,7 @@ pub mod speech;
 pub mod start;
 pub mod timeline;
 pub mod top_up;
-pub mod ai_agent;
+pub mod connectors;
 pub mod voiceover;
 
 /// One thing that happened, to one pane.
@@ -43,6 +43,8 @@ pub enum Msg {
     Export(export::ExportMsg),
     /// To the settings sheet.
     Settings(settings::SettingsMsg),
+    /// To the Connectors page.
+    Connectors(connectors::ConnectorsMsg),
     /// To the captions sheet.
     Captions(captions::CaptionsMsg),
     /// To the speech sheet.

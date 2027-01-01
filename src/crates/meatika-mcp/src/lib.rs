@@ -18,12 +18,14 @@
 //! when it does not.
 
 pub mod backend;
+pub mod http;
 pub mod protocol;
 pub mod schema;
 pub mod summary;
 pub mod tools;
 
 pub use backend::{Backend, Headless, Mode, Window};
+pub use http::Http;
 
 /// Serves MCP on standard input and output until the client closes its
 /// end, through the backend `mode` picks. Logs to standard error, which

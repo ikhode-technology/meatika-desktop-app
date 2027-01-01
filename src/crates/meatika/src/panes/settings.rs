@@ -87,10 +87,6 @@ pub enum SettingsMsg {
     ServerEnabledChanged(bool),
     /// Something to give an AI was copied: it can reach the window.
     LetAiIn,
-    /// Meatika added to the AI app at this row of `connect::AiApp::ALL`.
-    ConnectAi(i32),
-    /// The setup for an AI app Meatika does not know, to the clipboard.
-    CopyAiSetup,
     /// The address half of where the server listens; the port is its own
     /// field, so a person types "127.0.0.1" and "7420" and never a colon.
     /// These four change the page's draft and nothing else.
@@ -536,35 +532,7 @@ impl SettingsPane {
                 studio.prefs.save(&studio.host.dirs);
                 Self::apply_download_source(studio);
             }
-            SettingsMsg::ConnectAi(index) => {
-                use meatika_host::connect;
-                let Some(app) = usize::try_from(index).ok().and_then(|i| connect::AiApp::ALL.get(i))
-                else {
-                    return;
-                };
-                let (Some((home, config)), Some(program)) = (connect::places(), connect::program())
-                else {
-                    studio.notify(&t("connectAi.noHome"), true);
-                    return;
-                };
-                match connect::connect(*app, &home, &config, &program) {
-                    Ok(file) => {
-                        log::info!("settings: Meatika added to {} in {}", app.name(), file.display());
-                        studio.notify(&tf("connectAi.done", &[&app.name()]), false);
-                        studio.ai_agent.look_again();
-                        self.let_ai_in(studio);
-                    }
-                    Err(why) => {
-                        log::warn!("settings: could not add Meatika to {}: {why}", app.name());
-                        studio.notify(&why, true);
-                    }
-                }
-            }
             SettingsMsg::LetAiIn => self.let_ai_in(studio),
-            SettingsMsg::CopyAiSetup => {
-                self.let_ai_in(studio);
-                studio.notify(&t("connectAi.copied"), false);
-            }
             SettingsMsg::ServerEnabledChanged(on) => {
                 log::info!("settings: Scripts and apps {}", on_off(on));
                 studio.prefs.server.enabled = on;
@@ -1420,28 +1388,6 @@ impl SettingsPane {
                 None => 0,
             },
             server_local: is_loopback(&server_host),
-            ai_setup: meatika_host::connect::program()
-                .map(|program| meatika_host::connect::snippet(&program))
-                .unwrap_or_default()
-                .into(),
-            ai_apps: {
-                use meatika_host::connect;
-                let places = connect::places();
-                std::rc::Rc::new(slint::VecModel::from(
-                    connect::AiApp::ALL
-                        .iter()
-                        .map(|app| {
-                            (
-                                places.as_ref().is_some_and(|(home, config)| {
-                                    connect::is_connected(*app, home, config)
-                                }),
-                                slint::SharedString::from(app.name()),
-                            )
-                        })
-                        .collect::<Vec<_>>(),
-                ))
-                .into()
-            },
             disk: {
                 let on_disk: Vec<&ModelState> = installed(&self.transcribers)
                     .into_iter()

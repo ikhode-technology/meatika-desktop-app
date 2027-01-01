@@ -69,6 +69,7 @@ pub mod templates;
 #[cfg(test)]
 mod test_doc;
 pub mod titles;
+pub mod tunnel;
 pub mod updates;
 pub mod voices;
 

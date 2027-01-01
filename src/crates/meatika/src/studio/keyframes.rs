@@ -1819,34 +1819,28 @@ impl Studio {
                 .collect(),
         );
 
+        app.set_page(match self.page {
+            Page::Home => crate::ui::WindowPage::Home,
+            Page::Connectors => crate::ui::WindowPage::Connectors,
+            Page::Editor => crate::ui::WindowPage::Editor,
+        });
         app.set_on_start(self.on_start);
+        let path = self.session.as_ref().map_or("", |session| session.path());
+        app.set_project_path(path.into());
+        app.set_project_folder(
+            std::path::Path::new(path)
+                .parent()
+                .and_then(|folder| folder.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+                .into(),
+        );
         app.set_project_name(self.project_name.as_str().into());
         self.publish_status(app);
         set_changed(app.get_start(), self.start.data(), same_start, |data| {
             app.set_start(data)
         });
         app.set_recents_total(self.recents.len() as i32);
-        let open = self.session.as_ref().map(|session| session.path());
-        sync(
-            &models.nav_projects,
-            self.recents
-                .iter()
-                .map(|recent| {
-                    let current = open == Some(recent.info.path.as_str());
-                    crate::ui::NavProject {
-                        path: recent.info.path.as_str().into(),
-                        // The one open may have been renamed since.
-                        name: if current {
-                            self.project_name.as_str().into()
-                        } else {
-                            recent.info.name.as_str().into()
-                        },
-                        current,
-                        missing: !recent.present,
-                    }
-                })
-                .collect(),
-        );
         sync(
             &models.recents,
             crate::panes::start::shown(&self.recents, &self.start.query, self.start.sort)
@@ -2305,7 +2299,7 @@ impl Studio {
         app.set_account(self.account.data());
         app.set_feedback(self.feedback.data());
         app.set_top_up(self.top_up.data());
-        self.ai_agent.publish(app, self);
+        self.connectors.publish(app, self);
         app.set_welcome_step(self.welcome.map_or(-1, i32::from));
         app.set_welcome_busy(self.welcome_busy);
         app.set_rename(crate::RenameSheetData {
@@ -2347,6 +2341,7 @@ impl Studio {
         let stamp = (
             self.revision,
             self.on_start,
+            self.page,
             self.art_pending.len() + self.posters_pending.len(),
             // Scrub copies switched on in Settings are seen to at once.
             self.prefs.scrub_copies(),
@@ -2358,9 +2353,10 @@ impl Studio {
             return;
         }
         self.art_stamp = Some(stamp);
-        if self.on_start {
+        if self.page == Page::Home {
             self.request_posters();
-        } else {
+        }
+        if !self.on_start {
             self.assign_media_rows();
             self.request_media_art();
         }

@@ -951,7 +951,6 @@ pub struct Models {
     pub seats: Rc<VecModel<SeatBox>>,
     pub dividers: Rc<VecModel<DockDivider>>,
     pub recents: Rc<VecModel<RecentProjectData>>,
-    pub nav_projects: Rc<VecModel<crate::ui::NavProject>>,
     /// The Latin ones, for the Text page's Styles shelf.
     pub style_presets: Rc<VecModel<TextPresetData>>,
     /// The rest, by the writing they are for, for its Languages shelf.
@@ -1044,7 +1043,6 @@ impl Models {
             seats: Rc::new(VecModel::default()),
             dividers: Rc::new(VecModel::default()),
             recents: Rc::new(VecModel::default()),
-            nav_projects: Rc::new(VecModel::default()),
             style_presets: Rc::new(VecModel::default()),
             language_presets: Rc::new(VecModel::default()),
             font_families: Rc::new(VecModel::default()),
@@ -1148,6 +1146,18 @@ pub fn set_changed<T>(held: T, next: T, same: fn(&T, &T) -> bool, set: impl FnOn
 /// clip it was made for, so a small trim after does not run off the copy.
 const ENHANCE_MARGIN: f64 = 1.0;
 
+/// What the window shows. A project open stays open, with its undo and its
+/// playhead, while one of the other two is looked at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    /// The projects.
+    Home,
+    /// The AI apps and the services.
+    Connectors,
+    /// The project open.
+    Editor,
+}
+
 /// The window's state. See the module docs for what is whose.
 pub struct Studio {
     pub host: Host,
@@ -1194,7 +1204,7 @@ pub struct Studio {
     /// What the last art scan was for: the document's revision, the
     /// screen, and how much was pending. The scan runs when one of them
     /// changes and is a comparison on the pointer stream between.
-    art_stamp: Option<(u64, bool, usize, bool)>,
+    art_stamp: Option<(u64, bool, Page, usize, bool)>,
     /// Media whose proxy has been seen to, this project: `proxy::ensure`
     /// costs two stats of the file, and once is enough.
     proxied: HashSet<String>,
@@ -1267,7 +1277,10 @@ pub struct Studio {
     pub toast: ToastState,
 
     // ── the launch screen ──
+    /// No project is open.
     pub on_start: bool,
+    /// What the window shows; see [`Page`].
+    pub page: Page,
     pub start: crate::panes::start::StartPane,
     pub recents: Vec<projects::Recent>,
     pub posters: HashMap<String, slint::Image>,
@@ -1440,7 +1453,8 @@ pub struct Studio {
     pub feedback: crate::panes::feedback::FeedbackPane,
     /// The top-up sheet.
     pub top_up: crate::panes::top_up::TopUpPane,
-    pub ai_agent: crate::panes::ai_agent::AiAgentPane,
+    /// The Connectors page.
+    pub connectors: crate::panes::connectors::ConnectorsPane,
     /// The media item the Rename sheet is renaming, by its id; none when
     /// the sheet is down.
     pub renaming: Option<String>,
@@ -3169,6 +3183,7 @@ impl Studio {
             activity_burst: None,
             toast: ToastState::default(),
             on_start: true,
+            page: Page::Home,
             start,
             recents,
             posters: HashMap::new(),
@@ -3226,7 +3241,7 @@ impl Studio {
             account: crate::panes::account::AccountPane::default(),
             feedback: crate::panes::feedback::FeedbackPane::default(),
             top_up: crate::panes::top_up::TopUpPane::default(),
-            ai_agent: Default::default(),
+            connectors: Default::default(),
             renaming: None,
             renaming_project: None,
             welcome,

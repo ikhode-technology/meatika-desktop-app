@@ -489,6 +489,9 @@ pub struct Preferences {
     /// the panels where this one left them, and the window at its size.
     /// `None` is on; read it through [`Preferences::remembers_layout`].
     pub remember_layout: Option<bool>,
+    /// Captions laid down with text to speech. `None` is on, until someone
+    /// turns it off.
+    pub speech_captions: Option<bool>,
     /// The main navigation is open, not folded to its rail. Folded until
     /// someone opens it: the editor has the window's room to begin with.
     pub nav_open: bool,

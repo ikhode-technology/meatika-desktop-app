@@ -2,24 +2,17 @@
 // SPDX-FileCopyrightText: 2026 Meatika contributors
 
 // The main navigation, down the window's leading edge on both screens:
-// where to go, the projects with a plus that makes one at once, and who is
-// using the window. It folds to a rail of marks.
+// Home with its projects, the connectors, the editor with the project last
+// open, and who is using the window. It folds to a rail of marks.
 
 import { I18n } from "i18n.slint";
 import { Theme } from "theme/theme.slint";
 import { Glyph, Icon } from "icons.slint";
 import { Avatar, AvatarData } from "primitives/avatar.slint";
-import { ThinScrollbar } from "primitives/scrollbar.slint";
 import { Tip } from "primitives/tooltip.slint";
 
-export struct NavProject {
-    path: string,
-    name: string,
-    /// The one open.
-    current: bool,
-    /// Its folder is not there.
-    missing: bool,
-}
+/// What the window shows. A project open stays open under the other two.
+export enum WindowPage { home, connectors, editor }
 
 component NavItem inherits Rectangle {
     in property <Glyph> glyph;
@@ -66,10 +59,7 @@ component NavItem inherits Rectangle {
 
 export component MainNav inherits Rectangle {
     in property <bool> open: true;
-    in property <bool> on-start;
-    /// The AI agent page is up.
-    in property <bool> agent;
-    in property <[NavProject]> projects;
+    in property <WindowPage> page;
     in property <bool> signed-in;
     in property <AvatarData> avatar;
     in property <string> account-name;
@@ -77,14 +67,11 @@ export component MainNav inherits Rectangle {
 
     /// Somewhere to go, by the name the menu bar's rows go by.
     callback go(action: string);
-    callback open-project(path: string);
-    /// A project's menu, at a point in the window.
-    callback project-menu(project: NavProject, at-x: length, at-y: length);
     /// The account's row, and where it is in the window.
     callback account(at-x: length, at-y: length);
 
     width: root.open ? 232px : 48px;
-    background: root.on-start ? Theme.launch-page : Theme.page;
+    background: root.page != WindowPage.editor ? Theme.launch-page : Theme.page;
     clip: true;
 
     Rectangle {
@@ -101,134 +88,25 @@ export component MainNav inherits Rectangle {
             glyph: Glyph.house;
             text: I18n.t("nav.home");
             bare: !root.open;
-            current: root.on-start && !root.agent;
+            current: root.page == WindowPage.home;
             clicked => { root.go("home"); }
         }
         NavItem {
-            glyph: Glyph.sparkle;
-            text: I18n.t("nav.agent");
+            glyph: Glyph.plug;
+            text: I18n.t("nav.connectors");
             bare: !root.open;
-            current: root.agent;
-            clicked => { root.go("agent"); }
+            current: root.page == WindowPage.connectors;
+            clicked => { root.go("connectors"); }
+        }
+        NavItem {
+            glyph: Glyph.film;
+            text: I18n.t("nav.editor");
+            bare: !root.open;
+            current: root.page == WindowPage.editor;
+            clicked => { root.go("editor"); }
         }
 
-        Rectangle { height: 10px; }
-
-        if !root.open: NavItem {
-            glyph: Glyph.plus;
-            text: I18n.t("start.newProject");
-            bare: true;
-            clicked => { root.go("new-project"); }
-        }
-        if root.open: Rectangle {
-            height: 28px;
-            Text {
-                x: 9px;
-                height: parent.height;
-                text: I18n.t("nav.recents");
-                color: Theme.fg-dim;
-                font-size: Theme.fs;
-                font-weight: 500;
-                vertical-alignment: center;
-            }
-            Rectangle {
-                x: parent.width - self.width - 2px;
-                width: 26px;
-                height: 26px;
-                y: 1px;
-                border-radius: Theme.r-sm;
-                background: plus.has-hover ? Theme.field-hover : transparent;
-                accessible-role: button;
-                accessible-label: I18n.t("start.newProject");
-                accessible-action-default => { root.go("new-project"); }
-                Icon {
-                    glyph: Glyph.plus;
-                    size: 15px;
-                    tint: plus.has-hover ? Theme.fg : Theme.fg-muted;
-                }
-                plus := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.go("new-project"); }
-                }
-                Tip {
-                    text: I18n.t("start.newProject");
-                    active: plus.has-hover;
-                }
-            }
-        }
-
-        list := Rectangle {
-            vertical-stretch: 1;
-            clip: true;
-            if root.open: flick := Flickable {
-                content-width: self.width;
-                content-height: Math.max(self.height, rows.preferred-height);
-                rows := VerticalLayout {
-                    x: 0;
-                    y: 0;
-                    width: flick.width;
-                    height: self.preferred-height;
-                    alignment: start;
-                    spacing: 1px;
-                    for project in root.projects: Rectangle {
-                        property <bool> lit: row.has-hover || dots.has-hover;
-                        height: 30px;
-                        border-radius: Theme.r;
-                        background: project.current && !root.agent ? Theme.field
-                            : self.lit ? Theme.field-hover : transparent;
-                        opacity: project.missing ? 0.45 : 1.0;
-                        Text {
-                            x: 9px;
-                            width: parent.width - 40px;
-                            height: parent.height;
-                            text: project.name;
-                            color: project.current || parent.lit ? Theme.fg : Theme.fg-muted;
-                            font-size: Theme.fs-lg;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        row := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                if (!project.current || root.agent) { root.open-project(project.path); }
-                            }
-                            pointer-event(event) => {
-                                if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
-                                    root.project-menu(project, self.absolute-position.x + self.mouse-x,
-                                        self.absolute-position.y + self.mouse-y);
-                                }
-                            }
-                        }
-                        Rectangle {
-                            x: parent.width - self.width - 3px;
-                            y: 3px;
-                            width: 24px;
-                            height: 24px;
-                            border-radius: Theme.r-sm;
-                            background: dots.has-hover ? Theme.field : transparent;
-                            accessible-role: button;
-                            accessible-label: I18n.t("start.moreOptions");
-                            accessible-action-default => {
-                                root.project-menu(project, self.absolute-position.x,
-                                    self.absolute-position.y + self.height);
-                            }
-                            Icon {
-                                glyph: Glyph.more;
-                                size: 14px;
-                                tint: dots.has-hover ? Theme.fg : Theme.fg-muted;
-                            }
-                            dots := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    root.project-menu(project, self.absolute-position.x,
-                                        self.absolute-position.y + self.height);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        Rectangle { vertical-stretch: 1; }
 
         user := Rectangle {
             height: 40px;

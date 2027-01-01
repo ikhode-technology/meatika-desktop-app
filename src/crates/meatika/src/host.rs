@@ -664,6 +664,18 @@ pub fn after_dialog<T: Send + 'static>(
     });
 }
 
+/// [`pick_files_then`] for any file, starting in `folder`.
+pub fn pick_files_in(
+    title: String,
+    folder: std::path::PathBuf,
+    then: impl FnOnce(&mut Studio, &App, &Models, Vec<std::path::PathBuf>) + Send + 'static,
+) {
+    after_dialog(
+        move || crate::platform::pick_files_in(&title, &folder),
+        then,
+    );
+}
+
 /// [`after_dialog`] for files: the dialog is asked on a turn of its own
 /// with the studio unborrowed. `then` is not called for a dialog dismissed
 /// with nothing chosen. `filter` names a family and its extensions.

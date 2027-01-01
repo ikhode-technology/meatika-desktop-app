@@ -23,7 +23,7 @@ import { Select } from "../primitives/select.slint";
 import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { IconButton } from "../primitives/panel.slint";
 import { PaneScroll } from "pane.slint";
-import { Card, PickRow, ToolWord, Transcript, TranscriptPage } from "transcript-page.slint";
+import { Card, PickRow, Transcript, TranscriptPage } from "transcript-page.slint";
 import { CaptionList, CaptionStylePicker, CaptionStyles, CaptionsSheetData } from "../dialogs/captions.slint";
 
 /// How many words a line of a caption holds, Auto first: for the captions
@@ -157,26 +157,6 @@ export component CaptionsPage inherits Rectangle {
                     accessible-label: Transcript.voices[Transcript.voice];
                     accessible-action-default => { voice-list.show(); }
                     clicked => { voice-list.show(); }
-                }
-            }
-            // Every gap between the words, taken out at once: by name where
-            // there is room for it beside the voice's.
-            if !root.aside && Transcript.ready && root.width < 420px: VerticalLayout {
-                alignment: center;
-                IconButton {
-                    glyph: Glyph.razor;
-                    label: I18n.t("transcript.removeGaps");
-                    clicked => { Transcript.gaps-asked += 1; }
-                }
-            }
-            if !root.aside && Transcript.ready && root.width >= 420px: VerticalLayout {
-                horizontal-stretch: 0;
-                alignment: center;
-                ToolWord {
-                    glyph: Glyph.razor;
-                    text: I18n.t("transcript.removeGaps");
-                    opens: false;
-                    clicked => { Transcript.gaps-asked += 1; }
                 }
             }
             if !root.aside: VerticalLayout {

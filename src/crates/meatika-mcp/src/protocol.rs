@@ -142,6 +142,48 @@ pub fn serve(
     backend.finish();
 }
 
+/// One message at a time, each answered by itself: what the HTTP transport
+/// needs of the protocol.
+pub(crate) struct Answerer(Server);
+
+impl Answerer {
+    pub(crate) fn new() -> Answerer {
+        Answerer(Server {
+            toolbox: Toolbox::new(),
+            // A tool's progress has nowhere to go without a stream.
+            output: Output(Arc::new(Mutex::new(Box::new(std::io::sink())))),
+            cancels: Arc::default(),
+        })
+    }
+
+    /// The reply to `message`, or none for one that wants none.
+    pub(crate) fn answer(&mut self, message: Value, backend: &mut dyn Backend) -> Option<Value> {
+        let Value::Object(mut message) = message else {
+            return Some(failure(
+                Value::Null,
+                code::INVALID_REQUEST,
+                "a message is one JSON-RPC object; batches are not supported",
+                None,
+            ));
+        };
+        let method = message.get("method").and_then(Value::as_str)?.to_owned();
+        let id = message.remove("id")?;
+        let params = message.remove("params").unwrap_or(Value::Null);
+        if !(id.is_string() || id.is_i64() || id.is_u64()) {
+            return Some(failure(
+                Value::Null,
+                code::INVALID_REQUEST,
+                "a request's id is a string or an integer",
+                None,
+            ));
+        }
+        if method == "ping" {
+            return Some(success(&id, json!({}), &params));
+        }
+        Some(self.0.answer(&id, &method, &params, backend, &AtomicBool::new(false)))
+    }
+}
+
 /// Reads lines until the input ends: answers what needs no backend at
 /// once, and queues the rest.
 fn read(

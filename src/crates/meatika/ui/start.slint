@@ -1080,8 +1080,7 @@ component ProjectsGrid inherits Rectangle {
     }
 }
 
-/// What can be done with a project, for its card on Home and its row in
-/// the navigation. As wide as the window it is over, so it folds back at
+/// What can be done with a project, for its card on Home. As wide as the window it is over, so it folds back at
 /// the edges.
 export component ProjectMenu inherits Rectangle {
     /// A row of the menu, for the project it was opened on; see
@@ -1408,6 +1407,8 @@ component SideButton inherits Pressable {
 // and the narrow page's foot a list.
 component SideLink inherits Pressable {
     in property <HomeLink> item;
+    /// As wide as its words, for a row of them.
+    in property <bool> hug;
 
     label: root.item.title;
     radius: 9px;
@@ -1431,7 +1432,8 @@ component SideLink inherits Pressable {
         }
 
         Text {
-            horizontal-stretch: 1;
+            horizontal-stretch: root.hug ? 0 : 1;
+            min-width: root.hug ? self.preferred-width : 0px;
             text: root.item.title;
             color: root.lit ? Theme.fg : Theme.fg-muted;
             font-size: Theme.fs-lg;
@@ -1894,7 +1896,15 @@ component WideHome inherits Rectangle {
         background: Theme.launch-panel;
         clip: true;
 
+        // The links are at the page's foot whatever is above them: the
+        // projects scroll over the line, never past it.
+        property <length> foot-h: root.own-side ? 0px : 52px;
+
         flick := Flickable {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height - main.foot-h;
             content-width: self.width;
             content-height: Math.max(self.height, body.preferred-height);
             interactive: body.preferred-height > self.height;
@@ -2047,28 +2057,51 @@ component WideHome inherits Rectangle {
                     forgotten(path) => { root.forget-recent(path); }
                     menu(path, missing, at-x, at-y) => { root.menu(path, missing, at-x, at-y); }
                 }
-
-                if !root.own-side: Rectangle { height: 26px; }
-                if !root.own-side: HorizontalLayout {
-                    alignment: start;
-                    spacing: 4px;
-                    for item in Links.desk: SideLink {
-                        width: 172px;
-                        item: item;
-                        clicked => { root.link(item.name); }
-                    }
-                }
             }
         }
 
         if flick.interactive: ThinScrollbar {
             x: parent.width - self.width - 3px;
             y: 0;
-            height: parent.height;
-            viewport: parent.height;
+            height: flick.height;
+            viewport: flick.height;
             content: flick.content-height;
             offset: -flick.content-y;
             scrolled(to) => { flick.content-y = -to; }
+        }
+
+        if !root.own-side: Rectangle {
+            x: 0;
+            y: parent.height - main.foot-h;
+            width: parent.width;
+            height: main.foot-h;
+            background: Theme.launch-panel;
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Theme.line;
+            }
+            HorizontalLayout {
+                padding-left: root.inset - 10px;
+                padding-right: root.inset;
+                spacing: 2px;
+                for item in Links.desk: VerticalLayout {
+                    horizontal-stretch: 0;
+                    alignment: center;
+                    SideLink {
+                        hug: true;
+                        item: item;
+                        clicked => { root.link(item.name); }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if main.width >= 860px: Text {
+                    text: "Meatika " + root.version;
+                    color: Theme.fg-dim;
+                    font-size: Theme.fs;
+                    vertical-alignment: center;
+                }
+            }
         }
     }
 }
@@ -2274,6 +2307,9 @@ export component StartScreen inherits Rectangle {
     /// CapCut has drafts on this machine.
     in property <bool> capcut;
 
+    /// The folder of the project open behind this page, if one is.
+    in property <string> open-path;
+
     /// Put up the sheet a new project is described on.
     callback compose();
     /// Open a project that already exists, picked from disk.
@@ -2296,7 +2332,7 @@ export component StartScreen inherits Rectangle {
     clip: true;
 
     function show-menu(path: string, missing: bool, at-x: length, at-y: length) {
-        menu.show(path, missing, false, at-x, at-y);
+        menu.show(path, missing, root.open-path != "" && path == root.open-path, at-x, at-y);
     }
 
     if !root.narrow: WideHome {

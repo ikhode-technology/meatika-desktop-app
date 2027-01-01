@@ -804,6 +804,14 @@ pub fn pick_files(title: &str, filter: Option<(&str, &[&str])>) -> Option<Vec<Pa
     dialog.pick_files()
 }
 
+/// Asks for files of any kind, starting in `folder`.
+pub fn pick_files_in(title: &str, folder: &std::path::Path) -> Option<Vec<PathBuf>> {
+    rfd::FileDialog::new()
+        .set_title(title)
+        .set_directory(folder)
+        .pick_files()
+}
+
 /// Shows a written file in the platform's file manager.
 pub fn reveal(path: &str) -> Result<(), String> {
     opener::reveal(path).map_err(|error| error.to_string())

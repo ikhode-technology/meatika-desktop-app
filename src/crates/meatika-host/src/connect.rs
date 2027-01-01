@@ -87,6 +87,68 @@ impl AiApp {
     }
 }
 
+/// How an AI app stands with Meatika on this computer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Standing {
+    /// The app is not on this computer.
+    Missing,
+    /// It is, and does not know of Meatika.
+    Ready,
+    /// It lists Meatika, but a program that is no longer this one: an
+    /// older copy, or one that was moved.
+    Stale,
+    /// It lists this Meatika.
+    Connected,
+}
+
+impl AiApp {
+    /// Where the app is had from.
+    pub fn site(self) -> &'static str {
+        match self {
+            AiApp::ClaudeDesktop => "https://claude.com/download",
+            AiApp::ClaudeCode => "https://claude.com/product/claude-code",
+            AiApp::Codex => "https://openai.com/codex/",
+            AiApp::Cursor => "https://cursor.com/download",
+            AiApp::Gemini => "https://geminicli.com/",
+            AiApp::VsCode => "https://code.visualstudio.com/download",
+            AiApp::Windsurf => "https://windsurf.com/download",
+        }
+    }
+
+    /// Whether the app is on this computer: its program among the commands,
+    /// or a folder it made for itself. The file Meatika writes to, which it
+    /// makes when there is none, says nothing by itself.
+    pub fn is_installed(self, home: &Path, config: &Path) -> bool {
+        let (commands, folders): (&[&str], Vec<PathBuf>) = match self {
+            AiApp::ClaudeDesktop => (&["claude-desktop"], vec![config.join("Claude")]),
+            AiApp::ClaudeCode => (&["claude"], vec![home.join(".claude")]),
+            AiApp::Codex => (&["codex"], vec![home.join(".codex")]),
+            AiApp::Cursor => (&["cursor"], vec![config.join("Cursor"), home.join(".cursor")]),
+            AiApp::Gemini => (&["gemini"], vec![home.join(".gemini")]),
+            AiApp::VsCode => (&["code"], vec![config.join("Code").join("User")]),
+            AiApp::Windsurf => (&["windsurf"], vec![config.join("Windsurf")]),
+        };
+        let ours = self.file(home, config);
+        commands.iter().any(|name| crate::tunnel::on_path(name).is_some())
+            || folders.iter().any(|folder| {
+                std::fs::read_dir(folder)
+                    .is_ok_and(|entries| entries.flatten().any(|entry| entry.path() != ours))
+            })
+    }
+}
+
+/// How `app` stands with `program`, this Meatika.
+pub fn standing(app: AiApp, home: &Path, config: &Path, program: &Path) -> Standing {
+    if !app.is_installed(home, config) {
+        return Standing::Missing;
+    }
+    match listed(app, home, config) {
+        None => Standing::Ready,
+        Some(command) if Path::new(&command) == program => Standing::Connected,
+        Some(_) => Standing::Stale,
+    }
+}
+
 /// Where the apps keep their files on this computer: the home folder and
 /// the system's settings folder.
 pub fn places() -> Option<(PathBuf, PathBuf)> {
@@ -125,17 +187,71 @@ fn entry(app: AiApp, program: &Path) -> Value {
 
 /// Whether `app` already lists Meatika.
 pub fn is_connected(app: AiApp, home: &Path, config: &Path) -> bool {
-    let file = app.file(home, config);
-    let Ok(text) = std::fs::read_to_string(&file) else {
-        return false;
-    };
+    listed(app, home, config).is_some()
+}
+
+/// The program `app` starts for Meatika, if it lists Meatika.
+fn listed(app: AiApp, home: &Path, config: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(app.file(home, config)).ok()?;
     if app == AiApp::Codex {
-        return text.lines().any(|line| line.trim() == format!("[mcp_servers.{NAME}]"));
+        let header = format!("[mcp_servers.{NAME}]");
+        let mut table = text.lines().map(str::trim).skip_while(|line| *line != header);
+        table.next()?;
+        return Some(
+            table
+                .take_while(|line| !line.starts_with('['))
+                .find_map(|line| {
+                    let value = line.strip_prefix("command")?.trim_start().strip_prefix('=')?;
+                    serde_json::from_str(value.trim()).ok()
+                })
+                .unwrap_or_default(),
+        );
     }
-    serde_json::from_str::<Value>(&text)
-        .ok()
-        .and_then(|value| value.get(app.key())?.get(NAME).cloned())
-        .is_some()
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let entry = value.get(app.key())?.get(NAME)?;
+    Some(
+        entry
+            .get("command")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+    )
+}
+
+/// Takes Meatika out of `app`'s file, the rest left as it was.
+pub fn disconnect(app: AiApp, home: &Path, config: &Path) -> Result<(), String> {
+    let file = app.file(home, config);
+    let text = std::fs::read_to_string(&file)
+        .map_err(|error| format!("could not read {}: {error}", file.display()))?;
+    let after = if app == AiApp::Codex {
+        without_codex(&text)
+    } else {
+        let mut root: Value = serde_json::from_str(&text).map_err(|error| {
+            format!(
+                "{} is not JSON Meatika can read ({error}); it was left as it is",
+                file.display()
+            )
+        })?;
+        if let Some(servers) = root.get_mut(app.key()).and_then(Value::as_object_mut) {
+            servers.remove(NAME);
+        }
+        let mut text = serde_json::to_string_pretty(&root)
+            .map_err(|error| format!("could not write the settings: {error}"))?;
+        text.push('\n');
+        text
+    };
+    replace(&file, &after)
+}
+
+/// `file` holding `text`, whole or as it was.
+fn replace(file: &Path, text: &str) -> Result<(), String> {
+    let staged = file.with_extension("meatika-new");
+    std::fs::write(&staged, text)
+        .and_then(|()| std::fs::rename(&staged, file))
+        .map_err(|error| {
+            let _ = std::fs::remove_file(&staged);
+            format!("could not write {}: {error}", file.display())
+        })
 }
 
 /// Lists Meatika in `app`'s file, starting `program`: the file it wrote.
@@ -182,19 +298,13 @@ pub fn connect(app: AiApp, home: &Path, config: &Path, program: &Path) -> Result
         std::fs::create_dir_all(folder)
             .map_err(|error| format!("could not create {}: {error}", folder.display()))?;
     }
-    let staged = file.with_extension("meatika-new");
-    std::fs::write(&staged, after)
-        .and_then(|()| std::fs::rename(&staged, &file))
-        .map_err(|error| {
-            let _ = std::fs::remove_file(&staged);
-            format!("could not write {}: {error}", file.display())
-        })?;
+    replace(&file, &after)?;
     Ok(file)
 }
 
-/// Codex's `config.toml` with Meatika's table in it: an old one replaced,
-/// every other line as it was.
-fn codex(text: &str, program: &Path) -> String {
+/// Codex's `config.toml` without Meatika's table, every other line as it
+/// was.
+fn without_codex(text: &str) -> String {
     let header = format!("[mcp_servers.{NAME}]");
     let mut out = String::new();
     let mut skipping = false;
@@ -208,6 +318,13 @@ fn codex(text: &str, program: &Path) -> String {
             out.push('\n');
         }
     }
+    out
+}
+
+/// Codex's `config.toml` with Meatika's table in it: an old one replaced.
+fn codex(text: &str, program: &Path) -> String {
+    let header = format!("[mcp_servers.{NAME}]");
+    let mut out = without_codex(text);
     if !out.is_empty() && !out.ends_with("\n\n") {
         out.push('\n');
     }
@@ -266,6 +383,37 @@ mod tests {
         assert_eq!(value["mcpServers"]["meatika"]["command"], "/opt/Meatika/meatika");
         assert_eq!(value["mcpServers"]["meatika"]["args"][0], "--mcp");
         assert!(is_connected(AiApp::ClaudeDesktop, &home, &config));
+    }
+
+    #[test]
+    fn an_app_stands_by_what_is_really_there() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let (home, config) = (scratch.path().join("home"), scratch.path().join("config"));
+        let (app, program) = (AiApp::Windsurf, Path::new("/opt/Meatika/meatika"));
+        // Written for an app that is not there: still not there.
+        connect(app, &home, &config, program).expect("written");
+        if crate::tunnel::on_path("windsurf").is_none() {
+            assert_eq!(standing(app, &home, &config, program), Standing::Missing);
+        }
+        std::fs::create_dir_all(config.join("Windsurf").join("User")).expect("folder");
+        assert_eq!(standing(app, &home, &config, program), Standing::Connected);
+        assert_eq!(standing(app, &home, &config, Path::new("/new/meatika")), Standing::Stale);
+        disconnect(app, &home, &config).expect("taken out");
+        assert_eq!(standing(app, &home, &config, program), Standing::Ready);
+
+        let codex = AiApp::Codex.file(&home, &config);
+        std::fs::create_dir_all(codex.parent().expect("folder")).expect("folder");
+        std::fs::write(&codex, "model = \"x\"\n\n[other]\na = 1\n").expect("written");
+        connect(AiApp::Codex, &home, &config, program).expect("connects");
+        assert_eq!(
+            listed(AiApp::Codex, &home, &config).as_deref(),
+            Some("/opt/Meatika/meatika")
+        );
+        disconnect(AiApp::Codex, &home, &config).expect("taken out");
+        assert_eq!(
+            std::fs::read_to_string(&codex).expect("read").trim_end(),
+            "model = \"x\"\n\n[other]\na = 1"
+        );
     }
 
     #[test]

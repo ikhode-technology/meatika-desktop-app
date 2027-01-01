@@ -109,7 +109,79 @@ component HeaderIconButton inherits Rectangle {
     }
 }
 
+/// Where the project open is kept and what it is called: "Videos / My trip".
+/// A press shows its folder.
+component ProjectPath inherits Rectangle {
+    in property <string> folder;
+    in property <string> name;
+    in property <string> path;
+    /// The folder is left out where the strip is short.
+    in property <bool> short;
+    callback clicked();
+
+    property <length> folder-w: root.short || root.folder == "" ? 0px : Math.min(folder-text.preferred-width, 130px);
+    property <length> name-w: Math.min(name-text.preferred-width, root.short ? 150px : 220px);
+
+    width: 27px + (self.folder-w > 0px ? self.folder-w + 15px : 0px) + self.name-w + 8px;
+    height: 24px;
+    border-radius: Theme.r-sm;
+    background: touch.has-hover ? Theme.field : Colors.transparent;
+    accessible-role: button;
+    accessible-label: root.path;
+    accessible-action-default => { root.clicked(); }
+
+    Icon {
+        x: 7px;
+        y: (parent.height - self.height) / 2;
+        glyph: Glyph.folder;
+        size: 13px;
+        tint: touch.has-hover ? Theme.fg : Theme.fg-muted;
+    }
+    folder-text := Text {
+        x: 27px;
+        width: root.folder-w;
+        height: parent.height;
+        visible: root.folder-w > 0px;
+        text: root.folder;
+        color: Theme.fg-muted;
+        font-size: Theme.fs;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.folder-w > 0px: Text {
+        x: 27px + root.folder-w + 5px;
+        height: parent.height;
+        text: "/";
+        color: Theme.fg-dim;
+        font-size: Theme.fs;
+        vertical-alignment: center;
+    }
+    name-text := Text {
+        x: 27px + (root.folder-w > 0px ? root.folder-w + 15px : 0px);
+        width: root.name-w;
+        height: parent.height;
+        text: root.name;
+        color: Theme.fg;
+        font-size: Theme.fs;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Tip {
+        text: root.path;
+        active: touch.has-hover;
+    }
+}
+
 export component TitleBar inherits Rectangle {
+    /// The project's folder in full, and the one it is in by name.
+    in property <string> project-path;
+    in property <string> project-folder;
+    callback project-pressed();
     in property <string> project-name: I18n.t("common.untitledProject");
     /// "saved", "saving…" — the little truth beside the name. Empty hides it.
     in property <string> status: I18n.t("common.saved");
@@ -246,6 +318,24 @@ export component TitleBar inherits Rectangle {
                 clicked => { root.nav-toggled(); }
             }
         }
+
+        if !root.minimal && !root.covered && root.project-path != "": VerticalLayout {
+            alignment: center;
+            ProjectPath {
+                folder: root.project-folder;
+                name: root.project-name;
+                path: root.project-path;
+                short: root.width < 1000px;
+                clicked => { root.project-pressed(); }
+            }
+        }
+        if !root.minimal && !root.covered && root.width >= 760px: Text {
+            text: root.status;
+            color: Theme.fg-dim;
+            font-size: Theme.fs-xs;
+            vertical-alignment: center;
+        }
+        if !root.minimal && !root.covered: Rectangle { width: 8px; }
 
         // Each label reports its own position rather than a fixed one: they
         // are sized from their text, so where "View" starts depends on how
@@ -445,36 +535,6 @@ export component TitleBar inherits Rectangle {
                 danger: true;
                 enabled: root.can-close;
                 clicked => { root.close(); }
-            }
-        }
-    }
-
-    // Centre: the project name, placed against the whole strip rather than
-    // laid out, so it stays centred in the window and not in whatever space
-    // the menus leave over.
-    centre := HorizontalLayout {
-        visible: !root.minimal;
-        x: (parent.width - self.preferred-width) / 2;
-        y: 0;
-        width: self.preferred-width;
-        height: parent.height;
-        spacing: 6px;
-
-        VerticalLayout {
-            alignment: center;
-            Text {
-                text: root.project-name;
-                color: Theme.fg-muted;
-                font-size: Theme.fs;
-            }
-        }
-
-        VerticalLayout {
-            alignment: center;
-            Text {
-                text: root.status;
-                color: Theme.fg-dim;
-                font-size: Theme.fs-xs;
             }
         }
     }

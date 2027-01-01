@@ -244,6 +244,7 @@ impl Studio {
         {
             if same_folder(&open, &info.path) {
                 log::debug!("project: {} is already open", info.name);
+                self.page = Page::Editor;
                 return Ok(());
             }
             self.save_and_release()
@@ -342,6 +343,7 @@ impl Studio {
                     crate::panes::timeline::TimelineMsg::Reset,
                 ));
                 self.on_start = false;
+                self.page = Page::Editor;
                 self.handle(crate::panes::Msg::Monitor(
                     crate::panes::monitor::MonitorMsg::Opened,
                 ));
@@ -613,7 +615,72 @@ impl Studio {
             .playback
             .set_clips(std::path::PathBuf::new(), Vec::new());
         self.on_start = true;
+        self.page = Page::Home;
         self.recents = projects::recents(&self.host.dirs.config);
+    }
+
+    /// Shows Home or the connectors over the project, which stays open:
+    /// stopped, and saved, so its card on Home is what it is now.
+    pub fn show_page(&mut self, page: Page) {
+        if self.page == Page::Editor && page != Page::Editor && !self.on_start {
+            self.flush_commit();
+            // A voiceover being recorded ends as its Stop would end it: its
+            // panel goes with the editor.
+            if self.voiceover.holds_take() {
+                self.handle(crate::panes::Msg::Voiceover(
+                    crate::panes::voiceover::VoiceoverMsg::ProjectClosing,
+                ));
+            }
+            self.pause();
+            self.preview_full = false;
+            if self.dirty {
+                self.save(false);
+            }
+            if let Some(session) = self.session.as_ref() {
+                self.lengths.remove(session.path());
+            }
+        }
+        if page == Page::Home {
+            self.recents = projects::recents(&self.host.dirs.config);
+        }
+        self.page = page;
+    }
+
+    /// The project last worked on, of those still there.
+    pub fn last_project(&self) -> Option<String> {
+        self.recents
+            .iter()
+            .find(|recent| recent.present)
+            .map(|recent| recent.info.path.clone())
+    }
+
+    /// The editor: with the project open, or the one last open, or a new one
+    /// where there has been none.
+    pub fn show_editor(&mut self) {
+        if self.session.is_some() {
+            self.page = Page::Editor;
+            return;
+        }
+        self.recents = projects::recents(&self.host.dirs.config);
+        self.handle(crate::panes::Msg::Start(match self.last_project() {
+            Some(path) => crate::panes::start::StartMsg::OpenRecent(path),
+            None => crate::panes::start::StartMsg::Compose,
+        }));
+    }
+
+    /// Files brought in from outside the editor: into the project open, or
+    /// into a new one.
+    pub fn bring_in(&mut self, paths: Vec<std::path::PathBuf>) {
+        if self.session.is_some() {
+            self.page = Page::Editor;
+            self.handle(crate::panes::Msg::Media(
+                crate::panes::media_bin::MediaMsg::Import(paths),
+            ));
+        } else {
+            self.handle(crate::panes::Msg::Start(
+                crate::panes::start::StartMsg::Dropped(paths),
+            ));
+        }
     }
 
     /// Posters, and the running time, for the recents not yet looked at,
@@ -668,6 +735,11 @@ impl Studio {
                 let mut pane = std::mem::take(&mut self.settings);
                 pane.update(msg, self);
                 self.settings = pane;
+            }
+            crate::panes::Msg::Connectors(msg) => {
+                let mut pane = std::mem::take(&mut self.connectors);
+                pane.update(msg, self);
+                self.connectors = pane;
             }
             crate::panes::Msg::Captions(msg) => {
                 let mut pane = std::mem::take(&mut self.captions);

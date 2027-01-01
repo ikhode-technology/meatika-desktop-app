@@ -96,8 +96,8 @@ import { FontSearch } from "inspector/font-picker.slint";
 import { WordsInPlace } from "primitives/words-editor.slint";
 import { CaptionCardFrame, CaptionList, CaptionRowData, CaptionStyleCard, CaptionStyles } from "dialogs/captions.slint";
 import { CaptionHighlight } from "inspector/caption-panel.slint";
-import { MainNav, NavProject } from "nav.slint";
-import { AgentPage, AiAgent } from "agent-page.slint";
+import { MainNav, WindowPage } from "nav.slint";
+import { ConnectorsPage, Connectors } from "connectors-page.slint";
 import { Transcript, TranscriptBlock, TranscriptWord } from "workspace/transcript-page.slint";
 import { Meters } from "timeline/vu-meter.slint";
 import { MotionPose, MotionTile, MotionTiles } from "inspector/motion-picker.slint";
@@ -163,8 +163,8 @@ export {
     CaptionStyles,
     WordsInPlace,
     CaptionHighlight,
-    AiAgent,
-    NavProject,
+    Connectors,
+    WindowPage,
     Transcript,
     TranscriptBlock,
     TranscriptWord,
@@ -268,12 +268,12 @@ export component App inherits Window {
     // until a press lands on a pane's floor. Each of those teardowns hands
     // the focus back here on the way out.
     changed on-start => {
-        // A project just opened, or closed, is what there is to see.
-        AiAgent.shown = false;
         if (!root.on-start) {
             keys.focus();
         }
     }
+    // A page over the editor takes the keys from whatever field had them.
+    changed page => { keys.focus(); }
     property <bool> sheet-open: root.export.open || root.settings.open
         || root.project-sheet.open || root.captions.open || Speech.data.open
         || root.start.composing || root.new-voice.open || root.account.open;
@@ -289,7 +289,7 @@ export component App inherits Window {
     changed preview-full-shown => {
         keys.focus();
     }
-    property <bool> preview-full-shown: Editor.preview-full && !root.on-start;
+    property <bool> preview-full-shown: Editor.preview-full && root.editing;
 
     // The editor's own state and actions live on the Editor global rather
     // than here — see editor.slint. What is left on the window is the window:
@@ -302,6 +302,13 @@ export component App inherits Window {
     // the workspace, when it does arrive, arrives with every callback already
     // bound rather than during the window's own construction.
     in property <bool> on-start: true;
+    /// What the window shows: Home, the connectors, or the editor.
+    in property <WindowPage> page: WindowPage.home;
+    /// The editor is what there is to see and to press keys for.
+    out property <bool> editing: !root.on-start && root.page == WindowPage.editor;
+    /// The open project's folder, and the one it is in by name.
+    in property <string> project-path;
+    in property <string> project-folder;
     in property <StartData> start;
     in property <[ChipOption]> start-aspects;
     in property <[ChipOption]> start-sizes;
@@ -338,7 +345,6 @@ export component App inherits Window {
     callback start-dismiss-error();
     /// The main navigation: every project, newest first, and whether it is
     /// open or folded to its rail, as the person left it.
-    in property <[NavProject]> nav-projects;
     in-out property <bool> nav-wanted: true;
     callback nav-toggled(open: bool);
     /// Every panel back where the editor first opens with it.
@@ -352,7 +358,7 @@ export component App inherits Window {
     property <bool> has-nav: root.width >= 860px;
     /// Folded by itself where it would take the panels' room.
     property <bool> nav-open: root.nav-wanted
-        && (root.on-start || root.width - 232px >= 860px);
+        && (!root.editing || root.width - 232px >= 860px);
     /// How many projects the recents list holds, before the search: the
     /// grid's search and sort come up past a page of them.
     in property <int> recents-total;
@@ -468,8 +474,6 @@ export component App inherits Window {
     callback settings-download-source-changed(index: int);
     callback settings-download-base-edited(text: string);
     callback settings-server-enabled-changed(on: bool);
-    callback settings-connect-ai(index: int);
-    callback settings-copy-ai-setup();
     callback settings-server-host-edited(text: string);
     callback settings-server-port-edited(port: int);
     callback settings-server-token-edited(text: string);
@@ -641,25 +645,25 @@ export component App inherits Window {
         // the key, the menu row's label and the dispatch all follow it.
         KeyBinding {
             keys: @keys(F10);
-            enabled: !root.on-start && !root.macos;
+            enabled: root.editing && !root.macos;
             activated => { root.open-menu-from-keys(0); }
         }
 
         KeyBinding {
             keys: @keys(Alt + F);
-            enabled: !root.on-start && !root.macos;
+            enabled: root.editing && !root.macos;
             activated => { root.open-menu-from-keys(0); }
         }
 
         KeyBinding {
             keys: @keys(Alt + E);
-            enabled: !root.on-start && !root.macos;
+            enabled: root.editing && !root.macos;
             activated => { root.open-menu-from-keys(1); }
         }
 
         KeyBinding {
             keys: @keys(Alt + V);
-            enabled: !root.on-start && !root.macos;
+            enabled: root.editing && !root.macos;
             activated => { root.open-menu-from-keys(2); }
         }
         // Open and leaving work from the launch screen too: it opens
@@ -673,7 +677,7 @@ export component App inherits Window {
         // the system's, and arrives as the window's close request.
         KeyBinding {
             keys: @keys(Control + W);
-            enabled: root.macos || !root.on-start;
+            enabled: root.macos || root.editing;
             activated => {
                 root.app-menu-selected(root.macos ? "close-window" : "close-project");
             }
@@ -757,7 +761,7 @@ export component App inherits Window {
                 }
                 // The full-screen preview, under everything that can be put
                 // up over it: Escape gives the window back to the panels.
-                if (event.text == Key.Escape && Editor.preview-full && !root.on-start) {
+                if (event.text == Key.Escape && Editor.preview-full && root.editing) {
                     root.app-menu-selected("preview-full");
                     return accept;
                 }
@@ -768,13 +772,13 @@ export component App inherits Window {
             // leaves the app.
             if (event.text == Key.Back) {
                 if (!root.on-start) {
-                    root.app-menu-selected("close-project");
+                    root.app-menu-selected(root.editing ? "close-project" : "editor");
                     return accept;
                 }
                 return reject;
             }
             if (Editor.key-chord(event.text, event.modifiers.shift, event.modifiers.alt,
-                    event.modifiers.control, event.modifiers.meta, root.on-start)) {
+                    event.modifiers.control, event.modifiers.meta, !root.editing)) {
                 return accept;
             }
             return reject;
@@ -806,11 +810,14 @@ export component App inherits Window {
 
             // No strip under the full-screen preview, which has the window
             // to itself; Escape, its own button and its chord give it back.
-            if !(Editor.preview-full && !root.on-start): TitleBar {
+            if !(Editor.preview-full && root.editing): TitleBar {
                 macos: root.macos;
-                minimal: root.on-start;
-                deep: root.on-start;
+                minimal: !root.editing;
+                deep: !root.editing;
                 project-name: root.project-name;
+                project-path: root.project-path;
+                project-folder: root.project-folder;
+                project-pressed => { root.start-project-action(root.project-path, "reveal"); }
                 status: root.project-status;
 
                 // Gate on the popup: click-outside / Escape close it without
@@ -868,30 +875,14 @@ export component App inherits Window {
             HorizontalLayout {
                 vertical-stretch: 1;
 
-                if root.has-nav && !(Editor.preview-full && !root.on-start): MainNav {
+                if root.has-nav && !(Editor.preview-full && root.editing): MainNav {
                     open: root.nav-open;
-                    on-start: root.on-start;
-                    agent: AiAgent.shown;
-                    projects: root.nav-projects;
+                    page: root.on-start && root.page == WindowPage.editor ? WindowPage.home : root.page;
                     signed-in: root.signed-in;
                     avatar: root.account-avatar;
                     account-name: root.account-name;
                     tokens: root.account-tokens;
-                    go(action) => {
-                        // A second press gives the project back.
-                        if (action == "agent" && AiAgent.shown && !root.on-start) {
-                            AiAgent.shown = false;
-                        } else {
-                            root.app-menu-selected(action);
-                        }
-                    }
-                    open-project(path) => {
-                        AiAgent.shown = false;
-                        root.start-open-recent(path);
-                    }
-                    project-menu(project, at-x, at-y) => {
-                        navmenu.show(project.path, project.missing, project.current && !root.on-start, at-x, at-y);
-                    }
+                    go(action) => { root.app-menu-selected(action); }
                     account(at-x, at-y) => {
                         if (root.signed-in) {
                             // Over its row, as the menu turns back up near
@@ -910,7 +901,8 @@ export component App inherits Window {
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
 
-                    if root.on-start: StartScreen {
+                    if !root.editing && root.page != WindowPage.connectors: StartScreen {
+                        open-path: root.project-path;
                         own-side: !root.has-nav;
                         recents: root.recents;
                         recents-total: root.recents-total;
@@ -936,11 +928,14 @@ export component App inherits Window {
                     // nothing is passed to it: it is a box with four seats in it, and
                     // the views inside those seats reach the state directly. See
                     // editor.slint.
-                    if !root.on-start: Workspace { }
+                    // Kept while another page is up, so the project is as it was
+                    // when it is come back to.
+                    if !root.on-start: Workspace { visible: root.editing; }
 
-                    // Over whichever is up, which stays as it was: a
-                    // project open is still open under it.
-                    if AiAgent.shown && !Editor.preview-full: AgentPage { }
+                    if root.page == WindowPage.connectors: ConnectorsPage {
+                        own-back: !root.has-nav;
+                        back => { root.app-menu-selected(root.on-start ? "home" : "editor"); }
+                    }
                 }
             }
         }
@@ -949,7 +944,7 @@ export component App inherits Window {
     // The voiceover panel floats over the editor and under every sheet:
     // it has no scrim, so the work beside it carries on, and a sheet put up
     // while it is open - Export, Settings - covers it like the rest.
-    if !root.on-start: VoiceoverPanel {
+    if root.editing: VoiceoverPanel {
         x: 0;
         y: 0;
         width: root.width;
@@ -989,6 +984,7 @@ export component App inherits Window {
         width: root.width;
         height: root.height;
         z: root.sheets-fill ? 1 : 0;
+        visible: root.editing;
 
         CaptionsDialog {
             fill: root.sheets-fill;
@@ -1152,8 +1148,10 @@ export component App inherits Window {
         download-source-changed(index) => { root.settings-download-source-changed(index); }
         download-base-edited(text) => { root.settings-download-base-edited(text); }
         server-enabled-changed(on) => { root.settings-server-enabled-changed(on); }
-        connect-ai(index) => { root.settings-connect-ai(index); }
-        copy-ai-setup => { root.settings-copy-ai-setup(); }
+        open-connectors => {
+            root.settings-closed();
+            root.app-menu-selected("connectors");
+        }
         server-host-edited(text) => { root.settings-server-host-edited(text); }
         server-port-edited(port) => { root.settings-server-port-edited(port); }
         server-token-edited(text) => { root.settings-server-token-edited(text); }
@@ -1424,15 +1422,6 @@ export component App inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
-    }
-
-    // A project's menu, from its row in the navigation.
-    navmenu := ProjectMenu {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.height;
-        action(path, id) => { root.start-project-action(path, id); }
     }
 
     // Above the dialogs as well as the workspace. A PopupWindow is its own

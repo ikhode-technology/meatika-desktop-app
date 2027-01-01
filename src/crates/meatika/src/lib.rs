@@ -358,10 +358,9 @@ fn files_dropped(paths: Vec<std::path::PathBuf>) {
             // A subtitle file dropped in becomes captions, as
             // ChatCut's "Import as Captions" makes it.
             let subtitles = all_subtitles(&paths);
-            if studio.on_start {
-                // On the launch screen there is no project to
-                // import into: a dropped project opens, and media
-                // starts one.
+            if studio.on_start || studio.page == studio::Page::Home {
+                // On Home there is no project to import into: a
+                // dropped project opens, and media starts one.
                 studio.handle(Msg::Start(StartMsg::Dropped(paths)));
             } else if subtitles {
                 for path in paths {
@@ -763,7 +762,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         editor.set_seats(ModelRc::from(models.seats.clone()));
         editor.set_dividers(ModelRc::from(models.dividers.clone()));
         app.set_recents(ModelRc::from(models.recents.clone()));
-        app.set_nav_projects(ModelRc::from(models.nav_projects.clone()));
         editor.set_style_presets(ModelRc::from(models.style_presets.clone()));
         editor.set_language_presets(ModelRc::from(models.language_presets.clone()));
         editor.set_font_families(ModelRc::from(models.font_families.clone()));
@@ -1162,7 +1160,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         Shell::with(|shell, app| {
             shell.studio.borrow_mut().reset_layout();
             app.set_nav_wanted(false);
-            app.global::<crate::ui::AiAgent>().set_shown(false);
             shell.studio.borrow().publish(&app, &shell.models);
         });
     });
@@ -1887,12 +1884,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             }));
             page.on_cut_gap(on_window!(|state, block: i32| {
                 state.handle(Msg::Captions(M::Transcript(T::CutGap(block))));
-            }));
-            page.on_pauses(on_window!(|state, over: f32, to: f32| {
-                state.handle(Msg::Captions(M::Transcript(T::Pauses {
-                    over: f64::from(over),
-                    to: f64::from(to),
-                })));
             }));
             page.on_correct(on_window!(|state, text: SharedString| {
                 state.handle(Msg::Captions(M::Transcript(T::Correct(text.to_string()))));
@@ -2978,20 +2969,33 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         )));
     }));
     {
-        let agent = app.global::<crate::ui::AiAgent>();
-        agent.on_let_in(on_window!(|state| {
+        use crate::panes::connectors::ConnectorsMsg;
+        let page = app.global::<crate::ui::Connectors>();
+        page.on_let_in(on_window!(|state| {
             state.handle(Msg::Settings(SettingsMsg::LetAiIn));
         }));
-        agent.on_connect(on_window!(|state, index: i32| {
-            state.handle(Msg::Settings(crate::panes::settings::SettingsMsg::ConnectAi(index)));
+        page.on_app_pressed(on_window!(|state, index: i32| {
+            state.handle(Msg::Connectors(ConnectorsMsg::App(index)));
+        }));
+        page.on_app_disconnect(on_window!(|state, index: i32| {
+            state.handle(Msg::Connectors(ConnectorsMsg::Disconnect(index)));
+        }));
+        page.on_link_on(on_window!(|state| {
+            state.handle(Msg::Connectors(ConnectorsMsg::LinkOn));
+        }));
+        page.on_link_off(on_window!(|state| {
+            state.handle(Msg::Connectors(ConnectorsMsg::LinkOff));
+        }));
+        page.on_drive_pressed(on_window!(|state, index: i32| {
+            state.handle(Msg::Connectors(ConnectorsMsg::Drive(index)));
+        }));
+        page.on_site(on_window!(|state, name: SharedString| {
+            state.handle(Msg::Connectors(ConnectorsMsg::Site(name.to_string())));
+        }));
+        page.on_look(on_window!(|state| {
+            state.handle(Msg::Connectors(ConnectorsMsg::Look));
         }));
     }
-    app.on_settings_connect_ai(on_window!(|state, index: i32| {
-        state.handle(Msg::Settings(crate::panes::settings::SettingsMsg::ConnectAi(index)));
-    }));
-    app.on_settings_copy_ai_setup(on_window!(|state| {
-        state.handle(Msg::Settings(crate::panes::settings::SettingsMsg::CopyAiSetup));
-    }));
     app.on_settings_server_enabled_changed(on_window!(|state, on: bool| {
         state.handle(Msg::Settings(SettingsMsg::ServerEnabledChanged(on)));
     }));
@@ -3270,21 +3274,12 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         "import-srt" => state.handle(Msg::Captions(CaptionsMsg::ImportSrt)),
                         "export-srt" => state.handle(Msg::Captions(CaptionsMsg::ExportSrt)),
                         "template" => state.save_template(),
-                        "ai" | "agent" => {
-                            app.global::<crate::ui::AiAgent>().set_shown(true);
-                        }
-                        // The main navigation's Home. Leaving a project
-                        // saves it, as Close project does.
-                        "home" => {
-                            let left = state.on_start || state.close_project().is_ok();
-                            if left {
-                                app.global::<crate::ui::AiAgent>().set_shown(false);
-                            }
-                        }
-                        "new-project" => {
-                            app.global::<crate::ui::AiAgent>().set_shown(false);
-                            state.handle(Msg::Start(StartMsg::Compose));
-                        }
+                        "ai" | "connectors" => state.show_page(studio::Page::Connectors),
+                        // The main navigation's Home: the project stays
+                        // open behind it, its undo kept, until another
+                        // one is opened.
+                        "home" => state.show_page(studio::Page::Home),
+                        "editor" => state.show_editor(),
                         "speech" => state.handle(Msg::Speech(SpeechMsg::Open)),
                         "clear-cache" => state.clear_project_cache(),
                         "settings" => state.handle(Msg::Settings(SettingsMsg::Open)),
@@ -3845,6 +3840,9 @@ fn stop_exports() {
     let mut held = None;
     Shell::with(|shell, _| {
         let mut studio = shell.studio.borrow_mut();
+        // The link for an AI on the web is of no use without the window,
+        // and its program would outlive it.
+        studio.connectors.close();
         held = Some((studio.host.exporter.clone(), studio.host.server.take()));
     });
     let Some((exporter, server)) = held else {

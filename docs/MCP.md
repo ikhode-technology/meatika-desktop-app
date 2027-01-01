@@ -35,6 +35,15 @@ claude mcp add meatika -- /Applications/Meatika.app/Contents/MacOS/meatika --mcp
 
 On Windows, write the path with doubled backslashes in JSON: `"C:\\Program Files\\Meatika\\meatika.exe"`.
 
+## Claude on the web, by a link
+
+Claude on the web and Claude Desktop's custom connectors reach a server from Anthropic's side, so they need an address on the internet rather than a program to start. **Connectors › Create link** in Meatika makes one: a server on this computer's loopback (`meatika-mcp/src/http.rs`) and a Cloudflare quick tunnel to it (`meatika-host/src/tunnel.rs`), which needs no account. Copy the link, then add it in Claude under **Settings › Connectors › Add custom connector**.
+
+- The link edits the project open in the window, and each change can be undone there.
+- Its last part is a secret, and is what lets a caller in: anyone with the link can edit the project.
+- It is off until asked for, works while Meatika is open, and is a new one each time it is turned on.
+- `cloudflared` is used from the `PATH` where it is installed. Otherwise one pinned release is downloaded once and checked against its SHA-256 digest.
+
 ## How it reaches Meatika
 
 `meatika --mcp` works one of two ways, and the `meatika_version` tool says which (`mcp.mode`):

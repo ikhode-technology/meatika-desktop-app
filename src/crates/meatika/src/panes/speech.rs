@@ -469,8 +469,6 @@ pub struct SpeechPane {
     /// Each saved voice's picture, read once, by its id: the rows are
     /// published on every frame of playback.
     pictures: std::cell::RefCell<std::collections::HashMap<String, slint::Image>>,
-    /// Captions of the words are laid down with the speech.
-    pub captioned: bool,
     /// The running read's words, for its captions.
     said: String,
     /// The voice row whose recording is being fetched or read, by its card.
@@ -666,7 +664,6 @@ impl SpeechPane {
                 let installed = installed(&studio.settings.voices);
                 let model = installed.iter().position(|model| model.active).unwrap_or(0);
                 let language = self.language.take();
-                let captioned = self.captioned;
                 let family = installed
                     .get(model)
                     .map(|model| family_of(&model.id))
@@ -682,7 +679,6 @@ impl SpeechPane {
                     use_sample: false,
                     sample: 0,
                     reference_start: 0.0,
-                    captioned,
                     speakers: std::mem::take(&mut self.speakers),
                     timings: std::mem::take(&mut self.timings),
                     saved: std::mem::take(&mut self.saved),
@@ -862,7 +858,10 @@ impl SpeechPane {
                 }
             }
             SpeechMsg::ClearStyle => self.style = None,
-            SpeechMsg::CaptionedChanged(on) => self.captioned = on,
+            SpeechMsg::CaptionedChanged(on) => {
+                studio.prefs.speech_captions = Some(on);
+                studio.prefs.save(&studio.host.dirs);
+            }
             SpeechMsg::Close => self.open = false,
             SpeechMsg::TextEdited(text) => self.text = text,
             // The row past the named voices is "Clone from a sample…":
@@ -1039,7 +1038,7 @@ impl SpeechPane {
         let start = after_speech(&speech_spans(studio), self.landing, seconds);
         let style = self.style.and_then(|row| STYLES.get(row));
         let words = std::mem::take(&mut self.said);
-        let captioned = self.captioned;
+        let captioned = studio.prefs.speech_captions.unwrap_or(true);
         // The next line goes at the playhead, not at this title again.
         self.clip = None;
         studio.as_one_step(|studio, step| {
@@ -1797,7 +1796,7 @@ impl SpeechPane {
             ready: !installed(&studio.settings.voices).is_empty(),
             estimate: self.estimate(studio).into(),
             message: self.message.as_str().into(),
-            captioned: self.captioned,
+            captioned: studio.prefs.speech_captions.unwrap_or(true),
             own_count: self
                 .speaker_mine_rows(studio)
                 .iter()
