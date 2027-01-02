@@ -2,9 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Meatika contributors
 
 // The transcript: what is said on one track, as text. Words chosen here
-// and deleted are cut out of the video on every track at once; a silence
-// is a box with a bin of its own. Click a word and the playhead goes to
-// it. Words chosen have a bar by them, to edit, copy or delete them, and
+// and deleted are cut out of the video on every track at once. It reads as
+// a page does: nothing stands between the words, and the silences are
+// taken out together, from the page's menu. Click a word and the playhead
+// goes to it. Words chosen have a bar by them, to edit, copy or delete them, and
 // a double-click on a word edits it at once.
 
 import { I18n } from "../i18n.slint";
@@ -24,13 +25,9 @@ export struct TranscriptWord {
     end: float,
 }
 
-/// A run of words, or a silence.
+/// The words of one paragraph.
 export struct TranscriptBlock {
-    gap: bool,
-    label: string,
     words: [TranscriptWord],
-    /// The word after it, for a silence.
-    next: int,
 }
 
 export global Transcript {
@@ -80,7 +77,9 @@ export global Transcript {
     callback select-all();
     callback seek(index: int);
     callback cut();
-    callback cut-gap(block: int);
+    /// How many silences there are between the words, and all of them out.
+    in property <int> silences;
+    callback cut-silences();
     /// The words chosen written this way.
     callback correct(text: string);
     callback view-changed(view: int);
@@ -160,45 +159,6 @@ export component Card inherits Rectangle {
     border-width: 1px;
     border-color: Theme.line-strong;
     border-radius: Theme.r;
-}
-
-/// A silence: a small mark at the right of the text with how long it is,
-/// and a press on it cuts it out.
-component GapBox inherits Rectangle {
-    in property <string> label;
-    /// Between words chosen, so it goes with them.
-    in property <bool> chosen;
-    callback closed();
-    height: 20px;
-    chip := Rectangle {
-        x: parent.width - self.width;
-        width: inside.preferred-width;
-        height: 20px;
-        border-radius: 10px;
-        background: hit.has-hover ? Theme.danger-soft : root.chosen ? Theme.accent-soft : Theme.field;
-        accessible-role: button;
-        accessible-label: I18n.t("transcript.closeGap");
-        accessible-action-default => { root.closed(); }
-        inside := HorizontalLayout {
-            padding-left: 8px;
-            padding-right: 7px;
-            spacing: 5px;
-            Text {
-                text: root.label;
-                color: hit.has-hover ? Theme.danger : Theme.fg-muted;
-                font-size: Theme.fs-sm;
-                vertical-alignment: center;
-            }
-            VerticalLayout {
-                alignment: center;
-                Icon { glyph: Glyph.trash; size: 11px; tint: hit.has-hover ? Theme.danger : Theme.fg-dim; }
-            }
-        }
-        hit := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.closed(); }
-        }
-    }
 }
 
 component Word inherits Rectangle {
@@ -614,21 +574,14 @@ export component TranscriptPage inherits Rectangle {
                     padding: 12px;
                     padding-top: 2px;
                     padding-right: 16px;
-                    spacing: 10px;
-                    for block[index] in Transcript.blocks: VerticalLayout {
-                        if block.gap: GapBox {
-                            label: block.label;
-                            chosen: Transcript.from >= 0 && Transcript.from < block.next && Transcript.to >= block.next;
-                            closed => { Transcript.cut-gap(index); }
-                        }
-                        if !block.gap: FlexboxLayout {
-                            flex-direction: row;
-                            flex-wrap: wrap;
-                            for word in block.words: Word {
-                                word: word;
-                                from-x: text.absolute-position.x;
-                                from-y: text.absolute-position.y;
-                            }
+                    spacing: 4px;
+                    for block in Transcript.blocks: FlexboxLayout {
+                        flex-direction: row;
+                        flex-wrap: wrap;
+                        for word in block.words: Word {
+                            word: word;
+                            from-x: text.absolute-position.x;
+                            from-y: text.absolute-position.y;
                         }
                     }
                 }

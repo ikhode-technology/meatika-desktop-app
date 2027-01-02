@@ -242,9 +242,8 @@ export component TitleBar inherits Rectangle {
     /// the menu to hang from.
     callback account-clicked(at-x: length);
     /// The main navigation is beside the work, with the account at its
-    /// foot: the strip has the mark that folds it, and no account.
+    /// foot: the strip has none.
     in property <bool> nav;
-    callback nav-toggled();
     /// A view was picked from the add-panel list.
     callback add-pane(kind: PaneKind);
     /// Every panel back where the editor first opens with it.
@@ -309,15 +308,6 @@ export component TitleBar inherits Rectangle {
         // No mark and no wordmark: the strip opens on the menus. A window
         // does not need to say whose it is on every frame, and the launch
         // screen's heading already carries the name where it means something.
-
-        if root.nav && !root.covered: VerticalLayout {
-            alignment: center;
-            padding-right: 4px;
-            fold := HeaderIconButton {
-                glyph: Glyph.side-panel;
-                clicked => { root.nav-toggled(); }
-            }
-        }
 
         if !root.minimal && !root.covered && root.project-path != "": VerticalLayout {
             alignment: center;

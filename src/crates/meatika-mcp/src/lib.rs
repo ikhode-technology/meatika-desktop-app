@@ -14,18 +14,18 @@
 //! ([`protocol`]), the choice of tools and what an agent is told about
 //! them ([`tools`]), a compact reading of a project for an agent's context
 //! ([`summary`]), and where requests go ([`backend`]): the window's own
-//! server when the Automation page has it on, or an API in this process
-//! when it does not.
+//! server when the Automation page has it on, opening the window if it has
+//! to, or an API in this process when it does not.
 
 pub mod backend;
-pub mod http;
+pub mod live;
 pub mod protocol;
 pub mod schema;
 pub mod summary;
 pub mod tools;
 
 pub use backend::{Backend, Headless, Mode, Window};
-pub use http::Http;
+pub use live::Live;
 
 /// Serves MCP on standard input and output until the client closes its
 /// end, through the backend `mode` picks. Logs to standard error, which

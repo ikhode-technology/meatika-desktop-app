@@ -21,6 +21,7 @@ use meatika_host::account::{self, Ending, Hub, Password, Person, Progress, SignI
 use crate::host::on_ui;
 use crate::i18n::{t, tf};
 use crate::panes::Msg;
+use crate::panes::connectors::ConnectorsMsg;
 use crate::studio::Studio;
 use crate::ui::{AccountPhase, AccountSheetData, AvatarData};
 
@@ -109,6 +110,7 @@ impl AccountPane {
                 // again for the balance, what is up stays up.
                 if matches!(msg, AccountMsg::Recall) {
                     self.person = studio.prefs.hub_person();
+                    studio.handle(Msg::Connectors(ConnectorsMsg::LinkTend));
                 } else if self.person.is_none() {
                     return;
                 }
@@ -294,6 +296,7 @@ impl AccountPane {
         }
         self.person = person;
         cloud_voices(studio);
+        studio.handle(Msg::Connectors(ConnectorsMsg::LinkTend));
     }
 
     /// The name of who is signed in; empty for nobody.

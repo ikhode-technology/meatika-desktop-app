@@ -2,26 +2,27 @@
 // SPDX-FileCopyrightText: 2026 Meatika contributors
 
 //! The Connectors page: the person's own AI let in to edit over MCP - an
-//! app on this computer by its setup file, Claude on the web by a link -
-//! and the services files come from and videos go to.
+//! app on this computer by its setup file, Claude on the web by meatika.dev's
+//! address and the person's account there - and the services files come from
+//! and videos go to.
 //!
 //! Nothing here is remembered as connected. An app is when its own setup
-//! names this Meatika; a drive is there when its folder is; the link says
-//! who asked for something through it, and when.
+//! names this Meatika; a drive is there when its folder is; the way to the
+//! web says how it stands, who asked for something through it, and when.
+//! Only that the person wants it on is remembered.
 
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use meatika_core::halt::Halt;
+use meatika_host::account::{self, Hub, Store};
 use meatika_host::connect::{self, AiApp, Standing};
-use meatika_host::tunnel::Tunnel;
-use meatika_mcp::Http;
+use meatika_host::relay::{self, Relay};
+use meatika_mcp::Live;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::i18n::{t, tf};
 use crate::panes::Msg;
+use crate::panes::account::AccountMsg;
 use crate::panes::settings::SettingsMsg;
 use crate::studio::{Page, Studio};
 use crate::ui::{AiAppData, AppStanding, LinkState};
@@ -36,12 +37,12 @@ pub enum ConnectorsMsg {
     App(i32),
     /// Meatika taken out of an app.
     Disconnect(i32),
-    /// The link made.
+    /// Claude on the web let in, signing in first where nobody is.
     LinkOn,
-    /// The link, or the making of it, ended.
+    /// Claude on the web kept out.
     LinkOff,
-    /// So much of the link's program has come.
-    LinkProgress(f32),
+    /// Who is signed in may have changed, or how the way to the web stands.
+    LinkTend,
     /// Files brought in from a drive, or its site opened.
     Drive(i32),
     /// A service's page, by name.
@@ -50,23 +51,13 @@ pub enum ConnectorsMsg {
     Look,
 }
 
-/// The link: an address on the internet, and the server behind it.
-struct Link {
-    /// Before the server: no request comes in to one that has gone.
-    tunnel: Tunnel,
-    http: Http,
-}
-
 /// The page's state.
 #[derive(Default)]
 pub struct ConnectorsPane {
     /// When the page was last looked up, and for which project.
     seen: std::cell::RefCell<Option<(Instant, String)>>,
-    link: Option<Link>,
-    /// Set to stop the link being made; there while it is.
-    making: Option<Arc<AtomicBool>>,
-    progress: f32,
-    error: String,
+    /// The way to the web, with the sign-in it was opened for.
+    link: Option<(Relay, String)>,
 }
 
 /// The mark an app goes by; see ui/brand-mark.slint.
@@ -189,20 +180,23 @@ impl ConnectorsPane {
                 }
                 self.look_again();
             }
-            ConnectorsMsg::LinkOn => self.make_link(studio),
-            ConnectorsMsg::LinkOff => {
-                log::info!("connectors: the link is off");
-                if let Some(making) = self.making.take() {
-                    making.store(true, Ordering::Relaxed);
-                }
-                self.error.clear();
-                // Ending the tunnel waits for its program to go: not on
-                // the window's thread.
-                if let Some(link) = self.link.take() {
-                    std::thread::spawn(move || drop(link));
+            ConnectorsMsg::LinkOn => {
+                studio.prefs.web_link = true;
+                studio.prefs.save(&studio.host.dirs);
+                // One the website stopped taking is opened with a new one.
+                self.link = None;
+                self.tend_link(studio);
+                if self.link.is_none() {
+                    // It goes on by itself once somebody is signed in.
+                    studio.handle(Msg::Account(AccountMsg::SignIn));
                 }
             }
-            ConnectorsMsg::LinkProgress(progress) => self.progress = progress,
+            ConnectorsMsg::LinkOff => {
+                studio.prefs.web_link = false;
+                studio.prefs.save(&studio.host.dirs);
+                self.tend_link(studio);
+            }
+            ConnectorsMsg::LinkTend => self.tend_link(studio),
             ConnectorsMsg::Drive(index) => {
                 let Some(at) = usize::try_from(index).ok().filter(|at| *at < DRIVE_SITES.len()) else {
                     return;
@@ -221,81 +215,58 @@ impl ConnectorsPane {
                     open(studio, address);
                 }
             }
-            ConnectorsMsg::Look => {
-                self.look_again();
-                if let Some(link) = &mut self.link
-                    && !link.tunnel.is_open()
-                {
-                    log::warn!("connectors: the link's tunnel ended by itself");
-                    self.link = None;
-                    self.error = t("link.lost");
-                }
-            }
+            ConnectorsMsg::Look => self.look_again(),
         }
     }
 
-    /// Starts the server on this computer and, off the window's thread, the
-    /// tunnel to it.
-    fn make_link(&mut self, studio: &mut Studio) {
-        if self.link.is_some() || self.making.is_some() {
+    /// The way to the web open while it is wanted and somebody is signed
+    /// in, and for whoever that is.
+    fn tend_link(&mut self, studio: &mut Studio) {
+        let token = studio
+            .prefs
+            .web_link
+            // Signed out here before the sign-in itself is forgotten.
+            .then(|| studio.prefs.hub_person())
+            .flatten()
+            .and_then(|_| account::token(&Store::system(&studio.host.dirs)));
+        if self.link.as_ref().map(|(_, token)| token) == token.as_ref() {
             return;
         }
-        self.error.clear();
-        self.progress = 0.0;
-        studio.handle(Msg::Settings(SettingsMsg::LetAiIn));
-        let http = match meatika_server::mint_token().and_then(|secret| Http::start(&secret)) {
-            Ok(http) => http,
-            Err(why) => {
-                self.error = why;
-                return;
-            }
+        if let Some(link) = self.link.take() {
+            log::info!("connectors: Claude on the web is off");
+            // Its goodbye is waited for: not on the window's thread.
+            std::thread::spawn(move || drop(link));
+        }
+        let Some(token) = token else {
+            return;
         };
-        log::info!("connectors: making the link");
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.making = Some(Arc::clone(&cancel));
-        let data = studio.host.dirs.data.clone();
-        std::thread::spawn(move || {
-            let mut told = 0.0_f32;
-            let made = Tunnel::open(&data, http.port(), &cancel, &mut |progress| {
-                if progress - told >= 0.01 || progress >= 1.0 {
-                    told = progress;
-                    crate::host::on_ui(move |studio, _, _| {
-                        studio.handle(Msg::Connectors(ConnectorsMsg::LinkProgress(progress)));
+        // What comes is done by the window's own server.
+        studio.handle(Msg::Settings(SettingsMsg::LetAiIn));
+        let mut live = Live::new();
+        let opened = meatika_server::mint_token().and_then(|device| {
+            Relay::open(
+                &Hub::new(),
+                &token,
+                &device,
+                move |message| live.answer(message),
+                || {
+                    crate::host::on_ui(|studio, _, _| {
+                        studio.handle(Msg::Connectors(ConnectorsMsg::Look));
                     });
-                }
-            });
-            crate::host::on_ui(move |studio, _, _| {
-                studio.connectors.landed(&cancel, http, made);
-            });
+                },
+            )
         });
-    }
-
-    /// The tunnel is open, or is not to be.
-    fn landed(&mut self, cancel: &Arc<AtomicBool>, http: Http, made: Result<Tunnel, Halt>) {
-        // Turned off since, or turned off and on again.
-        if !self.making.as_ref().is_some_and(|making| Arc::ptr_eq(making, cancel)) {
-            return;
-        }
-        self.making = None;
-        match made {
-            Ok(tunnel) => {
-                // Never the address itself: it lets its reader in.
-                log::info!("connectors: the link is on");
-                self.link = Some(Link { tunnel, http });
+        match opened {
+            Ok(relay) => {
+                log::info!("connectors: Claude on the web is on");
+                self.link = Some((relay, token));
             }
-            Err(Halt::Cancelled) => {}
-            Err(Halt::Failed(why)) => {
-                log::warn!("connectors: no link: {why}");
-                self.error = why;
-            }
+            Err(why) => studio.notify(&why, true),
         }
     }
 
-    /// The link ended, for the window that is closing.
+    /// The way to the web ended, for the window that is closing.
     pub fn close(&mut self) {
-        if let Some(making) = self.making.take() {
-            making.store(true, Ordering::Relaxed);
-        }
         self.link = None;
     }
 
@@ -304,9 +275,9 @@ impl ConnectorsPane {
         *self.seen.borrow_mut() = None;
     }
 
-    /// Who is using the link, in words, and whether someone is now.
-    fn status(&self) -> (String, bool) {
-        let Some(seen) = self.link.as_ref().and_then(|link| link.http.seen()) else {
+    /// Who is using the way to the web, in words, and whether someone is now.
+    fn status(relay: &Relay) -> (String, bool) {
+        let Some(seen) = relay.seen() else {
             return (t("link.waiting"), false);
         };
         let name = if seen.client.is_empty() { t("link.anAi") } else { seen.client };
@@ -324,20 +295,22 @@ impl ConnectorsPane {
             return;
         }
         let page = app.global::<crate::ui::Connectors>();
-        page.set_link(match (&self.link, &self.making) {
-            (Some(_), _) => LinkState::On,
-            (None, Some(_)) => LinkState::Starting,
-            (None, None) => LinkState::Off,
-        });
-        page.set_link_progress(self.progress);
-        page.set_link_error(self.error.as_str().into());
-        if let Some(Link { tunnel, http }) = &self.link {
-            page.set_link_address(format!("{}{}", tunnel.address(), http.path()).into());
-            page.set_link_local(format!("http://127.0.0.1:{}{}", http.port(), http.path()).into());
-            let (status, used) = self.status();
-            page.set_link_status(status.into());
-            page.set_link_used(used);
-        }
+        page.set_link_address(Hub::new().page("mcp/").into());
+        let (state, status, used) = match &self.link {
+            None => (LinkState::Off, String::new(), false),
+            Some((relay, _)) => match relay.standing() {
+                relay::Standing::Connecting => (LinkState::Starting, t("link.starting"), false),
+                relay::Standing::Lost => (LinkState::Starting, t("link.lost"), false),
+                relay::Standing::SignedOut => (LinkState::Off, t("link.signInAgain"), false),
+                relay::Standing::On => {
+                    let (status, used) = Self::status(relay);
+                    (LinkState::On, status, used)
+                }
+            },
+        };
+        page.set_link(state);
+        page.set_link_status(status.into());
+        page.set_link_used(used);
         let path = studio
             .session
             .as_ref()

@@ -142,8 +142,6 @@ impl Studio {
         let (wide, compact) = (crate::dock::default_dock(), crate::dock::compact_dock());
         (self.dock, self.dock_aside) = if self.compact { (compact, wide) } else { (wide, compact) };
         self.speech_from_dock();
-        self.prefs.nav_open = false;
-        self.prefs.save(&self.host.dirs);
         self.remember_layout_soon();
     }
 

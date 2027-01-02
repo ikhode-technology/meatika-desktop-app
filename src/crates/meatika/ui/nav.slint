@@ -3,7 +3,9 @@
 
 // The main navigation, down the window's leading edge on both screens:
 // Home with its projects, the connectors, the editor with the project last
-// open, and who is using the window. It folds to a rail of marks.
+// open, and who is using the window. Each is a mark with its name written
+// downwards under it, so the names are always there and the strip is never
+// wider than a button.
 
 import { I18n } from "i18n.slint";
 import { Theme } from "theme/theme.slint";
@@ -14,15 +16,38 @@ import { Tip } from "primitives/tooltip.slint";
 /// What the window shows. A project open stays open under the other two.
 export enum WindowPage { home, connectors, editor }
 
+/// A name written downwards.
+component Downwards inherits Rectangle {
+    in property <string> text;
+    in property <color> ink;
+    in property <length> most: 1000px;
+    width: 20px;
+    height: Math.min(said.preferred-width, root.most);
+    said := Text {
+        // Turned about its middle, which is the box's.
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.height;
+        height: 20px;
+        transform-rotation: 90deg;
+        text: root.text;
+        color: root.ink;
+        font-size: Theme.fs-lg;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
 component NavItem inherits Rectangle {
     in property <Glyph> glyph;
     in property <string> text;
     in property <bool> current;
-    /// The rail: the mark alone, its word in a tip.
-    in property <bool> bare;
     callback clicked();
+    property <color> ink: root.current || hit.has-hover ? Theme.fg : Theme.fg-muted;
 
-    height: 32px;
+    height: name.height + 46px;
     border-radius: Theme.r;
     background: root.current ? Theme.field : hit.has-hover ? Theme.field-hover : transparent;
     accessible-role: button;
@@ -30,35 +55,25 @@ component NavItem inherits Rectangle {
     accessible-action-default => { root.clicked(); }
 
     Icon {
-        x: root.bare ? (parent.width - self.width) / 2 : 9px;
-        y: (parent.height - self.height) / 2;
+        x: (parent.width - self.width) / 2;
+        y: 11px;
         glyph: root.glyph;
         size: 16px;
-        tint: root.current || hit.has-hover ? Theme.fg : Theme.fg-muted;
+        tint: root.ink;
     }
-    if !root.bare: Text {
-        x: 34px;
-        width: parent.width - 42px;
-        height: parent.height;
+    name := Downwards {
+        x: (parent.width - self.width) / 2;
+        y: 34px;
         text: root.text;
-        color: root.current || hit.has-hover ? Theme.fg : Theme.fg-muted;
-        font-size: Theme.fs-lg;
-        font-weight: 500;
-        vertical-alignment: center;
-        overflow: elide;
+        ink: root.ink;
     }
     hit := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
-    Tip {
-        text: root.bare ? root.text : "";
-        active: root.bare && hit.has-hover;
-    }
 }
 
 export component MainNav inherits Rectangle {
-    in property <bool> open: true;
     in property <WindowPage> page;
     in property <bool> signed-in;
     in property <AvatarData> avatar;
@@ -70,7 +85,7 @@ export component MainNav inherits Rectangle {
     /// The account's row, and where it is in the window.
     callback account(at-x: length, at-y: length);
 
-    width: root.open ? 232px : 48px;
+    width: 44px;
     background: root.page != WindowPage.editor ? Theme.launch-page : Theme.page;
     clip: true;
 
@@ -81,27 +96,26 @@ export component MainNav inherits Rectangle {
     }
 
     VerticalLayout {
-        padding: 8px;
-        spacing: 2px;
+        padding: 5px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 4px;
 
         NavItem {
             glyph: Glyph.house;
             text: I18n.t("nav.home");
-            bare: !root.open;
             current: root.page == WindowPage.home;
             clicked => { root.go("home"); }
         }
         NavItem {
             glyph: Glyph.plug;
             text: I18n.t("nav.connectors");
-            bare: !root.open;
             current: root.page == WindowPage.connectors;
             clicked => { root.go("connectors"); }
         }
         NavItem {
             glyph: Glyph.film;
             text: I18n.t("nav.editor");
-            bare: !root.open;
             current: root.page == WindowPage.editor;
             clicked => { root.go("editor"); }
         }
@@ -109,7 +123,7 @@ export component MainNav inherits Rectangle {
         Rectangle { vertical-stretch: 1; }
 
         user := Rectangle {
-            height: 40px;
+            height: who.height + 44px;
             border-radius: Theme.r;
             background: person.has-hover ? Theme.field-hover : transparent;
             accessible-role: button;
@@ -118,50 +132,33 @@ export component MainNav inherits Rectangle {
                 root.account(user.absolute-position.x, user.absolute-position.y);
             }
 
+            who := Downwards {
+                x: (parent.width - self.width) / 2;
+                y: 10px;
+                most: 120px;
+                text: root.signed-in ? root.account-name : I18n.t("account.signIn");
+                ink: person.has-hover ? Theme.fg : Theme.fg-muted;
+            }
             if root.signed-in: Avatar {
-                x: root.open ? 7px : (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height - 6px;
                 data: root.avatar;
                 size: 22px;
             }
             if !root.signed-in: Icon {
-                x: root.open ? 9px : (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height - 10px;
                 glyph: Glyph.user;
                 size: 16px;
                 tint: person.has-hover ? Theme.fg : Theme.fg-muted;
-            }
-            if root.open: HorizontalLayout {
-                padding-left: 37px;
-                padding-right: 9px;
-                spacing: 6px;
-                Text {
-                    horizontal-stretch: 1;
-                    text: root.signed-in ? root.account-name : I18n.t("account.signIn");
-                    color: Theme.fg;
-                    font-size: Theme.fs-lg;
-                    font-weight: 500;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                if root.signed-in && root.tokens != "": VerticalLayout {
-                    alignment: center;
-                    Icon { glyph: Glyph.sparkle; size: 12px; tint: #f59e0b; }
-                }
-                if root.signed-in && root.tokens != "": Text {
-                    text: root.tokens;
-                    color: Theme.fg-muted;
-                    font-size: Theme.fs-sm;
-                    vertical-alignment: center;
-                }
             }
             person := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.account(user.absolute-position.x, user.absolute-position.y); }
             }
             Tip {
-                text: root.open ? "" : root.signed-in ? root.account-name : I18n.t("account.signIn");
-                active: !root.open && person.has-hover;
+                text: root.signed-in && root.tokens != "" ? root.account-name + " · " + root.tokens : "";
+                active: self.text != "" && person.has-hover;
             }
         }
     }

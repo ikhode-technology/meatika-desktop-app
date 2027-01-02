@@ -35,14 +35,20 @@ claude mcp add meatika -- /Applications/Meatika.app/Contents/MacOS/meatika --mcp
 
 On Windows, write the path with doubled backslashes in JSON: `"C:\\Program Files\\Meatika\\meatika.exe"`.
 
-## Claude on the web, by a link
+## Claude on the web, through meatika.dev
 
-Claude on the web and Claude Desktop's custom connectors reach a server from Anthropic's side, so they need an address on the internet rather than a program to start. **Connectors › Create link** in Meatika makes one: a server on this computer's loopback (`meatika-mcp/src/http.rs`) and a Cloudflare quick tunnel to it (`meatika-host/src/tunnel.rs`), which needs no account. Copy the link, then add it in Claude under **Settings › Connectors › Add custom connector**.
+Claude on the web, and the custom connectors of Claude Desktop, reach a server from Anthropic's side, so they need an address on the internet rather than a program to start. That address is the same for everyone: `https://meatika.dev/mcp/`.
 
-- The link edits the project open in the window, and each change can be undone there.
-- Its last part is a secret, and is what lets a caller in: anyone with the link can edit the project.
-- It is off until asked for, works while Meatika is open, and is a new one each time it is turned on.
-- `cloudflared` is used from the `PATH` where it is installed. Otherwise one pinned release is downloaded once and checked against its SHA-256 digest.
+1. In Meatika, turn on **Connectors › Claude on the web**, signed in to your Meatika account.
+2. In Claude, add the address under **Settings › Connectors › Add custom connector**.
+3. Sign in with the same Meatika account and press **Allow**.
+
+Claude can then read the account (name, email, token balance), make speech with its voices, and use every tool below on the projects of the Meatika that is open and signed in to that account.
+
+- Meatika calls out to meatika.dev and asks for work (`meatika-host/src/relay.rs`); nothing on this computer listens to the internet.
+- It is off until turned on, and works while Meatika is open. With Meatika closed, the editing tools say so, and the account and speech tools still work.
+- What Claude asks and what Meatika answers pass through the meatika.dev server, pictures of the frame included. Connecting directly, as above, passes through no website.
+- To end it, turn it off in Meatika or remove the connector in Claude. Changing the account's password ends every connection.
 
 ## How it reaches Meatika
 
@@ -51,11 +57,13 @@ Claude on the web and Claude Desktop's custom connectors reach a server from Ant
 - **Through the window** (`window`). When Meatika is open with **Settings > Automation > Scripts and apps** on, the window writes where its server is, and its token, to `automation.json` in Meatika's config folder (readable only by you). The MCP server finds it and goes through the window's server. This is the safer way while you are editing: the agent cannot open the project you have on screen and save over it, and exports take turns with yours.
 - **On its own** (`headless`). Otherwise the MCP server runs Meatika's engine itself, with no window. Nothing has to be open. Every Meatika process locks the project folders it has open (`meatika.lock`, let go on close or when the process dies), so a project open in the window is refused here with a note to turn on Automation and use `--mcp window`, and the window refuses a project an agent has open.
 
+With the default, `--mcp auto`, opening or making a project starts the window when there is none, if **Scripts and apps** is on and there is a screen; where there can be no window it works on its own.
+
 Choose explicitly with `--mcp window` (fail rather than run on its own) or `--mcp headless`; the default is `--mcp auto`. To reach a server elsewhere, set `MEATIKA_API_ADDRESS` (e.g. `127.0.0.1:7420`) and `MEATIKA_API_TOKEN` in the client's `env` for the server.
 
 Either way the agent writes files - projects, exports, frames - only under your home folder. Set `MEATIKA_MCP_ROOTS` (a path list, `:`-separated, `;` on Windows) to allow other folders in headless mode.
 
-The agent edits projects of its own; it does not edit the project open in the window while you watch. That ("live mode") is planned in [#337](upstream #337).
+Through the window, `project_open` and `project_create` put the project on your screen, and each edit is seen as it is made and can be undone there.
 
 ## What the agent can do
 

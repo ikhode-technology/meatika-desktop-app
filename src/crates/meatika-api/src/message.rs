@@ -75,6 +75,15 @@ pub enum Request {
         /// The project folder.
         path: String,
     },
+    /// Puts a project on the window's screen, its editor in front, and
+    /// returns its state: edits to it are seen as they are made from then
+    /// on. One open here is saved and handed over. Refused where there is
+    /// no window.
+    #[serde(rename = "project.show")]
+    ProjectShow {
+        /// The project folder.
+        path: String,
+    },
     /// Closes an open project, saving first when asked. Unsaved edits are
     /// dropped otherwise.
     #[serde(rename = "project.close")]

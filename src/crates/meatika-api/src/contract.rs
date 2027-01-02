@@ -68,6 +68,7 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         "version" => of::<VersionInfo>(generator),
         "project.create"
         | "project.open"
+        | "project.show"
         | "project.get"
         | "project.setVideo"
         | "edit.apply"

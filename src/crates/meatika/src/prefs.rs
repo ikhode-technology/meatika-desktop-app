@@ -492,9 +492,8 @@ pub struct Preferences {
     /// Captions laid down with text to speech. `None` is on, until someone
     /// turns it off.
     pub speech_captions: Option<bool>,
-    /// The main navigation is open, not folded to its rail. Folded until
-    /// someone opens it: the editor has the window's room to begin with.
-    pub nav_open: bool,
+    /// Claude on the web may edit here, through meatika.dev.
+    pub web_link: bool,
     /// The arrangement that is remembered, while the switch is on.
     pub layout: Option<SavedLayout>,
     /// Rebound shortcuts, by action id: the chord each was given, or ""

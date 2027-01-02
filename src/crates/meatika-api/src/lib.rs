@@ -524,6 +524,18 @@ impl Api {
                 video,
             } => view(self.create(&location, &name, video.unwrap_or_default())?),
             Request::ProjectOpen { path } => view(self.open(&path)?),
+            Request::ProjectShow { path } => {
+                let live = self.live.clone().ok_or_else(|| {
+                    ApiError::new(ErrorCode::Refused, "There is no window to show it in")
+                })?;
+                if self.sessions.contains_key(&key_of(&path)) {
+                    self.close(&path, true)?;
+                }
+                match live(Request::ProjectShow { path }) {
+                    Response::Result(reply) => Ok(reply),
+                    Response::Error(error) => Err(error),
+                }
+            }
             Request::ProjectClose { path, save } => {
                 self.close(&path, save)?;
                 Ok(Reply::Done(Done {}))

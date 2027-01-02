@@ -497,7 +497,7 @@ export component CaptionsPage inherits Rectangle {
         x: root.width - self.width - 8px;
         y: 40px;
         width: 190px;
-        height: 3 * 28px + 8px;
+        height: (root.view == 0 && Transcript.silences > 0 ? 4 : 3) * 28px + 8px;
         close-policy: close-on-click-outside;
         Card {
             VerticalLayout {
@@ -513,6 +513,10 @@ export component CaptionsPage inherits Rectangle {
                 PickRow {
                     text: I18n.t("captions.writeScript");
                     clicked => { menu.close(); Transcript.view-changed(3); }
+                }
+                if root.view == 0 && Transcript.silences > 0: PickRow {
+                    text: I18n.t("transcript.cutSilences");
+                    clicked => { menu.close(); Transcript.cut-silences(); }
                 }
             }
         }

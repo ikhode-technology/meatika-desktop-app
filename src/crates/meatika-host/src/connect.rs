@@ -8,8 +8,8 @@
 //! Only the `meatika` entry is touched: everything else in the file is
 //! read and written back as it was, and a file that is there but does not
 //! read is left alone with a word saying so, never replaced. The entry
-//! runs this very program with `--mcp`, which reaches the window's server
-//! when the window is open and edits headless otherwise.
+//! runs this very program with `--mcp`, which edits in the window, and
+//! opens it when there is none.
 
 use std::path::{Path, PathBuf};
 
@@ -129,7 +129,7 @@ impl AiApp {
             AiApp::Windsurf => (&["windsurf"], vec![config.join("Windsurf")]),
         };
         let ours = self.file(home, config);
-        commands.iter().any(|name| crate::tunnel::on_path(name).is_some())
+        commands.iter().any(|name| on_path(name).is_some())
             || folders.iter().any(|folder| {
                 std::fs::read_dir(folder)
                     .is_ok_and(|entries| entries.flatten().any(|entry| entry.path() != ours))
@@ -183,6 +183,15 @@ fn entry(app: AiApp, program: &Path) -> Value {
         entry["type"] = json!("stdio");
     }
     entry
+}
+
+/// The program named `name` among the folders commands are found in.
+fn on_path(name: &str) -> Option<PathBuf> {
+    let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_owned() };
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join(&file))
+        .find(|path| path.is_file())
 }
 
 /// Whether `app` already lists Meatika.
@@ -392,7 +401,7 @@ mod tests {
         let (app, program) = (AiApp::Windsurf, Path::new("/opt/Meatika/meatika"));
         // Written for an app that is not there: still not there.
         connect(app, &home, &config, program).expect("written");
-        if crate::tunnel::on_path("windsurf").is_none() {
+        if on_path("windsurf").is_none() {
             assert_eq!(standing(app, &home, &config, program), Standing::Missing);
         }
         std::fs::create_dir_all(config.join("Windsurf").join("User")).expect("folder");

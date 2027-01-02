@@ -526,7 +526,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }
     let dark = studio.prefs.dark.unwrap_or(true);
     app.global::<Theme>().set_dark(dark);
-    app.set_nav_wanted(studio.prefs.nav_open);
     motion_tiles::install(&app);
     // Windows puts a dialog's OK before its Cancel; macOS and Linux after.
     app.global::<Theme>().set_ok_first(cfg!(windows));
@@ -1009,12 +1008,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
 
     let editor = app.global::<Editor>();
 
-    // ── the main navigation ──
-    app.on_nav_toggled(on_window!(|state, open: bool| {
-        state.prefs.nav_open = open;
-        state.prefs.save(&state.host.dirs);
-    }));
-
     // ── the launch screen ──
     app.on_start_compose(on_window!(|state| {
         state.handle(Msg::Start(StartMsg::Compose));
@@ -1159,7 +1152,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_layout_reset(|| {
         Shell::with(|shell, app| {
             shell.studio.borrow_mut().reset_layout();
-            app.set_nav_wanted(false);
             shell.studio.borrow().publish(&app, &shell.models);
         });
     });
@@ -1882,8 +1874,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             page.on_cut(on_window!(|state| {
                 state.handle(Msg::Captions(M::Transcript(T::Cut)));
             }));
-            page.on_cut_gap(on_window!(|state, block: i32| {
-                state.handle(Msg::Captions(M::Transcript(T::CutGap(block))));
+            page.on_cut_silences(on_window!(|state| {
+                state.handle(Msg::Captions(M::Transcript(T::CutSilences)));
             }));
             page.on_correct(on_window!(|state, text: SharedString| {
                 state.handle(Msg::Captions(M::Transcript(T::Correct(text.to_string()))));
@@ -3840,8 +3832,7 @@ fn stop_exports() {
     let mut held = None;
     Shell::with(|shell, _| {
         let mut studio = shell.studio.borrow_mut();
-        // The link for an AI on the web is of no use without the window,
-        // and its program would outlive it.
+        // Claude on the web is told that the window has gone.
         studio.connectors.close();
         held = Some((studio.host.exporter.clone(), studio.host.server.take()));
     });

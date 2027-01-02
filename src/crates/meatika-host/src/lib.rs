@@ -58,6 +58,7 @@ mod project_save_tests;
 pub mod projects;
 pub mod proxy;
 pub mod record;
+pub mod relay;
 pub mod reverse;
 mod route;
 pub mod session;
@@ -69,7 +70,6 @@ pub mod templates;
 #[cfg(test)]
 mod test_doc;
 pub mod titles;
-pub mod tunnel;
 pub mod updates;
 pub mod voices;
 

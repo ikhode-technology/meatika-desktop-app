@@ -56,7 +56,7 @@ mod code {
 }
 
 /// What the agent is told about this server, once, when it connects.
-const INSTRUCTIONS: &str = "Meatika is a video editor; these tools edit its projects. A project is a folder: open one (project_open) or make one (project_create), then pass its folder as `path` to every other tool. Read timeline_read for the ids of lanes (tracks), clips and media. Times and durations are seconds on the timeline; positions within a clip (keyframes) are fractions from 0 to 1; sizes and offsets of titles and pictures are fractions of the frame. Every edit is one undoable step (edit_undo); edit_apply with a batch command makes several into one. Edits live in memory until project_save. To render, export_start then export_wait. preview_frame shows the frame at a time. Captions: captions_transcribe a clip then captions_place, or captions_add for words you have; captions_restyle changes their style, place or size, captions_edit their words, clips_move their times; each caption follows the audio under it when that is moved or trimmed. Voice-over: models_list for voices, speech_speak, export_wait, media_import the file, clip_add it, then captions_add over it if captions are wanted. A refused edit says why in the window's words and changes nothing.";
+const INSTRUCTIONS: &str = "Meatika is a video editor; these tools edit its projects. A project is a folder: project_list names them, the one last open first. Open one (project_open) or make one (project_create), then pass its folder as `path` to every other tool. With the Meatika window open, project_open puts the project on the person's screen and they watch each edit as it is made, so call it first, for the project already open too. Read timeline_read for the ids of lanes (tracks), clips and media. Times and durations are seconds on the timeline; positions within a clip (keyframes) are fractions from 0 to 1; sizes and offsets of titles and pictures are fractions of the frame. Every edit is one undoable step (edit_undo); edit_apply with a batch command makes several into one. Edits live in memory until project_save. To render, export_start then export_wait. preview_frame shows the frame at a time. Captions: captions_transcribe a clip then captions_place, or captions_add for words you have; captions_restyle changes their style, place or size, captions_edit their words, clips_move their times; each caption follows the audio under it when that is moved or trimmed. Voice-over: models_list for voices, speech_speak, export_wait, media_import the file, clip_add it, then captions_add over it if captions are wanted. A refused edit says why in the window's words and changes nothing.";
 
 /// The server's name and version, as `serverInfo`.
 fn server_info() -> Value {
@@ -142,8 +142,8 @@ pub fn serve(
     backend.finish();
 }
 
-/// One message at a time, each answered by itself: what the HTTP transport
-/// needs of the protocol.
+/// One message at a time, each answered by itself: what messages
+/// from the web need of the protocol.
 pub(crate) struct Answerer(Server);
 
 impl Answerer {

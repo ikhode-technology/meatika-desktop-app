@@ -4,7 +4,7 @@
 //! The Captions page's transcript: the words heard on one track of sound,
 //! or in the one recording of it that was clicked, read as text and edited as text. Taking words out of it takes them out
 //! of the video, on every track at once, and closes the gap they leave;
-//! a silence between words is cut the same way.
+//! the silences between words are cut the same way, all at once.
 //!
 //! The words are the captions' own, each where its caption says it is
 //! said, so nothing here is kept twice: an edit is made to the timeline
@@ -21,7 +21,7 @@ use crate::panes::captions::{list_rows, sound_lanes};
 use crate::studio::Studio;
 use crate::ui::{TranscriptBlock, TranscriptWord};
 
-/// The shortest silence the transcript shows as a gap, in seconds.
+/// The shortest quiet between words that counts as a silence, in seconds.
 const GAP: f64 = 0.4;
 
 /// What can be done to the transcript.
@@ -45,8 +45,8 @@ pub enum TranscriptMsg {
     Seek(i32),
     /// The words chosen taken out of the video.
     Cut,
-    /// The silence of the gap at this block taken out.
-    CutGap(i32),
+    /// Every silence between the words taken out of the video.
+    CutSilences,
     /// The words chosen written another way.
     Correct(String),
     /// What the Captions page shows.
@@ -89,18 +89,14 @@ struct Word {
     nth: usize,
 }
 
-/// A run of words, or a silence.
-#[derive(Clone, Debug, PartialEq)]
-enum Block {
-    Words(std::ops::Range<usize>),
-    Gap(f64, f64),
-}
-
 /// The transcript as last read off the timeline.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Read {
     words: Vec<Word>,
-    blocks: Vec<Block>,
+    /// The words that stand together as one paragraph.
+    blocks: Vec<std::ops::Range<usize>>,
+    /// Where nothing is said, from and to.
+    silences: Vec<(f64, f64)>,
 }
 
 /// What a clip's sound is of. The pieces a clip is cut into are one
@@ -206,45 +202,34 @@ fn words_of(rows: &[CaptionRow]) -> Vec<Word> {
 /// The silences of at least `least` seconds between the words, and before
 /// the first and after the last while the sound (`from` to `to`) runs.
 /// Where `others` play is no silence.
-fn silences(words: &[Word], from: f64, to: f64, least: f64, others: &[(f64, f64)]) -> Vec<(usize, f64, f64)> {
-    let mut out: Vec<(usize, f64, f64)> = Vec::new();
+fn silences(words: &[Word], from: f64, to: f64, least: f64, others: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
     let mut last = from;
-    for (index, word) in words.iter().enumerate() {
+    for word in words {
         if word.start - last >= least {
-            out.push((index, last, word.start));
+            out.push((last, word.start));
         }
         last = last.max(word.end);
     }
     if to - last >= least && !words.is_empty() {
-        out.push((words.len(), last, to));
+        out.push((last, to));
     }
-    out.into_iter()
-        .flat_map(|(index, a, b)| {
-            without(vec![(a, b)], others).into_iter().map(move |(a, b)| (index, a, b))
-        })
-        .filter(|(_, a, b)| b - a >= least)
-        .collect()
+    let mut out = without(out, others);
+    out.retain(|(a, b)| b - a >= least);
+    out
 }
 
-/// The page's blocks: running text broken at each silence, and at each
-/// caption too when read a caption at a time.
-fn blocks_of(words: &[Word], from: f64, to: f64, by_caption: bool, others: &[(f64, f64)]) -> Vec<Block> {
-    let gaps = silences(words, from, to, GAP, others);
+/// The page's paragraphs: the words as one running text, or a caption at a
+/// time.
+fn blocks_of(words: &[Word], by_caption: bool) -> Vec<std::ops::Range<usize>> {
     let mut out = Vec::new();
     let mut begun = 0;
-    let mut gap = gaps.iter().peekable();
-    for index in 0..=words.len() {
-        let mut silence = gap.next_if(|(at, _, _)| *at == index);
+    for index in 1..=words.len() {
         let turns = by_caption
-            && index > begun
             && words.get(index).is_some_and(|word| word.caption != words[index - 1].caption);
-        if (silence.is_some() || turns || index == words.len()) && index > begun {
-            out.push(Block::Words(begun..index));
+        if turns || index == words.len() {
+            out.push(begun..index);
             begun = index;
-        }
-        while let Some((_, a, b)) = silence {
-            out.push(Block::Gap(*a, *b));
-            silence = gap.next_if(|(at, _, _)| *at == index);
         }
     }
     out
@@ -536,12 +521,10 @@ impl Transcript {
                     self.cut(studio, vec![span]);
                 }
             }
-            TranscriptMsg::CutGap(index) => {
-                let gap = usize::try_from(index)
-                    .ok()
-                    .and_then(|i| self.read.borrow().blocks.get(i).cloned());
-                if let Some(Block::Gap(a, b)) = gap {
-                    self.cut(studio, vec![(a, b)]);
+            TranscriptMsg::CutSilences => {
+                let silences = self.read.borrow().silences.clone();
+                if !silences.is_empty() {
+                    self.cut(studio, silences);
                 }
             }
             TranscriptMsg::Correct(text) => self.correct(studio, &text),
@@ -692,8 +675,9 @@ impl Transcript {
         let now = {
             let words = words_of(&self.rows(studio, lane));
             let (from, to) = self.extent(studio, lane);
-            let blocks = blocks_of(&words, from, to, self.by_caption, &self.others(studio, lane));
-            Read { words, blocks }
+            let silences = silences(&words, from, to, GAP, &self.others(studio, lane));
+            let blocks = blocks_of(&words, self.by_caption);
+            Read { words, blocks, silences }
         };
         // The caption clicked stands out among its recording's words.
         if caption_picked && !picked.is_empty() {
@@ -750,40 +734,29 @@ impl Transcript {
         page.set_blocks(ModelRc::new(VecModel::from(
             now.blocks
                 .iter()
-                .map(|block| match block {
-                    Block::Gap(a, b) => TranscriptBlock {
-                        gap: true,
-                        label: tf("transcript.gap", &[&format!("{:.1}", b - a)]).into(),
-                        words: ModelRc::default(),
-                        next: now.words.iter().position(|word| word.start >= b - 1e-6).unwrap_or(now.words.len())
-                            as i32,
-                    },
-                    Block::Words(range) => TranscriptBlock {
-                        gap: false,
-                        label: Default::default(),
-                        words: ModelRc::new(VecModel::from(
-                            range
-                                .clone()
-                                .map(|index| TranscriptWord {
-                                    index: index as i32,
-                                    text: now.words[index].text.as_str().into(),
-                                    start: now.words[index].start as f32,
-                                    // Lit until the next one starts, so the
-                                    // light does not blink between words.
-                                    end: now
-                                        .words
-                                        .get(index + 1)
-                                        .map_or(now.words[index].end, |next| {
-                                            next.start.min(now.words[index].end + GAP)
-                                        }) as f32,
-                                })
-                                .collect::<Vec<_>>(),
-                        )),
-                        next: 0,
-                    },
+                .map(|range| TranscriptBlock {
+                    words: ModelRc::new(VecModel::from(
+                        range
+                            .clone()
+                            .map(|index| TranscriptWord {
+                                index: index as i32,
+                                text: now.words[index].text.as_str().into(),
+                                start: now.words[index].start as f32,
+                                // Lit until the next one starts, so the
+                                // light does not blink between words.
+                                end: now
+                                    .words
+                                    .get(index + 1)
+                                    .map_or(now.words[index].end, |next| {
+                                        next.start.min(now.words[index].end + GAP)
+                                    }) as f32,
+                            })
+                            .collect::<Vec<_>>(),
+                    )),
                 })
                 .collect::<Vec<_>>(),
         )));
+        page.set_silences(now.silences.len() as i32);
         *self.read.borrow_mut() = now;
     }
 }
@@ -943,18 +916,13 @@ mod tests {
     }
 
     #[test]
-    fn a_silence_shows_as_a_gap_before_between_and_after_the_words() {
+    fn silences_are_before_between_and_after_the_words_which_read_as_one_text() {
         let said = words(&[(0.5, 1.0, 1), (1.1, 1.5, 1), (3.0, 3.5, 2)]);
         assert_eq!(
-            blocks_of(&said, 0.0, 4.5, false, &[]),
-            vec![
-                Block::Gap(0.0, 0.5),
-                Block::Words(0..2),
-                Block::Gap(1.5, 3.0),
-                Block::Words(2..3),
-                Block::Gap(3.5, 4.5),
-            ]
+            silences(&said, 0.0, 4.5, GAP, &[]),
+            vec![(0.0, 0.5), (1.5, 3.0), (3.5, 4.5)]
         );
+        assert_eq!(blocks_of(&said, false), vec![0..3]);
     }
 
     #[test]
@@ -962,8 +930,8 @@ mod tests {
         let said = words(&[(0.0, 1.0, 1), (9.0, 10.0, 2)]);
         // Another clip from 2 to 8 on the same track.
         assert_eq!(
-            blocks_of(&said, 0.0, 10.0, false, &[(2.0, 8.0)]),
-            vec![Block::Words(0..1), Block::Gap(1.0, 2.0), Block::Gap(8.0, 9.0), Block::Words(1..2)]
+            silences(&said, 0.0, 10.0, GAP, &[(2.0, 8.0)]),
+            vec![(1.0, 2.0), (8.0, 9.0)]
         );
         assert_eq!(without(vec![(0.0, 10.0)], &[(2.0, 8.0)]), vec![(0.0, 2.0), (8.0, 10.0)]);
         assert_eq!(without(vec![(3.0, 4.0)], &[(2.0, 8.0)]), vec![]);
@@ -973,12 +941,9 @@ mod tests {
     #[test]
     fn read_by_caption_each_caption_is_a_line() {
         let said = words(&[(0.0, 0.5, 1), (0.6, 1.0, 1), (1.1, 1.5, 2)]);
-        assert_eq!(blocks_of(&said, 0.0, 1.5, false, &[]), vec![Block::Words(0..3)]);
-        assert_eq!(
-            blocks_of(&said, 0.0, 1.5, true, &[]),
-            vec![Block::Words(0..2), Block::Words(2..3)]
-        );
-        assert!(blocks_of(&[], 0.0, 9.0, true, &[]).is_empty());
+        assert_eq!(blocks_of(&said, false), vec![0..3]);
+        assert_eq!(blocks_of(&said, true), vec![0..2, 2..3]);
+        assert!(blocks_of(&[], true).is_empty());
     }
 
     #[test]
